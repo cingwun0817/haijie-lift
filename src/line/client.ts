@@ -23,7 +23,13 @@ export type FlexText = {
   color?: string;
   wrap?: boolean;
 };
-export type FlexButton = { type: "button"; action: LineAction; style?: "primary"; color?: string; height?: "sm" | "md" };
+export type FlexButton = {
+  type: "button";
+  action: LineAction;
+  style?: "primary" | "secondary";
+  color?: string;
+  height?: "sm" | "md";
+};
 export type FlexSeparator = { type: "separator"; margin?: "sm" | "md" | "lg" };
 export type FlexBox = { type: "box"; layout: "vertical"; contents: FlexComponent[]; spacing?: "xs" | "sm" | "md" | "lg" };
 export type FlexComponent = FlexBox | FlexText | FlexButton | FlexSeparator;

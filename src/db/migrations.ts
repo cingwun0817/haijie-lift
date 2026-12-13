@@ -82,6 +82,16 @@ export const migrations: { id: string; statements: string[] }[] = [
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     ],
   },
+  {
+    id: "0004_reservation_cancellation",
+    statements: [
+      // 取消採軟刪除：記下取消的時間和操作者；有效預約這三欄是 NULL
+      `ALTER TABLE reservations
+        ADD COLUMN cancelled_at DATETIME(3) NULL AFTER created_by_id,
+        ADD COLUMN cancelled_by_type ENUM('admin', 'user') NULL AFTER cancelled_at,
+        ADD COLUMN cancelled_by_id INT UNSIGNED NULL AFTER cancelled_by_type`,
+    ],
+  },
 ];
 
 /** 套用尚未執行的 migration。可重複呼叫。 */

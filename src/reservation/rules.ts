@@ -11,6 +11,7 @@ import {
   type Lift,
   type LiftDay,
   type LiftDayState,
+  type MyReservation,
   type Reservation,
   type ReservationView,
   type RuleError,
@@ -61,6 +62,10 @@ function userHasReservation(date: string, lift: Lift | null, sameLift = false): 
   return { code: "user_has_reservation", message: sameLift ? prefix : `${prefix}，一天只能預約一台` };
 }
 
+function reservationNotActive(): RuleError {
+  return { code: "reservation_not_active", message: "這筆預約已經取消了" };
+}
+
 function adminOnly(ctx: CommandContext): RuleError | null {
   return ctx.actor.type === "admin" ? null : { code: "forbidden", message: "只有管理者可以執行這個動作" };
 }
@@ -89,6 +94,14 @@ export function checkUserReservableDate(now: Date, date: string): RuleError | nu
     return { code: "date_out_of_range", message: `只能預約今天到 ${RESERVATION_WINDOW_DAYS} 天後的日期` };
   }
   return null;
+}
+
+/**
+ * 使用者的取消期限：預約日前一天 23:59（台灣時間）以前。
+ * 也就是說，台灣時間的今天必須早於預約日；當天和之後都不能取消。
+ */
+export function userCanCancel(now: Date, date: string): boolean {
+  return taipeiDate(now) < date;
 }
 
 export type ReserveInput = { liftId: number; date: string };
@@ -303,6 +316,45 @@ export function createReservationRules(store: Store) {
     },
   };
 
+  const cancelCommands = {
+    /** 使用者取消自己的預約；只能在期限前取消。取消採軟刪除，預約仍然保留。 */
+    async cancelReservation(ctx: CommandContext, reservationId: number): Promise<CommandResult<Reservation>> {
+      if (ctx.actor.type !== "user") return fail({ code: "forbidden", message: "只有使用者可以取消自己的預約" });
+      const actor = ctx.actor;
+      // 擁有者和日期建立後不會改變，可以在交易外先讀；狀態的並發由 cancel 的條件把關。
+      // （在交易內先讀再更新，MariaDB 的 snapshot isolation 遇到並發修改會直接報錯）
+      const before = await store.reservations.findById(reservationId);
+      if (!before) return fail({ code: "reservation_not_found", message: "找不到這筆預約" });
+      if (before.userId !== actor.userId) return fail({ code: "forbidden", message: "不能取消別人的預約" });
+      if (before.status !== "active") return fail(reservationNotActive());
+      if (!userCanCancel(ctx.now, before.date)) {
+        return fail({ code: "cancel_deadline_passed", message: "預約當天不能取消，如需更改請聯絡管理者" });
+      }
+      const [lift, user] = await Promise.all([store.lifts.findById(before.liftId), store.users.findById(before.userId)]);
+      const cancelled = await store.transaction(async (tx) => {
+        // 只有仍然有效時才會改成已取消；同時取消兩次時，後到的拿到 null
+        const after = await tx.reservations.cancel(reservationId, { at: ctx.now, by: actor });
+        if (!after) return null;
+        await tx.auditLog.append({
+          occurredAt: ctx.now,
+          actor,
+          action: "reservation.cancelled",
+          target: { type: "reservation", id: after.id },
+          summary: {
+            date: after.date,
+            liftId: after.liftId,
+            liftCode: lift?.code ?? "",
+            userId: after.userId,
+            userName: user?.name ?? "",
+          },
+        });
+        return after;
+      });
+      if (!cancelled) return fail(reservationNotActive());
+      return { ok: true, value: cancelled, notifications: [] };
+    },
+  };
+
   /** 同一天這台車或這個人已有有效預約時，回傳說明原因的錯誤 */
   async function describeConflict(date: string, lift: Lift, userId: number): Promise<RuleError | null> {
     const sameDay = await store.reservations.listActive({ from: date, to: date });
@@ -360,6 +412,19 @@ export function createReservationRules(store: Store) {
       };
     },
 
+    /** 我的預約：某位使用者台灣時間今天以後的有效預約，依日期排序 */
+    async myReservations(userId: number, now: Date): Promise<MyReservation[]> {
+      const [reservations, lifts] = await Promise.all([
+        store.reservations.listActiveForUser(userId, taipeiDate(now)),
+        store.lifts.list(),
+      ]);
+      const byId = new Map(lifts.map((l) => [l.id, l]));
+      return reservations.flatMap((reservation) => {
+        const lift = byId.get(reservation.liftId);
+        return lift ? [{ reservation, lift, cancellable: userCanCancel(now, reservation.date) }] : [];
+      });
+    },
+
     /** 某一天可以預約的自走車：沒有被預約，也不在維修中或已除役 */
     async availableLifts(date: string): Promise<Lift[]> {
       return (await queries.dayStatus(date)).filter((d) => d.state === "available").map((d) => d.lift);
@@ -398,7 +463,7 @@ export function createReservationRules(store: Store) {
     },
   };
 
-  return { commands: { ...commands, ...userCommands, ...adminUserCommands, ...reservationCommands }, queries };
+  return { commands: { ...commands, ...userCommands, ...adminUserCommands, ...reservationCommands, ...cancelCommands }, queries };
 }
 
 export type ReservationRules = ReturnType<typeof createReservationRules>;

@@ -88,4 +88,27 @@ describe("預約規則模組（MariaDB）", () => {
     const board = await rules.queries.board(admin.now);
     expect(board.rows[0].cells.find((c) => c.date === "2026-12-27")?.reservation?.userName).toBe("王小明");
   });
+
+  it("同時取消同一筆預約兩次，只有一次成功，只寫一筆操作紀錄；取消後別人能預約", async () => {
+    const lift = await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
+    const ming = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "王小明" });
+    const hua = await rules.commands.registerUser(admin, { lineUserId: "U2", name: "李小華" });
+    if (!lift.ok || !ming.ok || !hua.ok) throw new Error("setup failed");
+    await rules.commands.activateUser(admin, ming.value.id);
+    await rules.commands.activateUser(admin, hua.value.id);
+    const asMing: CommandContext = { actor: { type: "user", userId: ming.value.id }, now: admin.now };
+    const reserved = await rules.commands.reserve(asMing, { liftId: lift.value.id, date: "2026-12-14" });
+    if (!reserved.ok) throw new Error("setup failed");
+
+    const results = await Promise.all([
+      rules.commands.cancelReservation(asMing, reserved.value.id),
+      rules.commands.cancelReservation(asMing, reserved.value.id),
+    ]);
+
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.find((r) => !r.ok)).toEqual({ ok: false, error: expect.objectContaining({ code: "reservation_not_active" }) });
+    expect((await rules.queries.listAuditLog()).filter((e) => e.action === "reservation.cancelled")).toHaveLength(1);
+    const asHua: CommandContext = { actor: { type: "user", userId: hua.value.id }, now: admin.now };
+    expect((await rules.commands.reserve(asHua, { liftId: lift.value.id, date: "2026-12-14" })).ok).toBe(true);
+  });
 });

@@ -23,8 +23,24 @@ export function menuPostbackData(action: MenuAction): string {
   return new URLSearchParams({ action }).toString();
 }
 
-/** 車況卡片上「預約」按鈕的 postback data */
+/** 車況卡片上「預約」按鈕、我的預約卡片上「取消」按鈕的 postback data */
 const BOOK_ACTION = "book";
+const CANCEL_ACTION = "cancel";
+
+function cancelAction(reservationId: number, liftCode: string, date: string): PostbackAction {
+  return {
+    type: "postback",
+    label: "取消",
+    data: new URLSearchParams({ action: CANCEL_ACTION, reservation: String(reservationId) }).toString(),
+    displayText: `取消 ${liftCode} · ${formatDateLabel(date)}`,
+  };
+}
+
+/** postback data 裡的正整數 id；不正確時回傳 null */
+function idParam(params: URLSearchParams, name: string): number | null {
+  const id = Number(params.get(name));
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
 
 function bookAction(liftId: number, liftCode: string, date: string): PostbackAction {
   return {
@@ -94,13 +110,31 @@ export function createLineAdapter({ rules, client, channelSecret, now }: LineAda
   }
 
   async function onBook(user: User, params: URLSearchParams): Promise<LineMessage[]> {
-    const liftId = Number(params.get("lift"));
+    const liftId = idParam(params, "lift");
     const date = params.get("date") ?? "";
-    if (!Number.isInteger(liftId) || liftId <= 0) return [replies.reserveFailed("找不到這台自走車")];
+    if (liftId === null) return [replies.reserveFailed("找不到這台自走車")];
     const result = await rules.commands.reserve({ actor: { type: "user", userId: user.id }, now: now() }, { liftId, date });
     if (!result.ok) return [replies.reserveFailed(result.error.message)];
     const lift = await rules.queries.findLift(liftId);
     return lift ? [replies.reserved(date, lift)] : [];
+  }
+
+  async function onMyReservations(user: User): Promise<LineMessage[]> {
+    const items = await rules.queries.myReservations(user.id, now());
+    if (items.length === 0) return [replies.noReservations()];
+    return replies.myReservations(items, (r, lift) => cancelAction(r.id, lift.code, r.date));
+  }
+
+  async function onCancel(user: User, params: URLSearchParams): Promise<LineMessage[]> {
+    const reservationId = idParam(params, "reservation");
+    if (reservationId === null) return [replies.cancelFailed("找不到這筆預約")];
+    const result = await rules.commands.cancelReservation(
+      { actor: { type: "user", userId: user.id }, now: now() },
+      reservationId,
+    );
+    if (!result.ok) return [replies.cancelFailed(result.error.message)];
+    const lift = await rules.queries.findLift(result.value.liftId);
+    return lift ? [replies.cancelled(result.value, lift)] : [];
   }
 
   async function onPostback(event: PostbackEvent, user: User | null): Promise<LineMessage[]> {
@@ -114,6 +148,10 @@ export function createLineAdapter({ rules, client, channelSecret, now }: LineAda
         return onReserve(user, event.postback.params?.date);
       case BOOK_ACTION:
         return onBook(user, params);
+      case MENU_ACTIONS.myReservations:
+        return onMyReservations(user);
+      case CANCEL_ACTION:
+        return onCancel(user, params);
       default:
         return [replies.comingSoon()];
     }
