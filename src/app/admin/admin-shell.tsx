@@ -4,6 +4,7 @@ import { CarOutlined, LogoutOutlined, UserOutlined } from "@ant-design/icons";
 import { Button, Flex, Layout, Menu, Tag, Typography, theme } from "antd";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { SiteFooter } from "../site-footer";
 import { logoutAction } from "./actions";
 
 const NAV_ITEMS = [{ key: "/admin/lifts", icon: <CarOutlined />, label: <Link href="/admin/lifts">自走車</Link> }];
@@ -50,6 +51,9 @@ export function AdminShell({
           </Flex>
         </Layout.Header>
         <Layout.Content style={{ padding: 24 }}>{children}</Layout.Content>
+        <Layout.Footer style={{ padding: "16px 24px" }}>
+          <SiteFooter />
+        </Layout.Footer>
       </Layout>
     </Layout>
   );

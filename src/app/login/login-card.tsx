@@ -3,6 +3,7 @@
 import { LockOutlined, UserOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Flex, Form, Input, Tag, Typography } from "antd";
 import { useState, useTransition } from "react";
+import { SiteFooter } from "../site-footer";
 import { loginAction, type LoginInput } from "./actions";
 
 export function LoginCard({ isDev }: { isDev: boolean }) {
@@ -18,8 +19,8 @@ export function LoginCard({ isDev }: { isDev: boolean }) {
     });
 
   return (
-    <Flex align="center" justify="center" style={{ minHeight: "100vh", background: "#f5f5f5" }}>
-      <Card style={{ width: 360 }}>
+    <Flex vertical align="center" justify="center" gap={24} style={{ minHeight: "100vh", background: "#f5f5f5", padding: 16 }}>
+      <Card style={{ width: 360, maxWidth: "100%" }}>
         <Flex vertical align="center" gap={4} style={{ marginBottom: 24 }}>
           <Typography.Title level={3} style={{ margin: 0 }}>
             自走車預約管理
@@ -40,6 +41,7 @@ export function LoginCard({ isDev }: { isDev: boolean }) {
           </Button>
         </Form>
       </Card>
+      <SiteFooter />
     </Flex>
   );
 }
