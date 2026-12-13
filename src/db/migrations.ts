@@ -58,6 +58,30 @@ export const migrations: { id: string; statements: string[] }[] = [
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     ],
   },
+  {
+    id: "0003_reservations",
+    statements: [
+      // 一天一車一人：只有有效預約參與唯一性約束。active_flag 對已取消的預約是 NULL，
+      // 而唯一索引允許多個 NULL，所以已取消的預約不會擋住同一天的新預約。
+      `CREATE TABLE reservations (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        date DATE NOT NULL,
+        lift_id INT UNSIGNED NOT NULL,
+        user_id INT UNSIGNED NOT NULL,
+        status ENUM('active', 'cancelled') NOT NULL DEFAULT 'active',
+        created_at DATETIME(3) NOT NULL,
+        created_by_type ENUM('admin', 'user') NOT NULL,
+        created_by_id INT UNSIGNED NOT NULL,
+        updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+        active_flag TINYINT AS (IF(status = 'active', 1, NULL)) PERSISTENT,
+        UNIQUE KEY uq_reservations_lift_date (lift_id, date, active_flag),
+        UNIQUE KEY uq_reservations_user_date (user_id, date, active_flag),
+        KEY idx_reservations_date (date),
+        CONSTRAINT fk_reservations_lift FOREIGN KEY (lift_id) REFERENCES lifts (id),
+        CONSTRAINT fk_reservations_user FOREIGN KEY (user_id) REFERENCES users (id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    ],
+  },
 ];
 
 /** 套用尚未執行的 migration。可重複呼叫。 */

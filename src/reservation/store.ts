@@ -1,10 +1,12 @@
-import type { Actor, AuditAction, AuditEntry, AuditTarget, Lift, LiftStatus, User } from "./types";
+import type { Actor, AuditAction, AuditEntry, AuditTarget, Lift, LiftStatus, Reservation, User } from "./types";
 
 export type NewLift = { code: string; name: string; note: string; status: LiftStatus };
 export type LiftPatch = Partial<Pick<Lift, "name" | "note" | "status">>;
 
 export type NewUser = Omit<User, "id">;
 export type UserPatch = Partial<Pick<User, "name" | "note" | "status">>;
+
+export type NewReservation = Omit<Reservation, "id" | "status">;
 
 export type NewAuditEntry = {
   occurredAt: Date;
@@ -16,7 +18,10 @@ export type NewAuditEntry = {
 
 export type Admin = { id: number; username: string; passwordHash: string };
 
-/** 違反唯一性約束（例如自走車編號重複）時，儲存實作丟出這個錯誤。 */
+/**
+ * 違反唯一性約束（例如自走車編號重複）時，儲存實作丟出這個錯誤。
+ * field 是違反的約束：code、lineUserId、username、liftDate（同一台車同一天）、userDate（同一人同一天）。
+ */
 export class UniqueViolationError extends Error {
   constructor(public readonly field: string) {
     super(`unique violation: ${field}`);
@@ -53,6 +58,16 @@ export interface Store {
     findByLineUserId(lineUserId: string): Promise<User | null>;
     /** 依 id 排序 */
     list(): Promise<User[]>;
+  };
+
+  reservations: {
+    /**
+     * 建立一筆有效預約。同一天已有同一台自走車的有效預約時丟出 UniqueViolationError("liftDate")；
+     * 同一天已有同一位使用者的有效預約時丟出 UniqueViolationError("userDate")。
+     */
+    insert(reservation: NewReservation): Promise<Reservation>;
+    /** from 到 to（含）之間的有效預約，依日期、再依 id 排序 */
+    listActive(range: { from: string; to: string }): Promise<Reservation[]>;
   };
 
   auditLog: {

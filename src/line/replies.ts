@@ -1,9 +1,85 @@
-import type { User } from "@/reservation/types";
-import type { LineMessage } from "./client";
+import { formatDateLabel } from "@/lib/taipei-time";
+import type { Lift, LiftDay, User } from "@/reservation/types";
+import type { FlexBubble, FlexComponent, FlexMessage, LineMessage, PostbackAction } from "./client";
 
 // 官方帳號回覆和推播的文字。集中在這裡，方便之後統一調整語氣。
 
 const text = (t: string): LineMessage => ({ type: "text", text: t });
+
+const COLOR = { primary: "#2563eb", text: "#0f172a", muted: "#64748b", ok: "#16a34a", taken: "#64748b", warn: "#d97706" };
+
+/** LINE 的一組卡片（carousel）最多 12 張；一次回覆最多 5 則訊息 */
+const CAROUSEL_MAX = 12;
+const REPLY_MAX = 5;
+
+/** 日期選擇器的範圍（台灣時間，含頭尾） */
+export type DateRange = { from: string; to: string };
+
+function datePicker(range: DateRange, data: string, prompt: string): FlexMessage {
+  return {
+    type: "flex",
+    altText: "預約自走車：請選擇日期",
+    contents: {
+      type: "bubble",
+      size: "kilo",
+      body: {
+        type: "box",
+        layout: "vertical",
+        spacing: "sm",
+        contents: [
+          { type: "text", text: "預約自走車", weight: "bold", size: "lg", color: COLOR.text },
+          { type: "text", text: prompt, size: "sm", color: COLOR.muted, wrap: true },
+        ],
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        contents: [
+          {
+            type: "button",
+            style: "primary",
+            color: COLOR.primary,
+            action: { type: "datetimepicker", label: "選擇日期", data, mode: "date", initial: range.from, min: range.from, max: range.to },
+          },
+        ],
+      },
+    },
+  };
+}
+
+function liftCard(date: string, day: LiftDay, viewerId: number, book: (lift: Lift) => PostbackAction): FlexBubble {
+  const { lift, state, reservation } = day;
+  const status =
+    state === "maintenance"
+      ? { label: "維修中", color: COLOR.warn }
+      : reservation && reservation.userId === viewerId
+        ? { label: "你已預約這台", color: COLOR.primary }
+        : reservation
+          ? { label: `已被 ${reservation.userName} 預約`, color: COLOR.taken }
+          : { label: "可預約", color: COLOR.ok };
+  const body: FlexComponent[] = [
+    // 往回捲動對話時，也看得出是哪一天的車況
+    { type: "text", text: formatDateLabel(date), size: "xs", color: COLOR.muted },
+    { type: "text", text: lift.code, weight: "bold", size: "xl", color: COLOR.text, wrap: true },
+    { type: "text", text: lift.name, size: "sm", color: COLOR.muted, wrap: true },
+    { type: "separator", margin: "md" },
+    { type: "text", text: status.label, size: "md", weight: "bold", color: status.color, wrap: true },
+  ];
+  return {
+    type: "bubble",
+    size: "kilo",
+    body: { type: "box", layout: "vertical", spacing: "sm", contents: body },
+    ...(state === "available"
+      ? {
+          footer: {
+            type: "box",
+            layout: "vertical",
+            contents: [{ type: "button", style: "primary", color: COLOR.primary, height: "sm", action: book(lift) }],
+          },
+        }
+      : {}),
+  };
+}
 
 export const replies = {
   askName: () => text("歡迎加入自走車預約！\n請回覆你的名字，讓管理者知道你是誰。"),
@@ -18,5 +94,33 @@ export const replies = {
   disabled: () => text("你的帳號已停用，如有需要請聯絡管理者。"),
   useMenu: () => text("請使用下方選單操作：「預約自走車」或「我的預約」。"),
   comingSoon: () => text("這個功能即將開放，敬請期待。"),
+
+  /** 點「預約自走車」：請他用日期選擇器挑一天 */
+  pickDate: (range: DateRange, data: string) =>
+    datePicker(range, data, `請選擇要使用的日期。\n可以選 ${formatDateLabel(range.from)} 到 ${formatDateLabel(range.to)}`),
+  dateOutOfRange: (reason: string, range: DateRange, data: string): LineMessage[] => [
+    text(`${reason}，請重新選擇。`),
+    datePicker(range, data, `可以選 ${formatDateLabel(range.from)} 到 ${formatDateLabel(range.to)}`),
+  ],
+  noLifts: () => text("目前沒有自走車可以預約，如有需要請聯絡管理者。"),
+
+  /** 某一天的車況卡片：每台未除役的自走車一張，空車附「預約」按鈕 */
+  dayCards(date: string, days: LiftDay[], viewerId: number, book: (lift: Lift) => PostbackAction): LineMessage[] {
+    const bubbles = days.map((d) => liftCard(date, d, viewerId, book));
+    const messages: LineMessage[] = [];
+    for (let i = 0; i < bubbles.length && messages.length < REPLY_MAX; i += CAROUSEL_MAX) {
+      const free = days.filter((d) => d.state === "available").length;
+      messages.push({
+        type: "flex",
+        altText: `${formatDateLabel(date)}的自走車車況：${free} 台可預約`,
+        contents: { type: "carousel", contents: bubbles.slice(i, i + CAROUSEL_MAX) },
+      });
+    }
+    return messages;
+  },
+
+  reserved: (date: string, lift: Lift) =>
+    text(`預約成功！\n日期：${formatDateLabel(date)}\n自走車：${lift.code}（${lift.name}）`),
+  reserveFailed: (reason: string) => text(`預約失敗：${reason}`),
   activated: () => text("你現在可以預約了！\n點下方選單的「預約自走車」開始預約。"),
 };

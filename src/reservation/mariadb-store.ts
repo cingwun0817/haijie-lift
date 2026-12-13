@@ -1,6 +1,17 @@
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { UniqueViolationError, type Admin, type LiftPatch, type Store, type UserPatch } from "./store";
-import type { Actor, AuditAction, AuditEntry, AuditTarget, Lift, LiftStatus, User, UserStatus } from "./types";
+import type {
+  Actor,
+  AuditAction,
+  AuditEntry,
+  AuditTarget,
+  Lift,
+  LiftStatus,
+  Reservation,
+  ReservationStatus,
+  User,
+  UserStatus,
+} from "./types";
 
 type Db = Pool | PoolConnection;
 
@@ -12,6 +23,16 @@ type UserRow = RowDataPacket & {
   status: UserStatus;
   note: string;
   created_at: Date;
+};
+type ReservationRow = RowDataPacket & {
+  id: number;
+  date: string;
+  lift_id: number;
+  user_id: number;
+  status: ReservationStatus;
+  created_at: Date;
+  created_by_type: Actor["type"];
+  created_by_id: number;
 };
 type AdminRow = RowDataPacket & { id: number; username: string; password_hash: string };
 type AuditRow = RowDataPacket & {
@@ -27,6 +48,9 @@ type AuditRow = RowDataPacket & {
 
 const LIFT_COLUMNS = "id, code, name, note, status";
 const USER_COLUMNS = "id, line_user_id, name, status, note, created_at";
+// DATE 欄位以字串讀回，不經過 JavaScript 的 Date（會受時區影響）
+const RESERVATION_COLUMNS =
+  "id, DATE_FORMAT(date, '%Y-%m-%d') AS date, lift_id, user_id, status, created_at, created_by_type, created_by_id";
 
 function toUser(r: UserRow): User {
   return {
@@ -55,6 +79,18 @@ function actorId(actor: Actor): number {
   return actor.type === "admin" ? actor.adminId : actor.userId;
 }
 
+function toReservation(r: ReservationRow): Reservation {
+  return {
+    id: r.id,
+    date: r.date,
+    liftId: r.lift_id,
+    userId: r.user_id,
+    status: r.status,
+    createdAt: r.created_at,
+    createdBy: toActor(r.created_by_type, r.created_by_id),
+  };
+}
+
 function toAuditEntry(r: AuditRow): AuditEntry {
   return {
     id: Number(r.id),
@@ -71,11 +107,15 @@ function isDuplicateEntry(err: unknown): boolean {
   return typeof err === "object" && err !== null && (err as { code?: string }).code === "ER_DUP_ENTRY";
 }
 
-async function rethrowUnique<T>(field: string, run: () => Promise<T>): Promise<T> {
+/** field 是固定的欄位名稱，或依違反的索引名稱決定欄位的函式 */
+async function rethrowUnique<T>(field: string | ((message: string) => string), run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (err) {
-    if (isDuplicateEntry(err)) throw new UniqueViolationError(field);
+    if (isDuplicateEntry(err)) {
+      const message = String((err as { message?: string }).message ?? "");
+      throw new UniqueViolationError(typeof field === "string" ? field : field(message));
+    }
     throw err;
   }
 }
@@ -151,6 +191,29 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
     },
   };
 
+  const reservations: Store["reservations"] = {
+    async insert(input) {
+      const [res] = await rethrowUnique(
+        (message) => (message.includes("uq_reservations_user_date") ? "userDate" : "liftDate"),
+        () =>
+          db.query<ResultSetHeader>(
+            `INSERT INTO reservations (date, lift_id, user_id, status, created_at, created_by_type, created_by_id)
+             VALUES (?, ?, ?, 'active', ?, ?, ?)`,
+            [input.date, input.liftId, input.userId, input.createdAt, input.createdBy.type, actorId(input.createdBy)],
+          ),
+      );
+      return structuredClone({ id: res.insertId, ...input, status: "active" as const });
+    },
+    async listActive({ from, to }) {
+      const [rows] = await db.query<ReservationRow[]>(
+        `SELECT ${RESERVATION_COLUMNS} FROM reservations
+         WHERE status = 'active' AND date BETWEEN ? AND ? ORDER BY date, id`,
+        [from, to],
+      );
+      return rows.map(toReservation);
+    },
+  };
+
   const auditLog: Store["auditLog"] = {
     async append(input) {
       const [res] = await db.query<ResultSetHeader>(
@@ -200,7 +263,7 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
     },
   };
 
-  return { transaction, lifts, users, auditLog, admins };
+  return { transaction, lifts, users, reservations, auditLog, admins };
 }
 
 /** MariaDB 版儲存，正式與開發環境使用。 */

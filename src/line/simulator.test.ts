@@ -32,14 +32,14 @@ describe("LINE 模擬器", () => {
 
     await sim.follow(lineUserId);
     await sim.sendText(lineUserId, "王小明");
-    await sim.tapMenu(lineUserId, "reserve", "2026-12-14");
+    await sim.tapMenu(lineUserId, "reserve");
 
     expect(sim.transcript(lineUserId).map((e) => [e.from, e.kind, e.text])).toEqual([
       ["user", "follow", "加入好友"],
       ["bot", "reply", expect.stringContaining("請回覆你的名字")],
       ["user", "text", "王小明"],
       ["bot", "reply", expect.stringContaining("已送出，等管理者啟用")],
-      ["user", "postback", "預約自走車（2026-12-14）"],
+      ["user", "postback", "預約自走車"],
       ["bot", "reply", expect.stringContaining("尚未啟用")],
     ]);
   });
@@ -74,5 +74,30 @@ describe("LINE 模擬器", () => {
       ["bot", "reply"],
     ]);
     expect(await rules.queries.listUsers()).toHaveLength(1);
+  });
+
+  it("可以按回覆裡的按鈕：用日期選擇器挑一天，再按車況卡片上的「預約」", async () => {
+    const { lineUserId } = sim.addIdentity("測試甲");
+    await sim.sendText(lineUserId, "王小明");
+    const user = await rules.queries.findUserByLineUserId(lineUserId);
+    const admin = { actor: { type: "admin" as const, adminId: 1 }, now };
+    await rules.commands.activateUser(admin, user!.id);
+    await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
+
+    await sim.tapMenu(lineUserId, "reserve");
+    const picker = sim.transcript(lineUserId).at(-1)!;
+    expect(picker.message).toEqual(expect.objectContaining({ type: "flex" }));
+
+    await sim.postback(lineUserId, { data: "action=reserve", date: "2026-12-14", label: "選擇日期：2026-12-14" });
+    const cards = sim.transcript(lineUserId).at(-1)!;
+    expect(cards.text).toContain("12/14（一）");
+
+    const [, liftId] = /lift=(\d+)/.exec(JSON.stringify(cards.message))!;
+    await sim.postback(lineUserId, { data: `action=book&lift=${liftId}&date=2026-12-14`, label: "預約 A-01" });
+
+    expect(sim.transcript(lineUserId).slice(-2).map((e) => [e.from, e.kind, e.text])).toEqual([
+      ["user", "postback", "預約 A-01"],
+      ["bot", "reply", expect.stringContaining("預約成功")],
+    ]);
   });
 });

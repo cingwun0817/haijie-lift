@@ -1,6 +1,6 @@
 "use client";
 
-import { CarOutlined, DownOutlined, LogoutOutlined, MenuOutlined, MessageOutlined, TeamOutlined } from "@ant-design/icons";
+import { CalendarOutlined, CarOutlined, DownOutlined, LogoutOutlined, MenuOutlined, MessageOutlined, TeamOutlined } from "@ant-design/icons";
 import { Avatar, Badge, Button, Drawer, Dropdown, Flex, Grid, Layout, Menu, Tag, Tooltip, Typography, theme } from "antd";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -11,6 +11,7 @@ import { logoutAction } from "./actions";
 
 function navItems(pendingUsers: number) {
   return [
+    { key: "/admin", icon: <CalendarOutlined />, label: <Link href="/admin">車況表</Link> },
     { key: "/admin/lifts", icon: <CarOutlined />, label: <Link href="/admin/lifts">自走車</Link> },
     {
       key: "/admin/users",
@@ -66,7 +67,10 @@ export function AdminShell({
   const { token } = theme.useToken();
   const [loggingOut, startLogout] = useTransition();
   const items = navItems(pendingUsers);
-  const selected = items.filter((item) => pathname.startsWith(item.key)).map((item) => item.key);
+  // 首頁（/admin）只在完全相同時選取，其他頁面包含子路徑
+  const selected = items
+    .filter((item) => (item.key === "/admin" ? pathname === item.key : pathname.startsWith(item.key)))
+    .map((item) => item.key);
   // 伺服器端還不知道螢幕寬度，先當作大螢幕，避免第一次渲染閃爍
   const screens = Grid.useBreakpoint();
   const isDesktop = screens.lg ?? true;

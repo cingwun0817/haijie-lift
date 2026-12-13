@@ -107,6 +107,80 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
       });
     });
 
+    describe("預約", () => {
+      const createdAt = new Date("2026-12-13T01:00:00.000Z");
+      let lift1: number, lift2: number, user1: number, user2: number;
+      const base = (liftId: number, userId: number, date: string) => ({
+        date,
+        liftId,
+        userId,
+        createdAt,
+        createdBy: { type: "user" as const, userId },
+      });
+
+      beforeEach(async () => {
+        lift1 = (await store.lifts.insert({ code: "A-01", name: "a", note: "", status: "available" })).id;
+        lift2 = (await store.lifts.insert({ code: "B-01", name: "b", note: "", status: "available" })).id;
+        const u = { name: "u", status: "active", note: "", createdAt } as const;
+        user1 = (await store.users.insert({ ...u, lineUserId: "U1" })).id;
+        user2 = (await store.users.insert({ ...u, lineUserId: "U2" })).id;
+      });
+
+      it("新增後是有效預約，原樣讀回", async () => {
+        const r = await store.reservations.insert(base(lift1, user2, "2026-12-14"));
+
+        expect(r).toEqual({ id: r.id, status: "active", ...base(lift1, user2, "2026-12-14") });
+        expect(await store.reservations.listActive({ from: "2026-12-14", to: "2026-12-14" })).toEqual([r]);
+      });
+
+      it("列出日期範圍內（含頭尾）的有效預約，依日期再依 id 排序", async () => {
+        const d16 = await store.reservations.insert(base(lift1, user1, "2026-12-16"));
+        const d14a = await store.reservations.insert(base(lift1, user2, "2026-12-14"));
+        const d14b = await store.reservations.insert(base(lift2, user1, "2026-12-14"));
+        await store.reservations.insert(base(lift1, user1, "2026-12-13"));
+        await store.reservations.insert(base(lift1, user1, "2026-12-17"));
+
+        expect(await store.reservations.listActive({ from: "2026-12-14", to: "2026-12-16" })).toEqual([d14a, d14b, d16]);
+      });
+
+      it("同一天同一台自走車只能有一筆有效預約", async () => {
+        await store.reservations.insert(base(lift1, user1, "2026-12-14"));
+
+        await expect(store.reservations.insert(base(lift1, user2, "2026-12-14"))).rejects.toEqual(
+          new UniqueViolationError("liftDate"),
+        );
+        expect(await store.reservations.listActive({ from: "2026-12-14", to: "2026-12-14" })).toHaveLength(1);
+      });
+
+      it("同一天同一位使用者只能有一筆有效預約", async () => {
+        await store.reservations.insert(base(lift1, user1, "2026-12-14"));
+
+        await expect(store.reservations.insert(base(lift2, user1, "2026-12-14"))).rejects.toEqual(
+          new UniqueViolationError("userDate"),
+        );
+      });
+
+      it("建立者可以是管理者", async () => {
+        const r = await store.reservations.insert({
+          ...base(lift1, user1, "2026-12-14"),
+          createdBy: { type: "admin", adminId: 9 },
+        });
+
+        expect(await store.reservations.listActive({ from: "2026-12-14", to: "2026-12-14" })).toEqual([r]);
+      });
+
+      it("交易撤回時，預約也一起撤回", async () => {
+        await expect(
+          store.transaction(async (tx) => {
+            await tx.reservations.insert(base(lift1, user1, "2026-12-14"));
+            throw new Error("boom");
+          }),
+        ).rejects.toThrow("boom");
+
+        expect(await store.reservations.listActive({ from: "2026-12-14", to: "2026-12-14" })).toEqual([]);
+      });
+    });
+
     describe("交易", () => {
       it("成功時保留寫入並回傳結果", async () => {
         const result = await store.transaction(async (tx) => {

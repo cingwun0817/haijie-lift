@@ -42,9 +42,52 @@ export type User = {
   createdAt: Date;
 };
 
-export type AuditAction = "lift.created" | "lift.updated" | "user.registered" | "user.activated" | "user.updated";
+/** 預約狀態：有效、已取消（取消採軟刪除，紀錄保留）。 */
+export type ReservationStatus = "active" | "cancelled";
 
-export type AuditTarget = { type: "lift"; id: number } | { type: "user"; id: number };
+/**
+ * 預約：某位使用者對某台自走車、某一天的使用登記，本身即是使用紀錄。
+ * 同一天的有效預約中，一台自走車和一位使用者都只能出現一次。
+ */
+export type Reservation = {
+  id: number;
+  /** 台灣時間的日期（YYYY-MM-DD） */
+  date: string;
+  liftId: number;
+  userId: number;
+  status: ReservationStatus;
+  createdAt: Date;
+  /** 建立預約的操作者：使用者本人，或替他補登的管理者 */
+  createdBy: Actor;
+};
+
+/** 查詢結果裡的預約，附上預約人目前的名字 */
+export type ReservationView = Reservation & { userName: string };
+
+/** 某台自走車在某一天的狀態：可預約、已被預約、維修中 */
+export type LiftDayState = "available" | "reserved" | "maintenance";
+
+/** 某台自走車在某一天的車況 */
+export type LiftDay = { lift: Lift; state: LiftDayState; reservation: ReservationView | null };
+
+/** 車況表：自走車 × 連續的日期 */
+export type Board = {
+  dates: string[];
+  rows: { lift: Lift; cells: { date: string; state: LiftDayState; reservation: ReservationView | null }[] }[];
+};
+
+export type AuditAction =
+  | "lift.created"
+  | "lift.updated"
+  | "user.registered"
+  | "user.activated"
+  | "user.updated"
+  | "reservation.created";
+
+export type AuditTarget =
+  | { type: "lift"; id: number }
+  | { type: "user"; id: number }
+  | { type: "reservation"; id: number };
 
 /** 操作紀錄：誰、何時、對哪個目標、做了什麼。只能新增。 */
 export type AuditEntry = {
@@ -72,6 +115,11 @@ export type RuleErrorCode =
   | "user_not_found"
   | "line_user_taken"
   | "user_already_active"
+  | "user_not_active"
+  | "lift_unavailable"
+  | "date_out_of_range"
+  | "lift_taken"
+  | "user_has_reservation"
   | "forbidden"
   | "invalid_input";
 
