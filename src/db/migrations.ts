@@ -42,6 +42,22 @@ export const migrations: { id: string; statements: string[] }[] = [
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     ],
   },
+  {
+    id: "0002_users",
+    statements: [
+      `CREATE TABLE users (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        line_user_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+        name VARCHAR(100) NOT NULL,
+        status ENUM('pending', 'active', 'disabled') NOT NULL DEFAULT 'pending',
+        note TEXT NOT NULL,
+        created_at DATETIME(3) NOT NULL,
+        updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+        UNIQUE KEY uq_users_line_user_id (line_user_id),
+        KEY idx_users_status (status)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    ],
+  },
 ];
 
 /** 套用尚未執行的 migration。可重複呼叫。 */

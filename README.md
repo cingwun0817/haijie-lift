@@ -26,8 +26,16 @@ docker compose up
 | `ADMIN_USERNAME` | `admin` | 第一次啟動時建立的管理者帳號 |
 | `ADMIN_PASSWORD` | `admin-dev-password` | 第一次啟動時建立的管理者密碼 |
 | `SESSION_SECRET` | 開發用固定字串 | 簽署登入 session 的金鑰，至少 32 字元 |
+| `DEV_MODE` | `true` | 開發模式：開啟 LINE 模擬器（<http://localhost:3000/dev/line>）。`NODE_ENV=production` 時一定關閉，設定了會拒絕啟動 |
+| `LINE_CHANNEL_SECRET` | （空） | 驗證 LINE webhook 簽章；留空時 `/api/line/webhook` 一律回應 503 |
 | `DB_HOST_PORT` | `3306` | MariaDB 對本機開放的埠 |
 | `APP_HOST_PORT` | `3000` | Next.js 對本機開放的埠 |
+
+### 開發模式：LINE 模擬器
+
+還沒接上 LINE 官方帳號前，用 <http://localhost:3000/dev/line> 模擬 LINE 使用者：新增模擬使用者、加好友、傳文字、封鎖、點圖文選單。事件經過和真正 webhook 相同的 LINE 轉接層，回覆和推播送到記錄用的假客戶端，顯示在對話中；管理者在後台啟用使用者後，推播也會出現在那位使用者的對話裡。
+
+模擬的對話記錄只存在記憶體，伺服器重新啟動後會清空；系統裡已有的使用者仍會列在模擬器中。
 
 要清空開發資料（包括管理者帳號）重新開始：
 
@@ -67,8 +75,10 @@ npm run typecheck
 | `src/reservation/memory-store.ts` | 記憶體版儲存（單元測試用） |
 | `src/reservation/mariadb-store.ts` | MariaDB 版儲存 |
 | `src/reservation/store.contract.ts` | 兩種儲存共用的儲存測試 |
+| `src/line/` | **LINE 轉接層**（簽章驗證、事件轉成指令、回覆與推播）、LINE 客戶端介面與記錄用的假客戶端、開發模式與模擬器 |
+| `src/lib/taipei-time.ts` | 台灣時間的日期與顯示格式 |
 | `src/db/` | 連線池、資料表結構（migrations） |
 | `src/auth/` | 密碼雜湊、管理者建立與登入、session |
-| `src/app/` | Next.js 頁面（登入、後台） |
+| `src/app/` | Next.js 頁面（登入、後台、開發模式的 LINE 模擬器）與 LINE webhook（`api/line/webhook`） |
 
 測試檔命名：`*.test.ts` 是單元測試，`*.int.test.ts` 是需要 MariaDB 的整合測試。

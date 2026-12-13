@@ -54,6 +54,59 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
       });
     });
 
+    describe("使用者", () => {
+      const base = {
+        lineUserId: "U0001",
+        name: "王小明",
+        status: "pending",
+        note: "",
+        createdAt: new Date("2026-12-13T01:00:00.000Z"),
+      } as const;
+
+      it("新增後可以用 id 和 LINE user ID 找到", async () => {
+        const user = await store.users.insert(base);
+
+        expect(await store.users.findById(user.id)).toEqual({ id: user.id, ...base });
+        expect(await store.users.findByLineUserId("U0001")).toEqual(user);
+        expect(await store.users.findById(user.id + 1000)).toBeNull();
+        expect(await store.users.findByLineUserId("U9999")).toBeNull();
+      });
+
+      it("LINE user ID 重複時丟出唯一性錯誤", async () => {
+        await store.users.insert(base);
+
+        await expect(store.users.insert({ ...base, name: "另一位" })).rejects.toBeInstanceOf(UniqueViolationError);
+        expect(await store.users.list()).toHaveLength(1);
+      });
+
+      it("LINE user ID 區分大小寫", async () => {
+        await store.users.insert({ ...base, lineUserId: "Uabc" });
+        await store.users.insert({ ...base, lineUserId: "UABC" });
+
+        expect(await store.users.list()).toHaveLength(2);
+      });
+
+      it("列表依 id 排序", async () => {
+        const a = await store.users.insert({ ...base, lineUserId: "U1" });
+        const b = await store.users.insert({ ...base, lineUserId: "U2", status: "active" });
+
+        expect((await store.users.list()).map((u) => u.id)).toEqual([a.id, b.id]);
+      });
+
+      it("更新只改指定欄位；找不到時回傳 null", async () => {
+        const user = await store.users.insert(base);
+
+        expect(await store.users.update(user.id, { status: "active" })).toEqual({ ...user, status: "active" });
+        expect(await store.users.update(user.id, { name: "王大明", note: "早班" })).toEqual({
+          ...user,
+          status: "active",
+          name: "王大明",
+          note: "早班",
+        });
+        expect(await store.users.update(user.id + 1000, { note: "z" })).toBeNull();
+      });
+    });
+
     describe("交易", () => {
       it("成功時保留寫入並回傳結果", async () => {
         const result = await store.transaction(async (tx) => {

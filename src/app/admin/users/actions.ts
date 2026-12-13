@@ -1,0 +1,32 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import type { UpdateUserInput } from "@/reservation/rules";
+import type { RuleError } from "@/reservation/types";
+import { app } from "@/server/app";
+import { adminContext, text } from "../admin-context";
+
+export type UserActionResult = { ok: true } | { ok: false; error: RuleError };
+export type ActivateUserResult = { ok: true; notified: boolean } | { ok: false; error: RuleError };
+
+export async function activateUserAction(userId: number): Promise<ActivateUserResult> {
+  const ctx = await adminContext();
+  const { rules, line } = app();
+  const result = await rules.commands.activateUser(ctx, Number(userId));
+  if (!result.ok) return result;
+  // 啟用已經成立；推播失敗只回報，不撤回啟用
+  const report = await line.deliverNotifications(result.notifications);
+  revalidatePath("/admin", "layout");
+  return { ok: true, notified: report.failed === 0 };
+}
+
+export async function updateUserAction(userId: number, input: UpdateUserInput): Promise<UserActionResult> {
+  const ctx = await adminContext();
+  const result = await app().rules.commands.updateUser(ctx, Number(userId), {
+    name: text(input?.name),
+    note: text(input?.note),
+  });
+  if (!result.ok) return result;
+  revalidatePath("/admin/users");
+  return { ok: true };
+}
