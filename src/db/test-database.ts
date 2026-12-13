@@ -20,7 +20,7 @@ export function openTestDatabase() {
     async reset() {
       migrated ??= migrate(pool);
       await migrated;
-      for (const table of ["audit_log", "lifts", "admins"]) {
+      for (const table of ["audit_log", "users", "lifts", "admins"]) {
         await pool.query(`TRUNCATE TABLE ${table}`);
       }
     },

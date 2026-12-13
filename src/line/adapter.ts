@@ -1,0 +1,144 @@
+import type { ReservationRules } from "@/reservation/rules";
+import type { Notification, User } from "@/reservation/types";
+import type { LineClient, LineMessage } from "./client";
+import type { MessageEvent, WebhookBody, WebhookEvent } from "./events";
+import { replies } from "./replies";
+import { verifySignature } from "./signature";
+
+export type LineAdapterDeps = {
+  rules: ReservationRules;
+  client: LineClient;
+  channelSecret: string;
+  /** 現在時間；預約規則模組不讀系統時鐘，由這裡傳入 */
+  now: () => Date;
+};
+
+/** 圖文選單的 postback data（action=reserve、action=my-reservations） */
+export const MENU_ACTIONS = { reserve: "reserve", myReservations: "my-reservations" } as const;
+
+export type MenuAction = (typeof MENU_ACTIONS)[keyof typeof MENU_ACTIONS];
+
+export function menuPostbackData(action: MenuAction): string {
+  return new URLSearchParams({ action }).toString();
+}
+
+function notificationMessages(notification: Notification): LineMessage[] {
+  switch (notification.kind) {
+    case "user.activated":
+      return [replies.activated()];
+  }
+}
+
+/**
+ * LINE 轉接層：驗證 webhook 簽章，把 LINE 事件轉成預約規則模組的指令或查詢，
+ * 再把結果轉成回覆訊息；也負責把規則模組產生的通知轉成推播。
+ * 使用者自己的操作一律用回覆訊息，只有通知才用推播。
+ */
+export function createLineAdapter({ rules, client, channelSecret, now }: LineAdapterDeps) {
+  function onFollow(user: User | null): LineMessage[] {
+    // 封鎖後重新加好友：依 LINE user ID 接回原本的資料
+    if (!user) return [replies.askName()];
+    if (user.status === "active") return [replies.welcomeBackActive(user)];
+    if (user.status === "disabled") return [replies.welcomeBackDisabled(user)];
+    return [replies.welcomeBackPending(user)];
+  }
+
+  async function onMessage(event: MessageEvent, lineUserId: string, user: User | null): Promise<LineMessage[]> {
+    if (user) {
+      if (user.status === "pending") return [replies.stillPending(user)];
+      if (user.status === "disabled") return [replies.disabled()];
+      return [replies.useMenu()];
+    }
+    // 已經有 LINE user ID 但還沒有名字：這則文字訊息就是名字
+    if (event.message.type !== "text" || !("text" in event.message) || !event.message.text.trim()) {
+      return [replies.askNameAgain()];
+    }
+    const result = await rules.commands.registerUser({ now: now() }, { lineUserId, name: event.message.text });
+    if (result.ok) return [replies.registered(result.value)];
+    if (result.error.code === "line_user_taken") {
+      // 同時收到兩則訊息時，另一則已經建立了使用者
+      const existing = await rules.queries.findUserByLineUserId(lineUserId);
+      return existing ? [replies.stillPending(existing)] : [replies.askNameAgain()];
+    }
+    return [replies.invalidName(result.error.message)];
+  }
+
+  function onPostback(user: User | null): LineMessage[] {
+    if (!user) return [replies.askName()];
+    // 待啟用的使用者點選單任何功能，都回覆「尚未啟用」
+    if (user.status === "pending") return [replies.notActivated()];
+    if (user.status === "disabled") return [replies.disabled()];
+    return [replies.comingSoon()];
+  }
+
+  async function respond(event: WebhookEvent): Promise<LineMessage[]> {
+    // 只處理一對一聊天室；群組和聊天室不在 v1 範圍內
+    if (event.source.type !== "user") return [];
+    const lineUserId = event.source.userId;
+    if (event.type === "unfollow") return []; // 封鎖時資料保留不動，也無法回覆
+    const user = await rules.queries.findUserByLineUserId(lineUserId);
+    switch (event.type) {
+      case "follow":
+        return onFollow(user);
+      case "message":
+        return onMessage(event, lineUserId, user);
+      case "postback":
+        return onPostback(user);
+      default:
+        return [];
+    }
+  }
+
+  async function handleEvent(event: WebhookEvent): Promise<void> {
+    const messages = await respond(event);
+    if (messages.length > 0 && "replyToken" in event) await client.reply(event.replyToken, messages);
+  }
+
+  return {
+    /** 處理 LINE 送來的 webhook；rawBody 必須是收到的原始內容，才能驗證簽章。 */
+    async handleWebhook(rawBody: string, signature: string | null): Promise<{ status: 200 | 400 | 401 | 503 }> {
+      // 沒有設定 Channel secret 時，任何人都能用空字串算出「正確」的簽章，所以一律拒絕
+      if (!channelSecret) return { status: 503 };
+      if (!verifySignature(rawBody, signature, channelSecret)) return { status: 401 };
+      let body: WebhookBody;
+      try {
+        body = JSON.parse(rawBody) as WebhookBody;
+      } catch {
+        return { status: 400 };
+      }
+      if (!body || !Array.isArray(body.events)) return { status: 400 };
+      for (const event of body.events) {
+        try {
+          await handleEvent(event);
+        } catch (err) {
+          // 一個事件失敗不影響其他事件；仍回應 200，避免 LINE 重送已處理的事件
+          console.error("[line] 處理事件失敗", event.type, err);
+        }
+      }
+      return { status: 200 };
+    },
+
+    /** 不經簽章驗證直接處理一個事件；只給開發模式使用。 */
+    handleEvent,
+
+    /** 把預約規則模組產生的通知推播給收件的使用者。推播失敗只記錄，不丟出錯誤。 */
+    async deliverNotifications(notifications: Notification[]): Promise<{ delivered: number; failed: number }> {
+      let delivered = 0;
+      let failed = 0;
+      for (const notification of notifications) {
+        try {
+          const user = await rules.queries.findUser(notification.userId);
+          if (!user) throw new Error(`找不到使用者 ${notification.userId}`);
+          await client.push(user.lineUserId, notificationMessages(notification));
+          delivered++;
+        } catch (err) {
+          failed++;
+          console.error("[line] 推播失敗", notification, err);
+        }
+      }
+      return { delivered, failed };
+    },
+  };
+}
+
+export type LineAdapter = ReturnType<typeof createLineAdapter>;

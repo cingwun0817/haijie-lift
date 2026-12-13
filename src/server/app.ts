@@ -1,23 +1,71 @@
 import "server-only";
 import type { Pool } from "mysql2/promise";
 import { createPool } from "@/db/pool";
+import { createLineAdapter, type LineAdapter } from "@/line/adapter";
+import { createRecordingLineClient, type LineClient, type RecordingLineClient } from "@/line/client";
+import { devModeEnabled } from "@/line/dev-mode";
+import { createLineSimulator, type LineSimulator } from "@/line/simulator";
 import { createMariaDbStore } from "@/reservation/mariadb-store";
 import { createReservationRules, type ReservationRules } from "@/reservation/rules";
 import type { Store } from "@/reservation/store";
 
-type App = { pool: Pool; store: Store; rules: ReservationRules };
+type App = {
+  pool: Pool;
+  store: Store;
+  rules: ReservationRules;
+  line: LineAdapter;
+  /** 只有開發模式才有 */
+  simulator: LineSimulator | null;
+};
 
-// 開發模式的熱重載會重新執行模組；把連線池掛在 globalThis 避免一直開新連線
-const globalForApp = globalThis as unknown as { __haijieApp?: App };
+/** 還沒接上真正的 Messaging API 前使用：送出時丟出錯誤，由轉接層記錄下來。 */
+const unconfiguredLineClient: LineClient = {
+  async reply() {
+    throw new Error("LINE 客戶端尚未設定");
+  },
+  async push() {
+    throw new Error("LINE 客戶端尚未設定");
+  },
+};
 
-/** 應用程式共用的儲存與預約規則模組（MariaDB 版）。 */
-export function app(): App {
-  if (!globalForApp.__haijieApp) {
+// 開發模式的熱重載會重新執行模組。連線池、假客戶端記錄的訊息和模擬器的身分要跨過熱重載保留，
+// 掛在 globalThis；規則模組和轉接層則每次重新建立，才會用到最新的程式碼。
+type Persistent = { pool: Pool; simulator: LineSimulator | null; recording: RecordingLineClient | null };
+const globalForApp = globalThis as unknown as { __haijiePersistent?: Persistent };
+let instance: App | undefined;
+
+function persistent(): Persistent {
+  if (!globalForApp.__haijiePersistent) {
     const url = process.env.DATABASE_URL;
     if (!url) throw new Error("DATABASE_URL 必須設定");
-    const pool = createPool(url);
-    const store = createMariaDbStore(pool);
-    globalForApp.__haijieApp = { pool, store, rules: createReservationRules(store) };
+    const recording = devModeEnabled() ? createRecordingLineClient() : null;
+    const simulator = recording
+      ? createLineSimulator({
+          // 透過 app() 取得目前的轉接層，熱重載之後也會用到最新的程式碼
+          adapter: { handleEvent: (event) => app().line.handleEvent(event) },
+          client: recording,
+          now: () => new Date(),
+        })
+      : null;
+    globalForApp.__haijiePersistent = { pool: createPool(url), simulator, recording };
   }
-  return globalForApp.__haijieApp;
+  return globalForApp.__haijiePersistent;
+}
+
+/** 應用程式共用的儲存、預約規則模組（MariaDB 版）和 LINE 轉接層。 */
+export function app(): App {
+  if (!instance) {
+    const { pool, simulator, recording } = persistent();
+    const store = createMariaDbStore(pool);
+    const rules = createReservationRules(store);
+    // 開發模式：LINE 的回覆和推播都送到記錄用的假客戶端，給模擬器頁面顯示
+    const line = createLineAdapter({
+      rules,
+      client: recording ?? unconfiguredLineClient,
+      channelSecret: process.env.LINE_CHANNEL_SECRET ?? "",
+      now: () => new Date(),
+    });
+    instance = { pool, store, rules, line, simulator };
+  }
+  return instance;
 }

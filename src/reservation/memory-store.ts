@@ -1,11 +1,12 @@
 import { UniqueViolationError, type Admin, type Store } from "./store";
-import type { AuditEntry, Lift } from "./types";
+import type { AuditEntry, Lift, User } from "./types";
 
 type State = {
   lifts: Lift[];
+  users: User[];
   auditLog: AuditEntry[];
   admins: Admin[];
-  nextId: { lift: number; audit: number; admin: number };
+  nextId: { lift: number; user: number; audit: number; admin: number };
 };
 
 function cloneState(s: State): State {
@@ -16,9 +17,10 @@ function cloneState(s: State): State {
 export function createMemoryStore(): Store {
   let state: State = {
     lifts: [],
+    users: [],
     auditLog: [],
     admins: [],
-    nextId: { lift: 1, audit: 1, admin: 1 },
+    nextId: { lift: 1, user: 1, audit: 1, admin: 1 },
   };
 
   // 交易以快照實作；為了不讓一個交易的撤回蓋掉別人的寫入，
@@ -61,6 +63,34 @@ export function createMemoryStore(): Store {
         return state.lifts
           .map((l) => ({ ...l }))
           .sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
+      },
+    },
+
+    users: {
+      async insert(input) {
+        if (state.users.some((u) => u.lineUserId === input.lineUserId)) {
+          throw new UniqueViolationError("lineUserId");
+        }
+        const user: User = structuredClone({ id: state.nextId.user++, ...input });
+        state.users.push(user);
+        return structuredClone(user);
+      },
+      async update(id, patch) {
+        const user = state.users.find((u) => u.id === id);
+        if (!user) return null;
+        Object.assign(user, patch);
+        return structuredClone(user);
+      },
+      async findById(id) {
+        const user = state.users.find((u) => u.id === id);
+        return user ? structuredClone(user) : null;
+      },
+      async findByLineUserId(lineUserId) {
+        const user = state.users.find((u) => u.lineUserId === lineUserId);
+        return user ? structuredClone(user) : null;
+      },
+      async list() {
+        return state.users.map((u) => structuredClone(u)).sort((a, b) => a.id - b.id);
       },
     },
 
@@ -114,6 +144,7 @@ export function createMemoryStore(): Store {
         }
       }),
     lifts: locked(inTx.lifts),
+    users: locked(inTx.users),
     auditLog: locked(inTx.auditLog),
     admins: locked(inTx.admins),
   };

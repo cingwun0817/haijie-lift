@@ -1,0 +1,78 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { createMemoryStore } from "@/reservation/memory-store";
+import { createReservationRules, type ReservationRules } from "@/reservation/rules";
+import { createLineAdapter } from "./adapter";
+import { createRecordingLineClient } from "./client";
+import { createLineSimulator, type LineSimulator } from "./simulator";
+
+const now = new Date("2026-12-13T09:00:00+08:00");
+let rules: ReservationRules;
+let sim: LineSimulator;
+let line: ReturnType<typeof createLineAdapter>;
+
+beforeEach(() => {
+  rules = createReservationRules(createMemoryStore());
+  const client = createRecordingLineClient();
+  line = createLineAdapter({ rules, client, channelSecret: "", now: () => now });
+  sim = createLineSimulator({ adapter: line, client, now: () => now });
+});
+
+describe("LINE 模擬器", () => {
+  it("新增的模擬使用者有一個 LINE user ID，可以列出", () => {
+    const a = sim.addIdentity("測試甲");
+    const b = sim.addIdentity("測試乙");
+
+    expect(a.lineUserId).toMatch(/^U[0-9a-f]{32}$/);
+    expect(a.lineUserId).not.toBe(b.lineUserId);
+    expect(sim.identities()).toEqual([a, b]);
+  });
+
+  it("加好友、傳文字、點選單，依序看到自己送出的內容和系統的回覆", async () => {
+    const { lineUserId } = sim.addIdentity("測試甲");
+
+    await sim.follow(lineUserId);
+    await sim.sendText(lineUserId, "王小明");
+    await sim.tapMenu(lineUserId, "reserve", "2026-12-14");
+
+    expect(sim.transcript(lineUserId).map((e) => [e.from, e.kind, e.text])).toEqual([
+      ["user", "follow", "加入好友"],
+      ["bot", "reply", expect.stringContaining("請回覆你的名字")],
+      ["user", "text", "王小明"],
+      ["bot", "reply", expect.stringContaining("已送出，等管理者啟用")],
+      ["user", "postback", "預約自走車（2026-12-14）"],
+      ["bot", "reply", expect.stringContaining("尚未啟用")],
+    ]);
+  });
+
+  it("推播出現在收件人的對話中，不會出現在別人的對話", async () => {
+    const a = sim.addIdentity("測試甲");
+    const b = sim.addIdentity("測試乙");
+    await sim.sendText(a.lineUserId, "王小明");
+    await sim.sendText(b.lineUserId, "李小華");
+    const user = await rules.queries.findUserByLineUserId(a.lineUserId);
+    const result = await rules.commands.activateUser({ actor: { type: "admin", adminId: 1 }, now }, user!.id);
+    if (!result.ok) throw new Error("setup failed");
+
+    await line.deliverNotifications(result.notifications);
+
+    expect(sim.transcript(a.lineUserId).at(-1)).toEqual(
+      expect.objectContaining({ from: "bot", kind: "push", text: expect.stringContaining("你現在可以預約了") }),
+    );
+    expect(sim.transcript(b.lineUserId).some((e) => e.kind === "push")).toBe(false);
+  });
+
+  it("封鎖會記錄在對話中，重新加好友時接回原本的資料", async () => {
+    const { lineUserId } = sim.addIdentity("測試甲");
+    await sim.sendText(lineUserId, "王小明");
+
+    await sim.unfollow(lineUserId);
+    await sim.follow(lineUserId);
+
+    expect(sim.transcript(lineUserId).slice(-3).map((e) => [e.from, e.kind])).toEqual([
+      ["user", "unfollow"],
+      ["user", "follow"],
+      ["bot", "reply"],
+    ]);
+    expect(await rules.queries.listUsers()).toHaveLength(1);
+  });
+});

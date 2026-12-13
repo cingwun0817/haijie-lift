@@ -25,9 +25,26 @@ export type Lift = {
   status: LiftStatus;
 };
 
-export type AuditAction = "lift.created" | "lift.updated";
+/** 使用者狀態：待啟用、已啟用、已停用。 */
+export type UserStatus = "pending" | "active" | "disabled";
 
-export type AuditTarget = { type: "lift"; id: number };
+/** 名字的長度上限（以字元計，表情符號算一個字） */
+export const USER_NAME_MAX_LENGTH = 50;
+
+/** 使用者：透過 LINE 官方帳號預約的人，與 LINE user ID 一對一綁定。 */
+export type User = {
+  id: number;
+  /** LINE user ID，唯一；建立後不能修改 */
+  lineUserId: string;
+  name: string;
+  status: UserStatus;
+  note: string;
+  createdAt: Date;
+};
+
+export type AuditAction = "lift.created" | "lift.updated" | "user.registered" | "user.activated" | "user.updated";
+
+export type AuditTarget = { type: "lift"; id: number } | { type: "user"; id: number };
 
 /** 操作紀錄：誰、何時、對哪個目標、做了什麼。只能新增。 */
 export type AuditEntry = {
@@ -43,10 +60,20 @@ export type AuditEntry = {
 /** 應推播給某位使用者的通知；真正送出由外層負責。 */
 export type Notification = {
   userId: number;
-  kind: string;
+  kind: NotificationKind;
 };
 
-export type RuleErrorCode = "lift_code_taken" | "lift_not_found" | "invalid_input";
+/** 通知類型。user.activated：帳號被管理者啟用。 */
+export type NotificationKind = "user.activated";
+
+export type RuleErrorCode =
+  | "lift_code_taken"
+  | "lift_not_found"
+  | "user_not_found"
+  | "line_user_taken"
+  | "user_already_active"
+  | "forbidden"
+  | "invalid_input";
 
 export type RuleError = {
   code: RuleErrorCode;

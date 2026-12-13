@@ -1,7 +1,10 @@
-import type { Actor, AuditAction, AuditEntry, AuditTarget, Lift, LiftStatus } from "./types";
+import type { Actor, AuditAction, AuditEntry, AuditTarget, Lift, LiftStatus, User } from "./types";
 
 export type NewLift = { code: string; name: string; note: string; status: LiftStatus };
 export type LiftPatch = Partial<Pick<Lift, "name" | "note" | "status">>;
+
+export type NewUser = Omit<User, "id">;
+export type UserPatch = Partial<Pick<User, "name" | "note" | "status">>;
 
 export type NewAuditEntry = {
   occurredAt: Date;
@@ -38,6 +41,18 @@ export interface Store {
     findByCode(code: string): Promise<Lift | null>;
     /** 依編號排序 */
     list(): Promise<Lift[]>;
+  };
+
+  users: {
+    /** LINE user ID 重複時丟出 UniqueViolationError("lineUserId") */
+    insert(user: NewUser): Promise<User>;
+    /** 找不到時回傳 null */
+    update(id: number, patch: UserPatch): Promise<User | null>;
+    findById(id: number): Promise<User | null>;
+    /** 區分大小寫 */
+    findByLineUserId(lineUserId: string): Promise<User | null>;
+    /** 依 id 排序 */
+    list(): Promise<User[]>;
   };
 
   auditLog: {

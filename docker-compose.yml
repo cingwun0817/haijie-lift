@@ -33,6 +33,10 @@ services:
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin-dev-password}
       SESSION_SECRET: ${SESSION_SECRET:-dev-only-session-secret-change-me-0123456789}
+      # 開發模式：LINE 模擬器（/dev/line）。正式環境必須關閉
+      DEV_MODE: ${DEV_MODE:-true}
+      # 還沒接上 LINE 官方帳號前可以留空；留空時 webhook 一律回應 503
+      LINE_CHANNEL_SECRET: ${LINE_CHANNEL_SECRET:-}
     ports:
       - "127.0.0.1:${APP_HOST_PORT:-3000}:3000"
     volumes:

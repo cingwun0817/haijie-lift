@@ -1,7 +1,7 @@
 "use client";
 
-import { CarOutlined, DownOutlined, LogoutOutlined, MenuOutlined } from "@ant-design/icons";
-import { Avatar, Button, Drawer, Dropdown, Flex, Grid, Layout, Menu, Tag, Typography, theme } from "antd";
+import { CarOutlined, DownOutlined, LogoutOutlined, MenuOutlined, MessageOutlined, TeamOutlined } from "@ant-design/icons";
+import { Avatar, Badge, Button, Drawer, Dropdown, Flex, Grid, Layout, Menu, Tag, Tooltip, Typography, theme } from "antd";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -9,7 +9,27 @@ import { BrandMark } from "../brand-mark";
 import { SiteFooter } from "../site-footer";
 import { logoutAction } from "./actions";
 
-const NAV_ITEMS = [{ key: "/admin/lifts", icon: <CarOutlined />, label: <Link href="/admin/lifts">自走車</Link> }];
+function navItems(pendingUsers: number) {
+  return [
+    { key: "/admin/lifts", icon: <CarOutlined />, label: <Link href="/admin/lifts">自走車</Link> },
+    {
+      key: "/admin/users",
+      icon: <TeamOutlined />,
+      label: (
+        <Link href="/admin/users">
+          <Flex align="center" justify="space-between">
+            <span>使用者</span>
+            {pendingUsers > 0 && (
+              <Tooltip title={`${pendingUsers} 位待啟用`} placement="right">
+                <Badge count={pendingUsers} color="#f59e0b" aria-label={`${pendingUsers} 位待啟用`} />
+              </Tooltip>
+            )}
+          </Flex>
+        </Link>
+      ),
+    },
+  ];
+}
 
 function Brand() {
   return (
@@ -30,16 +50,23 @@ function Brand() {
 export function AdminShell({
   username,
   isDev,
+  devMode,
+  pendingUsers,
   children,
 }: {
   username: string;
   isDev: boolean;
+  /** 開發模式開啟時，頂端列多一個 LINE 模擬器的連結 */
+  devMode: boolean;
+  /** 導覽列顯示的待啟用人數 */
+  pendingUsers: number;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
   const { token } = theme.useToken();
   const [loggingOut, startLogout] = useTransition();
-  const selected = NAV_ITEMS.filter((item) => pathname.startsWith(item.key)).map((item) => item.key);
+  const items = navItems(pendingUsers);
+  const selected = items.filter((item) => pathname.startsWith(item.key)).map((item) => item.key);
   // 伺服器端還不知道螢幕寬度，先當作大螢幕，避免第一次渲染閃爍
   const screens = Grid.useBreakpoint();
   const isDesktop = screens.lg ?? true;
@@ -50,7 +77,7 @@ export function AdminShell({
     <Menu
       mode="inline"
       selectedKeys={selected}
-      items={NAV_ITEMS}
+      items={items}
       onClick={() => setDrawerOpen(false)}
       style={{ borderInlineEnd: "none", padding: "8px 12px" }}
     />
@@ -84,9 +111,19 @@ export function AdminShell({
           <Flex align="center" justify="space-between" style={{ height: "100%" }}>
             <Flex align="center" gap={8}>
               {!isDesktop && (
-                <Button type="text" icon={<MenuOutlined />} aria-label="開啟選單" onClick={() => setDrawerOpen(true)} />
+                // 導覽列收在抽屜裡時，選單按鈕上也要看得到待啟用人數
+                <Badge count={pendingUsers} size="small" color="#f59e0b" offset={[-4, 4]}>
+                  <Button type="text" icon={<MenuOutlined />} aria-label="開啟選單" onClick={() => setDrawerOpen(true)} />
+                </Badge>
               )}
               {isDev && <Tag color="gold">開發環境</Tag>}
+              {devMode && (
+                <Link href="/dev/line" target="_blank">
+                  <Button size="small" icon={<MessageOutlined />}>
+                    LINE 模擬器
+                  </Button>
+                </Link>
+              )}
             </Flex>
             <Dropdown
               trigger={["click"]}

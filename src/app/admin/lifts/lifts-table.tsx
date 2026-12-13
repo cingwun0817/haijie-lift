@@ -48,13 +48,88 @@ function StatCard({ label, value, dot }: { label: string; value: number; dot?: s
   );
 }
 
+function LiftForm({
+  editing,
+  onCancel,
+  onSaved,
+}: {
+  editing: NonNullable<Editing>;
+  onCancel: () => void;
+  onSaved: () => void;
+}) {
+  const { message } = App.useApp();
+  const [form] = Form.useForm<LiftFormValues>();
+  const [pending, startTransition] = useTransition();
+  const isEdit = editing.mode === "edit";
+  const initialValues: LiftFormValues = isEdit
+    ? { code: editing.lift.code, name: editing.lift.name, note: editing.lift.note }
+    : { code: "", name: "", note: "" };
+
+  const submit = (values: LiftFormValues) =>
+    startTransition(async () => {
+      const input = { name: values.name, note: values.note ?? "" };
+      const result: LiftActionResult = isEdit
+        ? await updateLiftAction(editing.lift.id, input)
+        : await createLiftAction({ ...input, code: values.code });
+
+      if (!result.ok) {
+        // 編號重複的原因顯示在編號欄位下方；其他錯誤用提示訊息
+        if (result.error.code === "lift_code_taken") {
+          form.setFields([{ name: "code", errors: [result.error.message] }]);
+        } else {
+          message.error(result.error.message);
+        }
+        return;
+      }
+      message.success(isEdit ? "已儲存" : "已新增自走車");
+      onSaved();
+    });
+
+  return (
+    <Form<LiftFormValues>
+      form={form}
+      layout="vertical"
+      initialValues={initialValues}
+      onFinish={submit}
+      disabled={pending}
+      style={{ marginTop: 20 }}
+    >
+      <Form.Item
+        name="code"
+        label="編號"
+        extra={isEdit ? "編號建立後不能修改" : undefined}
+        rules={[{ required: true, whitespace: true, message: "請輸入編號" }]}
+      >
+        <Input maxLength={64} placeholder="例如 A-01" disabled={isEdit} />
+      </Form.Item>
+      <Form.Item
+        name="name"
+        label="名稱或描述"
+        rules={[{ required: true, whitespace: true, message: "請輸入名稱或描述" }]}
+      >
+        <Input maxLength={255} placeholder="例如 一號自走車" />
+      </Form.Item>
+      <Form.Item name="note" label="備註">
+        <Input.TextArea rows={3} placeholder="選填，例如停放位置" />
+      </Form.Item>
+      <Flex justify="flex-end" gap={8}>
+        <Button onClick={onCancel}>取消</Button>
+        <Button type="primary" htmlType="submit" loading={pending}>
+          {isEdit ? "儲存" : "新增"}
+        </Button>
+      </Flex>
+    </Form>
+  );
+}
+
 export function LiftsTable({ lifts }: { lifts: Lift[] }) {
   const { message } = App.useApp();
   const router = useRouter();
-  const [form] = Form.useForm<LiftFormValues>();
+  // 關閉時保留 editing，讓對話框的關閉動畫期間內容不會消失；openCount 讓每次開啟都重新掛載表單
   const [editing, setEditing] = useState<Editing>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [openCount, setOpenCount] = useState(0);
   const [keyword, setKeyword] = useState("");
-  const [pending, startTransition] = useTransition();
 
   const counts = useMemo(() => {
     const c: Record<LiftStatus, number> = { available: 0, maintenance: 0, retired: 0 };
@@ -68,34 +143,11 @@ export function LiftsTable({ lifts }: { lifts: Lift[] }) {
     return lifts.filter((l) => [l.code, l.name, l.note].some((v) => v.toLowerCase().includes(k)));
   }, [lifts, keyword]);
 
-  // 關閉對話框時表單會卸載，所以每次開啟都是乾淨的初始值、沒有殘留的錯誤訊息
-  const initialValues: LiftFormValues =
-    editing?.mode === "edit"
-      ? { code: editing.lift.code, name: editing.lift.name, note: editing.lift.note }
-      : { code: "", name: "", note: "" };
-
-  const submit = (values: LiftFormValues) =>
-    startTransition(async () => {
-      if (!editing) return;
-      const input = { name: values.name, note: values.note ?? "" };
-      const result: LiftActionResult =
-        editing.mode === "create"
-          ? await createLiftAction({ ...input, code: values.code })
-          : await updateLiftAction(editing.lift.id, input);
-
-      if (!result.ok) {
-        // 編號重複的原因顯示在編號欄位下方；其他錯誤用提示訊息
-        if (result.error.code === "lift_code_taken") {
-          form.setFields([{ name: "code", errors: [result.error.message] }]);
-        } else {
-          message.error(result.error.message);
-        }
-        return;
-      }
-      message.success(editing.mode === "create" ? "已新增自走車" : "已儲存");
-      setEditing(null);
-      router.refresh();
-    });
+  const openDialog = (next: NonNullable<Editing>) => {
+    setEditing(next);
+    setOpenCount((n) => n + 1);
+    setDialogOpen(true);
+  };
 
   const columns: TableColumnsType<Lift> = [
     {
@@ -131,7 +183,7 @@ export function LiftsTable({ lifts }: { lifts: Lift[] }) {
       width: 96,
       align: "right",
       render: (_, lift) => (
-        <Button type="text" size="small" icon={<EditOutlined />} onClick={() => setEditing({ mode: "edit", lift })}>
+        <Button type="text" size="small" icon={<EditOutlined />} onClick={() => openDialog({ mode: "edit", lift })}>
           編輯
         </Button>
       ),
@@ -147,7 +199,7 @@ export function LiftsTable({ lifts }: { lifts: Lift[] }) {
           </Typography.Title>
           <Typography.Text type="secondary">管理所有自走車的編號、名稱與狀態</Typography.Text>
         </div>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => setEditing({ mode: "create" })}>
+        <Button type="primary" icon={<PlusOutlined />} onClick={() => openDialog({ mode: "create" })}>
           新增自走車
         </Button>
       </Flex>
@@ -187,7 +239,7 @@ export function LiftsTable({ lifts }: { lifts: Lift[] }) {
                 description={lifts.length === 0 ? "還沒有自走車" : "找不到符合的自走車"}
               >
                 {lifts.length === 0 && (
-                  <Button type="primary" icon={<PlusOutlined />} onClick={() => setEditing({ mode: "create" })}>
+                  <Button type="primary" icon={<PlusOutlined />} onClick={() => openDialog({ mode: "create" })}>
                     新增第一台自走車
                   </Button>
                 )}
@@ -199,40 +251,23 @@ export function LiftsTable({ lifts }: { lifts: Lift[] }) {
 
       <Modal
         title={editing?.mode === "edit" ? `編輯自走車 ${editing.lift.code}` : "新增自走車"}
-        open={editing !== null}
-        onCancel={() => setEditing(null)}
-        onOk={() => form.submit()}
-        okText={editing?.mode === "edit" ? "儲存" : "新增"}
-        confirmLoading={pending}
+        open={dialogOpen}
+        onCancel={() => setDialogOpen(false)}
+        footer={null}
         destroyOnHidden
       >
-        <Form<LiftFormValues>
-          form={form}
-          layout="vertical"
-          initialValues={initialValues}
-          onFinish={submit}
-          disabled={pending}
-          style={{ marginTop: 20 }}
-        >
-          <Form.Item
-            name="code"
-            label="編號"
-            extra={editing?.mode === "edit" ? "編號建立後不能修改" : undefined}
-            rules={[{ required: true, whitespace: true, message: "請輸入編號" }]}
-          >
-            <Input maxLength={64} placeholder="例如 A-01" disabled={editing?.mode === "edit"} />
-          </Form.Item>
-          <Form.Item
-            name="name"
-            label="名稱或描述"
-            rules={[{ required: true, whitespace: true, message: "請輸入名稱或描述" }]}
-          >
-            <Input maxLength={255} placeholder="例如 一號自走車" />
-          </Form.Item>
-          <Form.Item name="note" label="備註">
-            <Input.TextArea rows={3} placeholder="選填，例如停放位置" />
-          </Form.Item>
-        </Form>
+        {/* 每次開啟都重新掛載表單，不殘留上次取消時的輸入和錯誤 */}
+        {editing && (
+          <LiftForm
+            key={openCount}
+            editing={editing}
+            onCancel={() => setDialogOpen(false)}
+            onSaved={() => {
+              setDialogOpen(false);
+              router.refresh();
+            }}
+          />
+        )}
       </Modal>
     </Flex>
   );

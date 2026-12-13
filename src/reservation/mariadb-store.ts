@@ -1,10 +1,18 @@
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
-import { UniqueViolationError, type Admin, type LiftPatch, type Store } from "./store";
-import type { Actor, AuditAction, AuditEntry, Lift, LiftStatus } from "./types";
+import { UniqueViolationError, type Admin, type LiftPatch, type Store, type UserPatch } from "./store";
+import type { Actor, AuditAction, AuditEntry, AuditTarget, Lift, LiftStatus, User, UserStatus } from "./types";
 
 type Db = Pool | PoolConnection;
 
 type LiftRow = RowDataPacket & { id: number; code: string; name: string; note: string; status: LiftStatus };
+type UserRow = RowDataPacket & {
+  id: number;
+  line_user_id: string;
+  name: string;
+  status: UserStatus;
+  note: string;
+  created_at: Date;
+};
 type AdminRow = RowDataPacket & { id: number; username: string; password_hash: string };
 type AuditRow = RowDataPacket & {
   id: number | string;
@@ -12,12 +20,24 @@ type AuditRow = RowDataPacket & {
   actor_type: Actor["type"];
   actor_id: number;
   action: AuditAction;
-  target_type: "lift";
+  target_type: AuditTarget["type"];
   target_id: number;
   summary: string | Record<string, unknown>;
 };
 
 const LIFT_COLUMNS = "id, code, name, note, status";
+const USER_COLUMNS = "id, line_user_id, name, status, note, created_at";
+
+function toUser(r: UserRow): User {
+  return {
+    id: r.id,
+    lineUserId: r.line_user_id,
+    name: r.name,
+    status: r.status,
+    note: r.note,
+    createdAt: r.created_at,
+  };
+}
 
 function toLift(r: LiftRow): Lift {
   return { id: r.id, code: r.code, name: r.name, note: r.note, status: r.status };
@@ -41,7 +61,7 @@ function toAuditEntry(r: AuditRow): AuditEntry {
     occurredAt: r.occurred_at,
     actor: toActor(r.actor_type, r.actor_id),
     action: r.action,
-    target: { type: r.target_type, id: r.target_id },
+    target: { type: r.target_type, id: r.target_id } as AuditTarget,
     // MariaDB 的 JSON 是 LONGTEXT 的別名，讀回來是字串
     summary: typeof r.summary === "string" ? JSON.parse(r.summary) : r.summary,
   };
@@ -96,6 +116,41 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
     },
   };
 
+  const users: Store["users"] = {
+    async insert(input) {
+      const [res] = await rethrowUnique("lineUserId", () =>
+        db.query<ResultSetHeader>(
+          "INSERT INTO users (line_user_id, name, status, note, created_at) VALUES (?, ?, ?, ?, ?)",
+          [input.lineUserId, input.name, input.status, input.note, input.createdAt],
+        ),
+      );
+      return structuredClone({ id: res.insertId, ...input });
+    },
+    async update(id, patch: UserPatch) {
+      const entries = Object.entries(patch).filter(([, v]) => v !== undefined);
+      if (entries.length > 0) {
+        // 欄位名稱來自 UserPatch 的固定鍵（name、note、status），和資料表欄位同名
+        const sets = entries.map(([k]) => `${k} = ?`).join(", ");
+        await db.query(`UPDATE users SET ${sets} WHERE id = ?`, [...entries.map(([, v]) => v), id]);
+      }
+      return users.findById(id);
+    },
+    async findById(id) {
+      const [rows] = await db.query<UserRow[]>(`SELECT ${USER_COLUMNS} FROM users WHERE id = ?`, [id]);
+      return rows[0] ? toUser(rows[0]) : null;
+    },
+    async findByLineUserId(lineUserId) {
+      const [rows] = await db.query<UserRow[]>(`SELECT ${USER_COLUMNS} FROM users WHERE line_user_id = ?`, [
+        lineUserId,
+      ]);
+      return rows[0] ? toUser(rows[0]) : null;
+    },
+    async list() {
+      const [rows] = await db.query<UserRow[]>(`SELECT ${USER_COLUMNS} FROM users ORDER BY id`);
+      return rows.map(toUser);
+    },
+  };
+
   const auditLog: Store["auditLog"] = {
     async append(input) {
       const [res] = await db.query<ResultSetHeader>(
@@ -145,7 +200,7 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
     },
   };
 
-  return { transaction, lifts, auditLog, admins };
+  return { transaction, lifts, users, auditLog, admins };
 }
 
 /** MariaDB 版儲存，正式與開發環境使用。 */

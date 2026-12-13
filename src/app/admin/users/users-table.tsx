@@ -1,0 +1,315 @@
+"use client";
+
+import { CheckCircleOutlined, EditOutlined, LinkOutlined, SearchOutlined } from "@ant-design/icons";
+import {
+  App,
+  Button,
+  Card,
+  Empty,
+  Flex,
+  Form,
+  Input,
+  Modal,
+  Popconfirm,
+  Segmented,
+  Space,
+  Table,
+  Tag,
+  Tooltip,
+  Typography,
+  type TableColumnsType,
+} from "antd";
+import { usePathname, useRouter } from "next/navigation";
+import { useMemo, useState, useTransition } from "react";
+import { formatTaipeiDateTime } from "@/lib/taipei-time";
+import { USER_NAME_MAX_LENGTH, type User, type UserStatus } from "@/reservation/types";
+import { USER_STATUS, USER_STATUS_ORDER } from "../../user-status";
+import { activateUserAction, updateUserAction } from "./actions";
+
+
+type Filter = UserStatus | "all";
+type UserFormValues = { name: string; note?: string };
+
+
+function shortLineId(id: string): string {
+  return id.length > 12 ? `${id.slice(0, 5)}…${id.slice(-4)}` : id;
+}
+
+function LineBinding({ lineUserId }: { lineUserId: string }) {
+  return (
+    <Tooltip title={`LINE user ID：${lineUserId}`}>
+      <Space size={6}>
+        <Tag icon={<LinkOutlined />} color="green" variant="filled" style={{ marginInlineEnd: 0 }}>
+          已綁定
+        </Tag>
+        <Typography.Text type="secondary" style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12 }}>
+          {shortLineId(lineUserId)}
+        </Typography.Text>
+      </Space>
+    </Tooltip>
+  );
+}
+
+function EditUserForm({ user, onCancel, onSaved }: { user: User; onCancel: () => void; onSaved: () => void }) {
+  const { message } = App.useApp();
+  const [form] = Form.useForm<UserFormValues>();
+  const [saving, startSaving] = useTransition();
+
+  const submit = (values: UserFormValues) =>
+    startSaving(async () => {
+      const result = await updateUserAction(user.id, { name: values.name, note: values.note ?? "" });
+      if (!result.ok) {
+        if (result.error.code === "invalid_input") {
+          form.setFields([{ name: "name", errors: [result.error.message] }]);
+        } else {
+          message.error(result.error.message);
+        }
+        return;
+      }
+      message.success("已儲存");
+      onSaved();
+    });
+
+  return (
+    <Form<UserFormValues>
+      form={form}
+      layout="vertical"
+      initialValues={{ name: user.name, note: user.note }}
+      onFinish={submit}
+      disabled={saving}
+      style={{ marginTop: 20 }}
+    >
+      <Form.Item
+        name="name"
+        label="名字"
+        rules={[
+          { required: true, whitespace: true, message: "請輸入名字" },
+          { max: USER_NAME_MAX_LENGTH, message: `名字最多 ${USER_NAME_MAX_LENGTH} 個字` },
+        ]}
+      >
+        <Input maxLength={USER_NAME_MAX_LENGTH} showCount placeholder="例如 王小明" />
+      </Form.Item>
+      <Form.Item name="note" label="備註">
+        <Input.TextArea rows={3} placeholder="選填，例如所屬班別" />
+      </Form.Item>
+      <Form.Item label="LINE 綁定" extra="LINE 綁定由使用者加入時建立，不能修改">
+        <Input value={user.lineUserId} disabled prefix={<LinkOutlined />} />
+      </Form.Item>
+      <Flex justify="flex-end" gap={8}>
+        <Button onClick={onCancel} disabled={false}>
+          取消
+        </Button>
+        <Button type="primary" htmlType="submit" loading={saving}>
+          儲存
+        </Button>
+      </Flex>
+    </Form>
+  );
+}
+
+export function UsersTable({
+  users,
+  counts,
+  status,
+}: {
+  users: User[];
+  counts: Record<UserStatus, number>;
+  status: Filter;
+}) {
+  const { message } = App.useApp();
+  const router = useRouter();
+  const pathname = usePathname();
+  // 關閉時保留 editing，讓對話框的關閉動畫期間內容不會消失
+  const [editing, setEditing] = useState<User | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [keyword, setKeyword] = useState("");
+  const [filtering, startFiltering] = useTransition();
+  const [activatingId, setActivatingId] = useState<number | null>(null);
+  const total = counts.pending + counts.active + counts.disabled;
+
+  const visible = useMemo(() => {
+    const k = keyword.trim().toLowerCase();
+    const matched = k ? users.filter((u) => [u.name, u.note].some((v) => v.toLowerCase().includes(k))) : users;
+    // 待啟用的排最前面，同狀態內新加入的在前
+    return [...matched].sort(
+      (a, b) =>
+        USER_STATUS_ORDER.indexOf(a.status) - USER_STATUS_ORDER.indexOf(b.status) ||
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+  }, [users, keyword]);
+
+  const openEdit = (user: User) => {
+    setEditing(user);
+    setEditOpen(true);
+  };
+
+  const changeFilter = (next: Filter) =>
+    startFiltering(() => router.push(next === "all" ? pathname : `${pathname}?status=${next}`));
+
+  const activate = async (user: User) => {
+    setActivatingId(user.id);
+    try {
+      const result = await activateUserAction(user.id);
+      if (!result.ok) {
+        message.error(result.error.message);
+      } else if (result.notified) {
+        message.success(`已啟用 ${user.name}，並推播通知他`);
+      } else {
+        message.warning(`已啟用 ${user.name}，但推播通知沒有送出`);
+      }
+      router.refresh();
+    } finally {
+      setActivatingId(null);
+    }
+  };
+
+  const columns: TableColumnsType<User> = [
+    {
+      title: "名字",
+      dataIndex: "name",
+      width: 110,
+      ellipsis: true,
+      render: (name: string) => <Typography.Text strong>{name}</Typography.Text>,
+    },
+    {
+      title: "狀態",
+      dataIndex: "status",
+      width: 100,
+      render: (s: UserStatus) => (
+        <Tag color={USER_STATUS[s].color} variant="filled">
+          {USER_STATUS[s].label}
+        </Tag>
+      ),
+    },
+    {
+      title: "備註",
+      dataIndex: "note",
+      ellipsis: { showTitle: true },
+      render: (note: string) => note || <Typography.Text type="secondary">—</Typography.Text>,
+    },
+    {
+      title: "LINE 綁定",
+      dataIndex: "lineUserId",
+      width: 190,
+      render: (id: string) => <LineBinding lineUserId={id} />,
+    },
+    {
+      title: "加入時間",
+      dataIndex: "createdAt",
+      width: 150,
+      render: (d: Date) => <Typography.Text type="secondary">{formatTaipeiDateTime(d)}</Typography.Text>,
+    },
+    {
+      title: "",
+      key: "actions",
+      width: 150,
+      align: "right",
+      // 小螢幕表格要左右捲動；啟用按鈕固定在右邊，不用捲動就按得到
+      fixed: "right",
+      render: (_, user) => (
+        <Space size={4}>
+          {user.status !== "active" && (
+            <Popconfirm
+              title={`啟用 ${user.name}？`}
+              description="啟用後他就能預約，系統會推播通知他。"
+              okText="啟用"
+              cancelText="取消"
+              onConfirm={() => activate(user)}
+            >
+              <Button
+                type="primary"
+                ghost
+                size="small"
+                icon={<CheckCircleOutlined />}
+                loading={activatingId === user.id}
+              >
+                啟用
+              </Button>
+            </Popconfirm>
+          )}
+          <Button type="text" size="small" icon={<EditOutlined />} onClick={() => openEdit(user)}>
+            編輯
+          </Button>
+        </Space>
+      ),
+    },
+  ];
+
+  const filterOptions: { value: Filter; label: string }[] = [
+    { value: "all", label: `全部 ${total}` },
+    ...USER_STATUS_ORDER.map((s) => ({ value: s, label: `${USER_STATUS[s].label} ${counts[s]}` })),
+  ];
+
+  return (
+    <Flex vertical gap={20}>
+      <div>
+        <Typography.Title level={3} style={{ margin: 0 }}>
+          使用者
+        </Typography.Title>
+        <Typography.Text type="secondary">透過 LINE 加入的使用者；啟用後才能預約自走車</Typography.Text>
+      </div>
+
+      <Card variant="borderless" styles={{ body: { padding: 0 } }}>
+        <Flex wrap gap={12} justify="space-between" align="center" style={{ padding: 16 }}>
+          <Segmented<Filter>
+            value={status}
+            options={filterOptions}
+            onChange={changeFilter}
+            style={{ maxWidth: "100%", overflowX: "auto" }}
+          />
+          <Input
+            allowClear
+            prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
+            placeholder="搜尋名字或備註"
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            style={{ maxWidth: 280 }}
+          />
+        </Flex>
+        <Table<User>
+          rowKey="id"
+          columns={columns}
+          dataSource={visible}
+          loading={filtering}
+          pagination={{ pageSize: 20, hideOnSinglePage: true }}
+          scroll={{ x: 900 }}
+          locale={{
+            emptyText: (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={
+                  total === 0
+                    ? "還沒有人透過 LINE 加入"
+                    : keyword
+                      ? "找不到符合的使用者"
+                      : `沒有${status === "all" ? "" : USER_STATUS[status].label}的使用者`
+                }
+              />
+            ),
+          }}
+        />
+      </Card>
+
+      <Modal
+        title={editing ? `編輯使用者 ${editing.name}` : ""}
+        open={editOpen}
+        onCancel={() => setEditOpen(false)}
+        footer={null}
+        destroyOnHidden
+      >
+        {/* 每次開啟都重新掛載表單，不殘留上次取消時的輸入和錯誤 */}
+        {editing && (
+          <EditUserForm
+            key={editing.id}
+            user={editing}
+            onCancel={() => setEditOpen(false)}
+            onSaved={() => {
+              setEditOpen(false);
+              router.refresh();
+            }}
+          />
+        )}
+      </Modal>
+    </Flex>
+  );
+}

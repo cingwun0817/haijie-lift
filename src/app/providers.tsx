@@ -2,6 +2,11 @@
 
 import { App, ConfigProvider } from "antd";
 import zhTW from "antd/locale/zh_TW";
+import dayjs from "dayjs";
+import "dayjs/locale/zh-tw";
+
+// antd 的日期元件用 dayjs 顯示星期和月份，要和 antd 的語系一致
+dayjs.locale("zh-tw");
 
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
