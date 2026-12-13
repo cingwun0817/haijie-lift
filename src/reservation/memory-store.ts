@@ -1,0 +1,120 @@
+import { UniqueViolationError, type Admin, type Store } from "./store";
+import type { AuditEntry, Lift } from "./types";
+
+type State = {
+  lifts: Lift[];
+  auditLog: AuditEntry[];
+  admins: Admin[];
+  nextId: { lift: number; audit: number; admin: number };
+};
+
+function cloneState(s: State): State {
+  return structuredClone(s);
+}
+
+/** 記憶體版儲存，給單元測試使用。每次呼叫都是一份乾淨的資料。 */
+export function createMemoryStore(): Store {
+  let state: State = {
+    lifts: [],
+    auditLog: [],
+    admins: [],
+    nextId: { lift: 1, audit: 1, admin: 1 },
+  };
+
+  // 交易以快照實作；為了不讓一個交易的撤回蓋掉別人的寫入，
+  // 交易彼此排隊執行，交易外的單筆操作也要等目前的交易結束。
+  let lock: Promise<unknown> = Promise.resolve();
+  function withLock<T>(run: () => Promise<T>): Promise<T> {
+    const result = lock.then(run);
+    lock = result.catch(() => {});
+    return result;
+  }
+
+  // 交易內使用的儲存：直接操作資料，巢狀的 transaction 沿用同一個交易
+  const inTx: Store = {
+    transaction: (fn) => fn(inTx),
+
+    lifts: {
+      async insert(input) {
+        if (state.lifts.some((l) => l.code === input.code)) {
+          throw new UniqueViolationError("code");
+        }
+        const lift: Lift = { id: state.nextId.lift++, ...input };
+        state.lifts.push(lift);
+        return { ...lift };
+      },
+      async update(id, patch) {
+        const lift = state.lifts.find((l) => l.id === id);
+        if (!lift) return null;
+        Object.assign(lift, patch);
+        return { ...lift };
+      },
+      async findById(id) {
+        const lift = state.lifts.find((l) => l.id === id);
+        return lift ? { ...lift } : null;
+      },
+      async findByCode(code) {
+        const lift = state.lifts.find((l) => l.code === code);
+        return lift ? { ...lift } : null;
+      },
+      async list() {
+        return state.lifts
+          .map((l) => ({ ...l }))
+          .sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
+      },
+    },
+
+    auditLog: {
+      async append(input) {
+        const entry: AuditEntry = structuredClone({ id: state.nextId.audit++, ...input });
+        state.auditLog.push(entry);
+        return structuredClone(entry);
+      },
+      async list() {
+        return state.auditLog
+          .map((e) => structuredClone(e))
+          .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime() || b.id - a.id);
+      },
+    },
+
+    admins: {
+      async insert(input) {
+        if (state.admins.some((a) => a.username === input.username)) {
+          throw new UniqueViolationError("username");
+        }
+        const admin: Admin = { id: state.nextId.admin++, ...input };
+        state.admins.push(admin);
+        return { ...admin };
+      },
+      async findByUsername(username) {
+        const admin = state.admins.find((a) => a.username === username);
+        return admin ? { ...admin } : null;
+      },
+      async count() {
+        return state.admins.length;
+      },
+    },
+  };
+
+  function locked<R extends Record<string, (...args: never[]) => Promise<unknown>>>(repo: R): R {
+    return Object.fromEntries(
+      Object.entries(repo).map(([name, fn]) => [name, (...args: never[]) => withLock(() => fn(...args))]),
+    ) as R;
+  }
+
+  return {
+    transaction: (fn) =>
+      withLock(async () => {
+        const snapshot = cloneState(state);
+        try {
+          return await fn(inTx);
+        } catch (err) {
+          state = snapshot;
+          throw err;
+        }
+      }),
+    lifts: locked(inTx.lifts),
+    auditLog: locked(inTx.auditLog),
+    admins: locked(inTx.admins),
+  };
+}

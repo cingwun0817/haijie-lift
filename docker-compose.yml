@@ -1,0 +1,50 @@
+# ⚠️ 僅限開發環境（DEVELOPMENT ONLY）
+# 這份設定使用固定的開發用密碼、把資料庫埠開放到本機，並以 `next dev` 執行。
+# 不要用在正式環境。
+name: haijie-lift-dev
+
+services:
+  db:
+    image: mariadb:11.8
+    environment:
+      MARIADB_ROOT_PASSWORD: dev-root-password
+      MARIADB_DATABASE: haijie
+      MARIADB_USER: haijie
+      MARIADB_PASSWORD: haijie
+    ports:
+      - "127.0.0.1:${DB_HOST_PORT:-3306}:3306"
+    volumes:
+      - db-data:/var/lib/mysql
+      # 第一次建立資料庫時，另外建立整合測試用的 haijie_test
+      - ./docker/mariadb/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  app:
+    image: node:22-bookworm-slim
+    working_dir: /app
+    command: sh -c "npm install && npm run dev -- --hostname 0.0.0.0"
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: mysql://haijie:haijie@db:3306/haijie
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin-dev-password}
+      SESSION_SECRET: ${SESSION_SECRET:-dev-only-session-secret-change-me-0123456789}
+    ports:
+      - "127.0.0.1:${APP_HOST_PORT:-3000}:3000"
+    volumes:
+      - .:/app
+      # 容器內的 node_modules 與 .next 和本機分開，避免平台不同的套件互相覆蓋
+      - app-node-modules:/app/node_modules
+      - app-next:/app/.next
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db-data:
+  app-node-modules:
+  app-next:

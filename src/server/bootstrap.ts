@@ -1,0 +1,23 @@
+import { ensureAdmin } from "@/auth/admin";
+import { sessionSecret } from "@/auth/session-token";
+import { migrate } from "@/db/migrations";
+import { app } from "./app";
+
+/** 伺服器啟動時執行：建立資料表結構，並在第一次啟動時建立管理者帳號。 */
+export async function bootstrap(): Promise<void> {
+  sessionSecret(); // 及早檢查設定
+  const { pool, store } = app();
+  await migrate(pool);
+
+  const username = process.env.ADMIN_USERNAME;
+  const password = process.env.ADMIN_PASSWORD;
+  if (!username || !password) {
+    if ((await store.admins.count()) === 0) {
+      throw new Error("尚未建立管理者：請設定 ADMIN_USERNAME 與 ADMIN_PASSWORD");
+    }
+    return;
+  }
+  if ((await ensureAdmin(store, username, password)) === "created") {
+    console.log(`[bootstrap] 已建立管理者帳號：${username}`);
+  }
+}
