@@ -31,6 +31,7 @@ import type { TranscriptEntry } from "@/line/simulator";
 import { formatTaipeiTime } from "@/lib/taipei-time";
 import type { UserStatus } from "@/reservation/types";
 import { BrandMark } from "../../brand-mark";
+import { USER_STATUS } from "../../user-status";
 import {
   addIdentityAction,
   followAction,
@@ -47,9 +48,7 @@ const LINE_GREEN = "#06c755";
 
 const STATUS: Record<UserStatus | "none", { label: string; color: string }> = {
   none: { label: "未留名字", color: "default" },
-  pending: { label: "待啟用", color: "warning" },
-  active: { label: "已啟用", color: "success" },
-  disabled: { label: "已停用", color: "default" },
+  ...USER_STATUS,
 };
 
 

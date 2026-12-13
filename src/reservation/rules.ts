@@ -1,5 +1,5 @@
 import { UniqueViolationError, type Store } from "./store";
-import type { AuditEntry, CommandContext, CommandResult, Lift, RuleError, User, UserStatus } from "./types";
+import { USER_NAME_MAX_LENGTH, type AuditEntry, type CommandContext, type CommandResult, type Lift, type RuleError, type User, type UserStatus } from "./types";
 
 function fail(error: RuleError): { ok: false; error: RuleError } {
   return { ok: false, error };
@@ -12,9 +12,6 @@ function liftCodeTaken(code: string): RuleError {
 function invalid(message: string): RuleError {
   return { code: "invalid_input", message };
 }
-
-/** 名字的長度上限（以字元計，表情符號算一個字） */
-export const USER_NAME_MAX_LENGTH = 50;
 
 function validateUserName(raw: string): { ok: true; name: string } | { ok: false; error: RuleError } {
   const name = raw.trim();

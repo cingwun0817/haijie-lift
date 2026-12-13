@@ -28,6 +28,9 @@ export type Lift = {
 /** 使用者狀態：待啟用、已啟用、已停用。 */
 export type UserStatus = "pending" | "active" | "disabled";
 
+/** 名字的長度上限（以字元計，表情符號算一個字） */
+export const USER_NAME_MAX_LENGTH = 50;
+
 /** 使用者：透過 LINE 官方帳號預約的人，與 LINE user ID 一對一綁定。 */
 export type User = {
   id: number;

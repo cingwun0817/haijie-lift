@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import type { UpdateUserInput } from "@/reservation/rules";
 import type { RuleError } from "@/reservation/types";
 import { app } from "@/server/app";
-import { adminContext, text } from "../admin-context";
+import { adminContext, asString } from "../admin-context";
 
 export type UserActionResult = { ok: true } | { ok: false; error: RuleError };
 export type ActivateUserResult = { ok: true; notified: boolean } | { ok: false; error: RuleError };
@@ -23,8 +23,8 @@ export async function activateUserAction(userId: number): Promise<ActivateUserRe
 export async function updateUserAction(userId: number, input: UpdateUserInput): Promise<UserActionResult> {
   const ctx = await adminContext();
   const result = await app().rules.commands.updateUser(ctx, Number(userId), {
-    name: text(input?.name),
-    note: text(input?.note),
+    name: asString(input?.name),
+    note: asString(input?.note),
   });
   if (!result.ok) return result;
   revalidatePath("/admin/users");

@@ -16,7 +16,9 @@ export type LineAdapterDeps = {
 /** 圖文選單的 postback data（action=reserve、action=my-reservations） */
 export const MENU_ACTIONS = { reserve: "reserve", myReservations: "my-reservations" } as const;
 
-export function menuPostbackData(action: (typeof MENU_ACTIONS)[keyof typeof MENU_ACTIONS]): string {
+export type MenuAction = (typeof MENU_ACTIONS)[keyof typeof MENU_ACTIONS];
+
+export function menuPostbackData(action: MenuAction): string {
   return new URLSearchParams({ action }).toString();
 }
 

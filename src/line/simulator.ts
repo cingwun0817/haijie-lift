@@ -1,11 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { MENU_ACTIONS, menuPostbackData, type LineAdapter } from "./adapter";
+import { MENU_ACTIONS, menuPostbackData, type LineAdapter, type MenuAction } from "./adapter";
 import type { RecordingLineClient } from "./client";
 import type { WebhookEvent } from "./events";
 
 export type SimulatedIdentity = { lineUserId: string; label: string };
-
-export type MenuAction = (typeof MENU_ACTIONS)[keyof typeof MENU_ACTIONS];
 
 const MENU_LABELS: Record<MenuAction, string> = {
   [MENU_ACTIONS.reserve]: "預約自走車",

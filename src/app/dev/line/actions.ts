@@ -2,8 +2,8 @@
 
 import { notFound } from "next/navigation";
 import { devModeEnabled } from "@/line/dev-mode";
-import { MENU_ACTIONS } from "@/line/adapter";
-import type { MenuAction, TranscriptEntry } from "@/line/simulator";
+import { MENU_ACTIONS, type MenuAction } from "@/line/adapter";
+import type { TranscriptEntry } from "@/line/simulator";
 import type { UserStatus } from "@/reservation/types";
 import { app } from "@/server/app";
 
@@ -73,7 +73,7 @@ export async function sendTextAction(lineUserId: unknown, text: unknown): Promis
 
 export async function tapMenuAction(lineUserId: unknown, action: unknown, date: unknown): Promise<SimSnapshot> {
   const id = lineUserIdOf(lineUserId);
-  const menu = Object.values(MENU_ACTIONS).find((a) => a === action) as MenuAction | undefined;
+  const menu = Object.values(MENU_ACTIONS).find((a): a is MenuAction => a === action);
   if (!menu) throw new Error("不認得的選單");
   const picked = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined;
   await simulator().tapMenu(id, menu, picked);

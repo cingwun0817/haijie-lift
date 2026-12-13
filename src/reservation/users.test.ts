@@ -186,7 +186,7 @@ describe("修改使用者", () => {
   });
 });
 
-describe("人員列表", () => {
+describe("使用者列表", () => {
   it("可以依狀態篩選，並計算待啟用人數", async () => {
     const a = await register("U1", "甲");
     await register("U2", "乙");

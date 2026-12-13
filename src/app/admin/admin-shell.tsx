@@ -18,7 +18,7 @@ function navItems(pendingUsers: number) {
       label: (
         <Link href="/admin/users">
           <Flex align="center" justify="space-between">
-            <span>人員</span>
+            <span>使用者</span>
             {pendingUsers > 0 && (
               <Tooltip title={`${pendingUsers} 位待啟用`} placement="right">
                 <Badge count={pendingUsers} color="#f59e0b" aria-label={`${pendingUsers} 位待啟用`} />

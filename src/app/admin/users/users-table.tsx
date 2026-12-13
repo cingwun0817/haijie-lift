@@ -22,15 +22,10 @@ import {
 import { usePathname, useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 import { formatTaipeiDateTime } from "@/lib/taipei-time";
-import type { User, UserStatus } from "@/reservation/types";
+import { USER_NAME_MAX_LENGTH, type User, type UserStatus } from "@/reservation/types";
+import { USER_STATUS, USER_STATUS_ORDER } from "../../user-status";
 import { activateUserAction, updateUserAction } from "./actions";
 
-const STATUS: Record<UserStatus, { label: string; color: string }> = {
-  pending: { label: "待啟用", color: "warning" },
-  active: { label: "已啟用", color: "success" },
-  disabled: { label: "已停用", color: "default" },
-};
-const STATUS_ORDER: UserStatus[] = ["pending", "active", "disabled"];
 
 type Filter = UserStatus | "all";
 type UserFormValues = { name: string; note?: string };
@@ -89,10 +84,10 @@ function EditUserForm({ user, onCancel, onSaved }: { user: User; onCancel: () =>
         label="名字"
         rules={[
           { required: true, whitespace: true, message: "請輸入名字" },
-          { max: 50, message: "名字最多 50 個字" },
+          { max: USER_NAME_MAX_LENGTH, message: `名字最多 ${USER_NAME_MAX_LENGTH} 個字` },
         ]}
       >
-        <Input maxLength={50} showCount placeholder="例如 王小明" />
+        <Input maxLength={USER_NAME_MAX_LENGTH} showCount placeholder="例如 王小明" />
       </Form.Item>
       <Form.Item name="note" label="備註">
         <Input.TextArea rows={3} placeholder="選填，例如所屬班別" />
@@ -138,7 +133,7 @@ export function UsersTable({
     // 待啟用的排最前面，同狀態內新加入的在前
     return [...matched].sort(
       (a, b) =>
-        STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) ||
+        USER_STATUS_ORDER.indexOf(a.status) - USER_STATUS_ORDER.indexOf(b.status) ||
         new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
     );
   }, [users, keyword]);
@@ -181,8 +176,8 @@ export function UsersTable({
       dataIndex: "status",
       width: 100,
       render: (s: UserStatus) => (
-        <Tag color={STATUS[s].color} variant="filled">
-          {STATUS[s].label}
+        <Tag color={USER_STATUS[s].color} variant="filled">
+          {USER_STATUS[s].label}
         </Tag>
       ),
     },
@@ -242,14 +237,14 @@ export function UsersTable({
 
   const filterOptions: { value: Filter; label: string }[] = [
     { value: "all", label: `全部 ${total}` },
-    ...STATUS_ORDER.map((s) => ({ value: s, label: `${STATUS[s].label} ${counts[s]}` })),
+    ...USER_STATUS_ORDER.map((s) => ({ value: s, label: `${USER_STATUS[s].label} ${counts[s]}` })),
   ];
 
   return (
     <Flex vertical gap={20}>
       <div>
         <Typography.Title level={3} style={{ margin: 0 }}>
-          人員
+          使用者
         </Typography.Title>
         <Typography.Text type="secondary">透過 LINE 加入的使用者；啟用後才能預約自走車</Typography.Text>
       </div>
@@ -287,7 +282,7 @@ export function UsersTable({
                     ? "還沒有人透過 LINE 加入"
                     : keyword
                       ? "找不到符合的使用者"
-                      : `沒有${status === "all" ? "" : STATUS[status].label}的使用者`
+                      : `沒有${status === "all" ? "" : USER_STATUS[status].label}的使用者`
                 }
               />
             ),

@@ -9,4 +9,4 @@ export async function adminContext(): Promise<CommandContext> {
 }
 
 // Server Action 的參數來自瀏覽器，不能相信型別，一律轉成字串
-export const text = (v: unknown) => (typeof v === "string" ? v : "");
+export const asString = (v: unknown) => (typeof v === "string" ? v : "");
