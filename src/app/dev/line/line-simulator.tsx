@@ -27,14 +27,17 @@ import {
 import dayjs, { type Dayjs } from "dayjs";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { DatePickerAction, LineAction } from "@/line/client";
 import type { TranscriptEntry } from "@/line/simulator";
-import { formatTaipeiTime } from "@/lib/taipei-time";
+import { formatDateLabel, formatTaipeiTime } from "@/lib/taipei-time";
 import type { UserStatus } from "@/reservation/types";
 import { BrandMark } from "../../brand-mark";
 import { USER_STATUS } from "../../user-status";
+import { FlexView } from "./flex-view";
 import {
   addIdentityAction,
   followAction,
+  postbackAction,
   sendTextAction,
   snapshotAction,
   tapMenuAction,
@@ -104,7 +107,15 @@ function IdentityRow({
   );
 }
 
-function Bubble({ entry }: { entry: TranscriptEntry }) {
+function Bubble({
+  entry,
+  onAction,
+  disabled,
+}: {
+  entry: TranscriptEntry;
+  onAction: (action: LineAction) => void;
+  disabled: boolean;
+}) {
   if (entry.kind === "follow" || entry.kind === "unfollow") {
     return (
       <Flex justify="center">
@@ -125,6 +136,21 @@ function Bubble({ entry }: { entry: TranscriptEntry }) {
   }
   const mine = entry.from === "user";
   const isPostback = entry.kind === "postback";
+  if (entry.message?.type === "flex") {
+    return (
+      <Flex justify="flex-start" align="flex-start" gap={8}>
+        <BrandMark size={30} />
+        <Flex vertical gap={3} style={{ minWidth: 0, flex: 1 }}>
+          {entry.kind === "push" && (
+            <Tag color="purple" variant="filled" style={{ alignSelf: "flex-start", fontSize: 11, lineHeight: "18px" }}>
+              推播
+            </Tag>
+          )}
+          <FlexView message={entry.message} onAction={onAction} disabled={disabled} />
+        </Flex>
+      </Flex>
+    );
+  }
   return (
     <Flex justify={mine ? "flex-end" : "flex-start"} align="flex-end" gap={8}>
       {!mine && <BrandMark size={30} />}
@@ -162,19 +188,7 @@ function Bubble({ entry }: { entry: TranscriptEntry }) {
   );
 }
 
-export function LineSimulator({
-  initial,
-  initialSelected,
-  today,
-  maxDate,
-}: {
-  initial: SimSnapshot;
-  initialSelected: string | null;
-  /** 台灣時間的今天（YYYY-MM-DD） */
-  today: string;
-  /** 日期選擇器能選的最後一天（YYYY-MM-DD） */
-  maxDate: string;
-}) {
+export function LineSimulator({ initial, initialSelected }: { initial: SimSnapshot; initialSelected: string | null }) {
   const { message } = App.useApp();
   const { token } = theme.useToken();
   const screens = Grid.useBreakpoint();
@@ -184,8 +198,9 @@ export function LineSimulator({
   const [draft, setDraft] = useState("");
   const [newLabel, setNewLabel] = useState("");
   const [busy, setBusy] = useState(false);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickedDate, setPickedDate] = useState<Dayjs>(() => dayjs(today));
+  // 按下訊息裡的日期選擇器按鈕時打開；範圍來自那個按鈕（和 LINE 一樣）
+  const [picker, setPicker] = useState<DatePickerAction | null>(null);
+  const [pickedDate, setPickedDate] = useState<Dayjs | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
@@ -246,6 +261,16 @@ export function LineSimulator({
       selectedRef.current = lineUserId;
       return snapshotAction(lineUserId);
     });
+
+  const onAction = (action: LineAction) => {
+    if (!current) return;
+    if (action.type === "datetimepicker") {
+      setPicker(action);
+      setPickedDate(dayjs(action.initial));
+      return;
+    }
+    void run(() => postbackAction(current.lineUserId, action.data, null, action.displayText ?? action.label));
+  };
 
   const send = () => {
     if (!current || !draft.trim()) return;
@@ -355,7 +380,7 @@ export function LineSimulator({
         ) : (
           <Flex vertical gap={12}>
             {snapshot.transcript.map((entry) => (
-              <Bubble key={entry.id} entry={entry} />
+              <Bubble key={entry.id} entry={entry} onAction={onAction} disabled={busy} />
             ))}
           </Flex>
         )}
@@ -386,12 +411,17 @@ export function LineSimulator({
       {/* 圖文選單：兩個按鈕 */}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", borderTop: `1px solid ${token.colorBorderSecondary}` }}>
         {[
-          { key: "reserve", icon: <CalendarOutlined />, label: "預約自走車", onClick: () => setPickerOpen(true) },
+          {
+            key: "reserve",
+            icon: <CalendarOutlined />,
+            label: "預約自走車",
+            onClick: () => run(() => tapMenuAction(current.lineUserId, "reserve")),
+          },
           {
             key: "my-reservations",
             icon: <UnorderedListOutlined />,
             label: "我的預約",
-            onClick: () => run(() => tapMenuAction(current.lineUserId, "my-reservations", null)),
+            onClick: () => run(() => tapMenuAction(current.lineUserId, "my-reservations")),
           },
         ].map((item, i) => (
           <button
@@ -418,29 +448,36 @@ export function LineSimulator({
 
       <Modal
         title="選擇日期"
-        open={pickerOpen}
-        onCancel={() => setPickerOpen(false)}
+        open={picker !== null}
+        onCancel={() => setPicker(null)}
         okText="確定"
         cancelText="取消"
+        okButtonProps={{ disabled: !pickedDate }}
         width={360}
         onOk={() => {
-          setPickerOpen(false);
-          void run(() => tapMenuAction(current.lineUserId, "reserve", pickedDate.format("YYYY-MM-DD")));
+          if (!picker || !pickedDate) return;
+          const date = pickedDate.format("YYYY-MM-DD");
+          setPicker(null);
+          void run(() => postbackAction(current.lineUserId, picker.data, date, `選擇日期：${formatDateLabel(date)}`));
         }}
       >
-        <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
-          模擬 LINE 的日期選擇器：只能選今天到 14 天後。
-        </Typography.Paragraph>
-        <Calendar
-          fullscreen={false}
-          value={pickedDate}
-          onSelect={(d) => setPickedDate(d)}
-          disabledDate={(d) => {
-            const s = d.format("YYYY-MM-DD");
-            return s < today || s > maxDate;
-          }}
-          validRange={[dayjs(today), dayjs(maxDate)]}
-        />
+        {picker && (
+          <>
+            <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
+              模擬 LINE 的日期選擇器：只能選 {formatDateLabel(picker.min)} 到 {formatDateLabel(picker.max)}。
+            </Typography.Paragraph>
+            <Calendar
+              fullscreen={false}
+              value={pickedDate ?? dayjs(picker.initial)}
+              onSelect={(d) => setPickedDate(d)}
+              disabledDate={(d) => {
+                const s = d.format("YYYY-MM-DD");
+                return s < picker.min || s > picker.max;
+              }}
+              validRange={[dayjs(picker.min), dayjs(picker.max)]}
+            />
+          </>
+        )}
       </Modal>
     </Card>
   ) : (

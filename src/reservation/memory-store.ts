@@ -1,12 +1,13 @@
 import { UniqueViolationError, type Admin, type Store } from "./store";
-import type { AuditEntry, Lift, User } from "./types";
+import type { AuditEntry, Lift, Reservation, User } from "./types";
 
 type State = {
   lifts: Lift[];
   users: User[];
+  reservations: Reservation[];
   auditLog: AuditEntry[];
   admins: Admin[];
-  nextId: { lift: number; user: number; audit: number; admin: number };
+  nextId: { lift: number; user: number; reservation: number; audit: number; admin: number };
 };
 
 function cloneState(s: State): State {
@@ -18,9 +19,10 @@ export function createMemoryStore(): Store {
   let state: State = {
     lifts: [],
     users: [],
+    reservations: [],
     auditLog: [],
     admins: [],
-    nextId: { lift: 1, user: 1, audit: 1, admin: 1 },
+    nextId: { lift: 1, user: 1, reservation: 1, audit: 1, admin: 1 },
   };
 
   // 交易以快照實作；為了不讓一個交易的撤回蓋掉別人的寫入，
@@ -94,6 +96,23 @@ export function createMemoryStore(): Store {
       },
     },
 
+    reservations: {
+      async insert(input) {
+        const sameDay = state.reservations.filter((r) => r.status === "active" && r.date === input.date);
+        if (sameDay.some((r) => r.liftId === input.liftId)) throw new UniqueViolationError("liftDate");
+        if (sameDay.some((r) => r.userId === input.userId)) throw new UniqueViolationError("userDate");
+        const reservation: Reservation = structuredClone({ id: state.nextId.reservation++, ...input, status: "active" });
+        state.reservations.push(reservation);
+        return structuredClone(reservation);
+      },
+      async listActive({ from, to }) {
+        return state.reservations
+          .filter((r) => r.status === "active" && r.date >= from && r.date <= to)
+          .map((r) => structuredClone(r))
+          .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id));
+      },
+    },
+
     auditLog: {
       async append(input) {
         const entry: AuditEntry = structuredClone({ id: state.nextId.audit++, ...input });
@@ -145,6 +164,7 @@ export function createMemoryStore(): Store {
       }),
     lifts: locked(inTx.lifts),
     users: locked(inTx.users),
+    reservations: locked(inTx.reservations),
     auditLog: locked(inTx.auditLog),
     admins: locked(inTx.admins),
   };

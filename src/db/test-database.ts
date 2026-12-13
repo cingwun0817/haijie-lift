@@ -20,8 +20,16 @@ export function openTestDatabase() {
     async reset() {
       migrated ??= migrate(pool);
       await migrated;
-      for (const table of ["audit_log", "users", "lifts", "admins"]) {
-        await pool.query(`TRUNCATE TABLE ${table}`);
+      // 被外鍵參照的資料表不能 TRUNCATE；在同一個連線上暫時關掉外鍵檢查
+      const conn = await pool.getConnection();
+      try {
+        await conn.query("SET FOREIGN_KEY_CHECKS = 0");
+        for (const table of ["reservations", "audit_log", "users", "lifts", "admins"]) {
+          await conn.query(`TRUNCATE TABLE ${table}`);
+        }
+      } finally {
+        await conn.query("SET FOREIGN_KEY_CHECKS = 1");
+        conn.release();
       }
     },
     close: () => pool.end(),

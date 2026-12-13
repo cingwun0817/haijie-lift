@@ -12,5 +12,5 @@ export async function loginAction(input: LoginInput): Promise<{ error: string }>
   const admin = await verifyAdminLogin(app().store, String(input.username ?? ""), String(input.password ?? ""));
   if (!admin) return { error: "帳號或密碼錯誤" };
   await startAdminSession(admin);
-  redirect("/admin/lifts");
+  redirect("/admin");
 }

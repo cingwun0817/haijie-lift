@@ -34,4 +34,58 @@ describe("預約規則模組（MariaDB）", () => {
 
     expect((await rules.queries.listAuditLog()).map((e) => e.action)).toEqual(["lift.updated", "lift.created"]);
   });
+
+  it("兩人同時預約同一台車同一天，只有一人成功，另一人收到原因", async () => {
+    const lift = await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
+    if (!lift.ok) throw new Error("setup failed");
+    const users = [];
+    for (const name of ["王小明", "李小華", "陳大文", "林小美"]) {
+      const registered = await rules.commands.registerUser(admin, { lineUserId: `U-${name}`, name });
+      if (!registered.ok) throw new Error("setup failed");
+      await rules.commands.activateUser(admin, registered.value.id);
+      users.push(registered.value);
+    }
+
+    const results = await Promise.all(
+      users.map((u) =>
+        rules.commands.reserve({ actor: { type: "user", userId: u.id }, now: admin.now }, { liftId: lift.value.id, date: "2026-12-14" }),
+      ),
+    );
+
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.filter((r) => !r.ok).map((r) => !r.ok && r.error.code)).toEqual(Array(3).fill("lift_taken"));
+    const [day] = await rules.queries.dayStatus("2026-12-14");
+    expect(day.state).toBe("reserved");
+    expect((await rules.queries.listAuditLog()).filter((e) => e.action === "reservation.created")).toHaveLength(1);
+  });
+
+  it("同一人同時預約同一天的兩台車，只有一筆成功", async () => {
+    const a = await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
+    const b = await rules.commands.createLift(admin, { code: "B-01", name: "二號車", note: "" });
+    const registered = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "王小明" });
+    if (!a.ok || !b.ok || !registered.ok) throw new Error("setup failed");
+    await rules.commands.activateUser(admin, registered.value.id);
+    const ctx: CommandContext = { actor: { type: "user", userId: registered.value.id }, now: admin.now };
+
+    const results = await Promise.all([
+      rules.commands.reserve(ctx, { liftId: a.value.id, date: "2026-12-14" }),
+      rules.commands.reserve(ctx, { liftId: b.value.id, date: "2026-12-14" }),
+    ]);
+
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.find((r) => !r.ok)).toEqual({ ok: false, error: expect.objectContaining({ code: "user_has_reservation" }) });
+  });
+
+  it("日期以台灣時間的日期存放，讀回不受時區影響", async () => {
+    const lift = await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
+    const registered = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "王小明" });
+    if (!lift.ok || !registered.ok) throw new Error("setup failed");
+    await rules.commands.activateUser(admin, registered.value.id);
+    const ctx: CommandContext = { actor: { type: "user", userId: registered.value.id }, now: admin.now };
+
+    await rules.commands.reserve(ctx, { liftId: lift.value.id, date: "2026-12-27" });
+
+    const board = await rules.queries.board(admin.now);
+    expect(board.rows[0].cells.find((c) => c.date === "2026-12-27")?.reservation?.userName).toBe("王小明");
+  });
 });

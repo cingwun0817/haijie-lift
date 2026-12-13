@@ -3,6 +3,6 @@ import { getAdminSession } from "@/auth/session";
 import { LoginCard } from "./login-card";
 
 export default async function LoginPage() {
-  if (await getAdminSession()) redirect("/admin/lifts");
+  if (await getAdminSession()) redirect("/admin");
   return <LoginCard isDev={process.env.NODE_ENV !== "production"} />;
 }

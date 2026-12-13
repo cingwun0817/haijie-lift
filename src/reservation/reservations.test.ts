@@ -1,0 +1,336 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { createMemoryStore } from "./memory-store";
+import { createReservationRules, type ReservationRules } from "./rules";
+import type { CommandContext, Lift, User } from "./types";
+
+// 台灣時間 2026-12-13（日）早上 9 點
+const now = new Date("2026-12-13T09:00:00+08:00");
+const admin: CommandContext = { actor: { type: "admin", adminId: 1 }, now };
+
+let rules: ReservationRules;
+
+beforeEach(() => {
+  rules = createReservationRules(createMemoryStore());
+});
+
+async function lift(code: string, name = `${code} 號車`): Promise<Lift> {
+  const result = await rules.commands.createLift(admin, { code, name, note: "" });
+  if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
+  return result.value;
+}
+
+async function user(name: string, status: "pending" | "active" = "active"): Promise<User> {
+  const result = await rules.commands.registerUser({ now }, { lineUserId: `U-${name}`, name });
+  if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
+  if (status === "pending") return result.value;
+  const activated = await rules.commands.activateUser(admin, result.value.id);
+  if (!activated.ok) throw new Error(`setup failed: ${activated.error.message}`);
+  return activated.value;
+}
+
+const as = (u: User, at: Date = now): CommandContext => ({ actor: { type: "user", userId: u.id }, now: at });
+
+describe("使用者預約", () => {
+  it("已啟用的使用者可以預約一台空的自走車，送出即成立", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+
+    const result = await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-14" });
+
+    expect(result).toEqual({
+      ok: true,
+      value: expect.objectContaining({ date: "2026-12-14", liftId: a01.id, userId: ming.id, status: "active" }),
+      notifications: [],
+    });
+  });
+
+  it("預約會寫入操作紀錄，操作者是使用者本人", async () => {
+    const a01 = await lift("A-01", "一號車");
+    const ming = await user("王小明");
+
+    const result = await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-14" });
+    if (!result.ok) throw new Error("reserve failed");
+
+    expect((await rules.queries.listAuditLog())[0]).toEqual(
+      expect.objectContaining({
+        occurredAt: now,
+        actor: { type: "user", userId: ming.id },
+        action: "reservation.created",
+        target: { type: "reservation", id: result.value.id },
+        summary: { date: "2026-12-14", liftId: a01.id, liftCode: "A-01", userId: ming.id, userName: "王小明" },
+      }),
+    );
+  });
+});
+
+describe("可預約的日期：今天到 14 天後（Asia/Taipei）", () => {
+  const outOfRange = { code: "date_out_of_range", message: "只能預約今天到 14 天後的日期" };
+
+  it("當天任何時間都能預約當天；14 天後是最後一天", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+    const hua = await user("李小華");
+    const lateNight = new Date("2026-12-13T23:59:59.999+08:00");
+
+    expect((await rules.commands.reserve(as(ming, lateNight), { liftId: a01.id, date: "2026-12-13" })).ok).toBe(true);
+    expect((await rules.commands.reserve(as(hua), { liftId: a01.id, date: "2026-12-27" })).ok).toBe(true);
+  });
+
+  it("超過 14 天後的日期被拒絕", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+
+    expect(await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-28" })).toEqual({
+      ok: false,
+      error: outOfRange,
+    });
+  });
+
+  it("過去的日期被拒絕", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+
+    expect(await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-12" })).toEqual({
+      ok: false,
+      error: outOfRange,
+    });
+    expect(await rules.queries.listAuditLog()).not.toContainEqual(
+      expect.objectContaining({ action: "reservation.created" }),
+    );
+  });
+
+  it("台灣時間午夜換日（UTC 16:00）：昨天不能再約，可預約的最後一天往後一天", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+    const justBefore = new Date("2026-12-13T15:59:59.999Z"); // 台灣 12/13 23:59:59.999
+    const midnight = new Date("2026-12-13T16:00:00.000Z"); // 台灣 12/14 00:00
+
+    expect((await rules.commands.reserve(as(ming, justBefore), { liftId: a01.id, date: "2026-12-28" })).ok).toBe(false);
+    expect((await rules.commands.reserve(as(ming, midnight), { liftId: a01.id, date: "2026-12-13" })).ok).toBe(false);
+    expect((await rules.commands.reserve(as(ming, midnight), { liftId: a01.id, date: "2026-12-28" })).ok).toBe(true);
+  });
+
+  it("跨月跨年也以 14 天計算", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+    const newYearsEve = new Date("2026-12-25T12:00:00+08:00");
+
+    expect((await rules.commands.reserve(as(ming, newYearsEve), { liftId: a01.id, date: "2027-01-09" })).ok).toBe(false);
+    expect((await rules.commands.reserve(as(ming, newYearsEve), { liftId: a01.id, date: "2027-01-08" })).ok).toBe(true);
+  });
+
+  it.each(["2026-12-1", "2026-02-30", "tomorrow", ""])("日期格式不正確（%j）時拒絕", async (date) => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+
+    expect(await rules.commands.reserve(as(ming), { liftId: a01.id, date })).toEqual({
+      ok: false,
+      error: { code: "invalid_input", message: "日期格式不正確" },
+    });
+  });
+});
+
+describe("誰能預約", () => {
+  it("待啟用的使用者不能預約", async () => {
+    const a01 = await lift("A-01");
+    const pending = await user("王小明", "pending");
+
+    expect(await rules.commands.reserve(as(pending), { liftId: a01.id, date: "2026-12-14" })).toEqual({
+      ok: false,
+      error: { code: "user_not_active", message: "尚未啟用，請等管理者啟用後再預約" },
+    });
+  });
+
+  it("已停用的使用者不能預約", async () => {
+    const store = createMemoryStore();
+    rules = createReservationRules(store);
+    const a01 = await lift("A-01");
+    // 停用的指令還沒有實作，直接把狀態寫進儲存
+    const disabled = await store.users.insert({ lineUserId: "U-x", name: "離職的人", status: "disabled", note: "", createdAt: now });
+
+    expect(await rules.commands.reserve(as(disabled), { liftId: a01.id, date: "2026-12-14" })).toEqual({
+      ok: false,
+      error: { code: "user_not_active", message: "你的帳號已停用，如有需要請聯絡管理者" },
+    });
+  });
+
+  it("管理者不能用這個指令預約（替使用者補登是另一個指令）", async () => {
+    const a01 = await lift("A-01");
+
+    expect((await rules.commands.reserve(admin, { liftId: a01.id, date: "2026-12-14" })).ok).toBe(false);
+  });
+});
+
+describe("哪台車能預約", () => {
+  it("找不到的自走車", async () => {
+    const ming = await user("王小明");
+
+    expect(await rules.commands.reserve(as(ming), { liftId: 999, date: "2026-12-14" })).toEqual({
+      ok: false,
+      error: { code: "lift_not_found", message: "找不到這台自走車" },
+    });
+  });
+
+  it.each([
+    ["maintenance", "自走車 A-01 維修中，不能預約"],
+    ["retired", "自走車 A-01 已除役，不能預約"],
+  ] as const)("狀態是 %s 的自走車不能預約", async (status, message) => {
+    const store = createMemoryStore();
+    rules = createReservationRules(store);
+    const ming = await user("王小明");
+    // 設定維修中、除役的指令還沒有實作，直接把狀態寫進儲存
+    const a01 = await store.lifts.insert({ code: "A-01", name: "一號車", note: "", status });
+
+    expect(await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-14" })).toEqual({
+      ok: false,
+      error: { code: "lift_unavailable", message },
+    });
+  });
+});
+
+describe("一天一車一人", () => {
+  it("同一台車同一天已被預約時拒絕，並說明被誰預約", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+    const hua = await user("李小華");
+    await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-14" });
+
+    expect(await rules.commands.reserve(as(hua), { liftId: a01.id, date: "2026-12-14" })).toEqual({
+      ok: false,
+      error: { code: "lift_taken", message: "自走車 A-01 在 12/14（一）已被王小明預約，請改選別台" },
+    });
+  });
+
+  it("同一台車不同天可以分別被不同人預約", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+    const hua = await user("李小華");
+    await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-14" });
+
+    expect((await rules.commands.reserve(as(hua), { liftId: a01.id, date: "2026-12-15" })).ok).toBe(true);
+  });
+
+  it("同一位使用者同一天已預約別台車時拒絕，並說明原因", async () => {
+    const a01 = await lift("A-01");
+    const b01 = await lift("B-01");
+    const ming = await user("王小明");
+    await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-14" });
+
+    expect(await rules.commands.reserve(as(ming), { liftId: b01.id, date: "2026-12-14" })).toEqual({
+      ok: false,
+      error: { code: "user_has_reservation", message: "你在 12/14（一）已經預約了自走車 A-01，一天只能預約一台" },
+    });
+  });
+
+  it("重複預約自己已經約好的同一台車時，說明已經預約過了", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+    await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-14" });
+
+    expect(await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-14" })).toEqual({
+      ok: false,
+      error: { code: "user_has_reservation", message: "你在 12/14（一）已經預約了自走車 A-01" },
+    });
+  });
+
+  it("連續多天使用時，可以一天一天分別預約", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+
+    for (const date of ["2026-12-14", "2026-12-15", "2026-12-16"]) {
+      expect((await rules.commands.reserve(as(ming), { liftId: a01.id, date })).ok).toBe(true);
+    }
+  });
+
+  it("同時送出的兩筆預約搶同一台車同一天，只有一筆成功", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+    const hua = await user("李小華");
+
+    const results = await Promise.all([
+      rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-14" }),
+      rules.commands.reserve(as(hua), { liftId: a01.id, date: "2026-12-14" }),
+    ]);
+
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.find((r) => !r.ok)).toEqual({ ok: false, error: expect.objectContaining({ code: "lift_taken" }) });
+  });
+});
+
+describe("車況查詢", () => {
+  async function setup() {
+    const store = createMemoryStore();
+    rules = createReservationRules(store);
+    const a01 = await lift("A-01", "一號車");
+    const b01 = await lift("B-01", "二號車");
+    // 設定維修中、除役的指令還沒有實作，直接把狀態寫進儲存
+    const c01 = await store.lifts.insert({ code: "C-01", name: "三號車", note: "", status: "maintenance" });
+    await store.lifts.insert({ code: "Z-99", name: "舊車", note: "", status: "retired" });
+    const ming = await user("王小明");
+    const hua = await user("李小華");
+    await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-14" });
+    await rules.commands.reserve(as(hua), { liftId: b01.id, date: "2026-12-15" });
+    await rules.commands.reserve(as(ming), { liftId: b01.id, date: "2026-12-27" });
+    return { a01, b01, c01, ming, hua };
+  }
+
+  it("某一天的車況：列出每台未除役的自走車，依編號排序，已被預約的附上預約人", async () => {
+    const { a01, b01, c01, ming } = await setup();
+
+    expect(await rules.queries.dayStatus("2026-12-14")).toEqual([
+      {
+        lift: expect.objectContaining({ id: a01.id, code: "A-01" }),
+        state: "reserved",
+        reservation: expect.objectContaining({ userId: ming.id, userName: "王小明" }),
+      },
+      { lift: expect.objectContaining({ id: b01.id, code: "B-01" }), state: "available", reservation: null },
+      { lift: expect.objectContaining({ id: c01.id, code: "C-01" }), state: "maintenance", reservation: null },
+    ]);
+  });
+
+  it("預約人顯示目前的名字", async () => {
+    const { ming } = await setup();
+    await rules.commands.updateUser(admin, ming.id, { name: "王大明", note: "" });
+
+    const [a01] = await rules.queries.dayStatus("2026-12-14");
+    expect(a01.reservation?.userName).toBe("王大明");
+  });
+
+  it("車況表：自走車 × 從今天起 14 天（共 15 天），格子裡是預約人", async () => {
+    await setup();
+
+    const board = await rules.queries.board(now);
+
+    expect(board.dates).toHaveLength(15);
+    expect(board.dates[0]).toBe("2026-12-13");
+    expect(board.dates.at(-1)).toBe("2026-12-27");
+    expect(board.rows.map((r) => r.lift.code)).toEqual(["A-01", "B-01", "C-01"]);
+    const cell = (code: string, date: string) => {
+      const row = board.rows.find((r) => r.lift.code === code)!;
+      const c = row.cells[board.dates.indexOf(date)];
+      return c.state === "reserved" ? c.reservation!.userName : c.state;
+    };
+    expect(cell("A-01", "2026-12-13")).toBe("available");
+    expect(cell("A-01", "2026-12-14")).toBe("王小明");
+    expect(cell("B-01", "2026-12-15")).toBe("李小華");
+    expect(cell("B-01", "2026-12-27")).toBe("王小明");
+    expect(cell("C-01", "2026-12-20")).toBe("maintenance");
+  });
+
+  it("車況表從台灣時間的今天開始", async () => {
+    await setup();
+
+    const board = await rules.queries.board(new Date("2026-12-13T16:00:00Z"));
+
+    expect(board.dates[0]).toBe("2026-12-14");
+    expect(board.dates.at(-1)).toBe("2026-12-28");
+  });
+
+  it("可預約的自走車：那天沒有被預約、也不在維修中或已除役", async () => {
+    await setup();
+
+    expect((await rules.queries.availableLifts("2026-12-14")).map((l) => l.code)).toEqual(["B-01"]);
+    expect((await rules.queries.availableLifts("2026-12-15")).map((l) => l.code)).toEqual(["A-01"]);
+    expect((await rules.queries.availableLifts("2026-12-16")).map((l) => l.code)).toEqual(["A-01", "B-01"]);
+  });
+});

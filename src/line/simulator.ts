@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { MENU_ACTIONS, menuPostbackData, type LineAdapter, type MenuAction } from "./adapter";
-import type { RecordingLineClient } from "./client";
+import type { LineMessage, RecordingLineClient } from "./client";
 import type { WebhookEvent } from "./events";
 
 export type SimulatedIdentity = { lineUserId: string; label: string };
@@ -14,7 +14,10 @@ export type TranscriptEntry = {
   id: string;
   from: "user" | "bot";
   kind: "follow" | "unfollow" | "text" | "postback" | "reply" | "push";
+  /** 文字訊息的內容；Flex 訊息是它的替代文字 */
   text: string;
+  /** 系統送出的訊息原文，畫面依此畫出卡片和按鈕 */
+  message?: LineMessage;
   /** 只有使用者送出的內容有時間；系統訊息緊接在觸發它的動作之後 */
   at?: string;
 };
@@ -92,12 +95,23 @@ export function createLineSimulator({
       });
     },
 
-    /** 點圖文選單；date 模擬日期選擇器選好的日期（YYYY-MM-DD） */
-    tapMenu: (lineUserId: string, action: MenuAction, date?: string) =>
-      dispatch(lineUserId, "postback", date ? `${MENU_LABELS[action]}（${date}）` : MENU_LABELS[action], {
+    /** 點圖文選單 */
+    tapMenu: (lineUserId: string, action: MenuAction) =>
+      dispatch(lineUserId, "postback", MENU_LABELS[action], {
         type: "postback",
         ...eventBase(lineUserId),
-        postback: { data: menuPostbackData(action), ...(date ? { params: { date } } : {}) },
+        postback: { data: menuPostbackData(action) },
+      }),
+
+    /**
+     * 按下回覆訊息裡的按鈕；date 是日期選擇器選好的日期（YYYY-MM-DD）。
+     * label 是顯示在對話中的文字（LINE 的 displayText）。
+     */
+    postback: (lineUserId: string, { data, date, label }: { data: string; date?: string; label: string }) =>
+      dispatch(lineUserId, "postback", label, {
+        type: "postback",
+        ...eventBase(lineUserId),
+        postback: { data, ...(date ? { params: { date } } : {}) },
       }),
 
     /** 某位模擬使用者的對話：自己送出的內容、系統的回覆和推播，依時間順序 */
@@ -113,7 +127,13 @@ export function createLineSimulator({
         const owner = sent.kind === "reply" ? replyTokenOwner.get(sent.replyToken) : sent.to;
         if (owner !== lineUserId) return;
         sent.messages.forEach((m, i) =>
-          entries.push({ id: `b${index}-${i}`, from: "bot", kind: sent.kind, text: m.text }),
+          entries.push({
+            id: `b${index}-${i}`,
+            from: "bot",
+            kind: sent.kind,
+            text: m.type === "text" ? m.text : m.altText,
+            message: m,
+          }),
         );
       });
       for (const a of mine.slice(next)) {

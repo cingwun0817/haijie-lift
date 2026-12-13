@@ -1,5 +1,22 @@
+import { addDaysToDate, formatDateLabel, isDateString, taipeiDate } from "@/lib/taipei-time";
 import { UniqueViolationError, type Store } from "./store";
-import { USER_NAME_MAX_LENGTH, type AuditEntry, type CommandContext, type CommandResult, type Lift, type RuleError, type User, type UserStatus } from "./types";
+import {
+  LIFT_STATUS_LABEL,
+  USER_NAME_MAX_LENGTH,
+  type AuditEntry,
+  type Board,
+  type CommandContext,
+  type CommandResult,
+  type DateRange,
+  type Lift,
+  type LiftDay,
+  type LiftDayState,
+  type Reservation,
+  type ReservationView,
+  type RuleError,
+  type User,
+  type UserStatus,
+} from "./types";
 
 function fail(error: RuleError): { ok: false; error: RuleError } {
   return { ok: false, error };
@@ -28,6 +45,22 @@ function userNotFound(): RuleError {
   return { code: "user_not_found", message: "找不到這位使用者" };
 }
 
+function liftNotFound(): RuleError {
+  return { code: "lift_not_found", message: "找不到這台自走車" };
+}
+
+function liftTaken(lift: Lift, date: string, holder: User | null): RuleError {
+  const by = holder ? `已被${holder.name}預約` : "已被預約";
+  return { code: "lift_taken", message: `自走車 ${lift.code} 在 ${formatDateLabel(date)}${by}，請改選別台` };
+}
+
+/** 同一天已經有一筆有效預約；sameLift 表示就是想預約的這一台 */
+function userHasReservation(date: string, lift: Lift | null, sameLift = false): RuleError {
+  const which = lift ? `自走車 ${lift.code}` : "一台自走車";
+  const prefix = `你在 ${formatDateLabel(date)}已經預約了${which}`;
+  return { code: "user_has_reservation", message: sameLift ? prefix : `${prefix}，一天只能預約一台` };
+}
+
 function adminOnly(ctx: CommandContext): RuleError | null {
   return ctx.actor.type === "admin" ? null : { code: "forbidden", message: "只有管理者可以執行這個動作" };
 }
@@ -35,6 +68,30 @@ function adminOnly(ctx: CommandContext): RuleError | null {
 export type RegisterUserInput = { lineUserId: string; name: string };
 /** 管理者只能修改名字和備註；LINE 綁定不能修改 */
 export type UpdateUserInput = { name: string; note: string };
+
+/** 使用者能預約的天數：今天到 RESERVATION_WINDOW_DAYS 天後 */
+export const RESERVATION_WINDOW_DAYS = 14;
+
+/**
+ * 預約期間：台灣時間的今天到 RESERVATION_WINDOW_DAYS 天後（含頭尾）。
+ * 使用者只能預約這段期間；車況表也顯示這段期間。
+ */
+export function reservationWindow(now: Date): DateRange {
+  const from = taipeiDate(now);
+  return { from, to: addDaysToDate(from, RESERVATION_WINDOW_DAYS) };
+}
+
+/** 使用者能不能預約這一天：日期格式正確，而且在預約期間內 */
+export function checkUserReservableDate(now: Date, date: string): RuleError | null {
+  if (!isDateString(date)) return invalid("日期格式不正確");
+  const range = reservationWindow(now);
+  if (date < range.from || date > range.to) {
+    return { code: "date_out_of_range", message: `只能預約今天到 ${RESERVATION_WINDOW_DAYS} 天後的日期` };
+  }
+  return null;
+}
+
+export type ReserveInput = { liftId: number; date: string };
 
 export type CreateLiftInput = { code: string; name: string; note: string };
 /** 只能修改名稱和備註；編號建立後不變 */
@@ -190,7 +247,124 @@ export function createReservationRules(store: Store) {
     },
   };
 
+  const reservationCommands = {
+    /** 使用者替自己預約某台自走車的某一天；送出即成立，不用審核。 */
+    async reserve(ctx: CommandContext, input: ReserveInput): Promise<CommandResult<Reservation>> {
+      if (ctx.actor.type !== "user") return fail({ code: "forbidden", message: "只有使用者可以替自己預約" });
+      const userId = ctx.actor.userId;
+      const { date } = input;
+      const badDate = checkUserReservableDate(ctx.now, date);
+      if (badDate) return fail(badDate);
+      const user = await store.users.findById(userId);
+      if (!user) return fail(userNotFound());
+      if (user.status === "pending") {
+        return fail({ code: "user_not_active", message: "尚未啟用，請等管理者啟用後再預約" });
+      }
+      if (user.status === "disabled") {
+        return fail({ code: "user_not_active", message: "你的帳號已停用，如有需要請聯絡管理者" });
+      }
+      const lift = await store.lifts.findById(input.liftId);
+      if (!lift) return fail(liftNotFound());
+      if (lift.status !== "available") {
+        return fail({
+          code: "lift_unavailable",
+          message: `自走車 ${lift.code} ${LIFT_STATUS_LABEL[lift.status]}，不能預約`,
+        });
+      }
+      // 先查一次給出清楚的原因；並發時仍由儲存的唯一性約束把關
+      const conflict = await describeConflict(date, lift, userId);
+      if (conflict) return fail(conflict);
+      try {
+        const reservation = await store.transaction(async (tx) => {
+          const reservation = await tx.reservations.insert({
+            date,
+            liftId: lift.id,
+            userId,
+            createdAt: ctx.now,
+            createdBy: ctx.actor,
+          });
+          await tx.auditLog.append({
+            occurredAt: ctx.now,
+            actor: ctx.actor,
+            action: "reservation.created",
+            target: { type: "reservation", id: reservation.id },
+            summary: { date, liftId: lift.id, liftCode: lift.code, userId, userName: user.name },
+          });
+          return reservation;
+        });
+        return { ok: true, value: reservation, notifications: [] };
+      } catch (err) {
+        if (!(err instanceof UniqueViolationError)) throw err;
+        const raced = await describeConflict(date, lift, userId);
+        if (raced) return fail(raced);
+        // 對方的預約在這段期間又被取消了：仍依違反的約束回報
+        return fail(err.field === "userDate" ? userHasReservation(date, null) : liftTaken(lift, date, null));
+      }
+    },
+  };
+
+  /** 同一天這台車或這個人已有有效預約時，回傳說明原因的錯誤 */
+  async function describeConflict(date: string, lift: Lift, userId: number): Promise<RuleError | null> {
+    const sameDay = await store.reservations.listActive({ from: date, to: date });
+    const liftHeld = sameDay.find((r) => r.liftId === lift.id);
+    if (liftHeld) {
+      if (liftHeld.userId === userId) return userHasReservation(date, lift, true);
+      return liftTaken(lift, date, await store.users.findById(liftHeld.userId));
+    }
+    const mine = sameDay.find((r) => r.userId === userId);
+    if (mine) return userHasReservation(date, await store.lifts.findById(mine.liftId));
+    return null;
+  }
+
+  /** from 到 to（含）的車況：每台未除役的自走車，每一天的狀態與預約人 */
+  async function liftDays(from: string, to: string): Promise<{ dates: string[]; rows: { lift: Lift; days: LiftDay[] }[] }> {
+    const [lifts, reservations, users] = await Promise.all([
+      store.lifts.list(),
+      store.reservations.listActive({ from, to }),
+      store.users.list(),
+    ]);
+    const names = new Map(users.map((u) => [u.id, u.name]));
+    const held = new Map(reservations.map((r) => [`${r.liftId}:${r.date}`, r]));
+    const dates: string[] = [];
+    for (let d = from; d <= to; d = addDaysToDate(d, 1)) dates.push(d);
+    const rows = lifts
+      .filter((lift) => lift.status !== "retired")
+      .map((lift) => ({
+        lift,
+        days: dates.map((date): LiftDay => {
+          const r = held.get(`${lift.id}:${date}`);
+          const reservation: ReservationView | null = r ? { ...r, userName: names.get(r.userId) ?? "" } : null;
+          const state: LiftDayState = lift.status === "maintenance" ? "maintenance" : r ? "reserved" : "available";
+          return { lift, state, reservation };
+        }),
+      }));
+    return { dates, rows };
+  }
+
   const queries = {
+    /** 某一天每台未除役自走車的車況，依編號排序 */
+    async dayStatus(date: string): Promise<LiftDay[]> {
+      const { rows } = await liftDays(date, date);
+      return rows.map((r) => r.days[0]);
+    },
+
+    /** 車況表：自走車 × 台灣時間的今天起 14 天 */
+    async board(now: Date): Promise<Board> {
+      const { from, to } = reservationWindow(now);
+      const { dates, rows } = await liftDays(from, to);
+      return {
+        dates,
+        rows: rows.map(({ lift, days }) =>
+          ({ lift, cells: days.map((d, i) => ({ date: dates[i], state: d.state, reservation: d.reservation })) }),
+        ),
+      };
+    },
+
+    /** 某一天可以預約的自走車：沒有被預約，也不在維修中或已除役 */
+    async availableLifts(date: string): Promise<Lift[]> {
+      return (await queries.dayStatus(date)).filter((d) => d.state === "available").map((d) => d.lift);
+    },
+
     /** 依 id 排序；可以依狀態篩選 */
     async listUsers(filter: { status?: UserStatus } = {}): Promise<User[]> {
       const users = await store.users.list();
@@ -224,7 +398,7 @@ export function createReservationRules(store: Store) {
     },
   };
 
-  return { commands: { ...commands, ...userCommands, ...adminUserCommands }, queries };
+  return { commands: { ...commands, ...userCommands, ...adminUserCommands, ...reservationCommands }, queries };
 }
 
 export type ReservationRules = ReturnType<typeof createReservationRules>;

@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { devModeEnabled } from "@/line/dev-mode";
 import { MENU_ACTIONS, type MenuAction } from "@/line/adapter";
 import type { TranscriptEntry } from "@/line/simulator";
+import { isDateString } from "@/lib/taipei-time";
 import type { UserStatus } from "@/reservation/types";
 import { app } from "@/server/app";
 
@@ -71,11 +72,26 @@ export async function sendTextAction(lineUserId: unknown, text: unknown): Promis
   return snapshotAction(id);
 }
 
-export async function tapMenuAction(lineUserId: unknown, action: unknown, date: unknown): Promise<SimSnapshot> {
+export async function tapMenuAction(lineUserId: unknown, action: unknown): Promise<SimSnapshot> {
   const id = lineUserIdOf(lineUserId);
   const menu = Object.values(MENU_ACTIONS).find((a): a is MenuAction => a === action);
   if (!menu) throw new Error("不認得的選單");
-  const picked = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined;
-  await simulator().tapMenu(id, menu, picked);
+  await simulator().tapMenu(id, menu);
+  return snapshotAction(id);
+}
+
+/** 按下回覆訊息裡的按鈕；date 是日期選擇器選好的日期 */
+export async function postbackAction(
+  lineUserId: unknown,
+  data: unknown,
+  date: unknown,
+  label: unknown,
+): Promise<SimSnapshot> {
+  const id = lineUserIdOf(lineUserId);
+  // LINE 的 postback data 最多 300 字元
+  if (typeof data !== "string" || !data || data.length > 300) throw new Error("按鈕的內容不正確");
+  const picked = typeof date === "string" && isDateString(date) ? date : undefined;
+  const shown = typeof label === "string" && label.trim() ? label.slice(0, 300) : "按下按鈕";
+  await simulator().postback(id, { data, date: picked, label: shown });
   return snapshotAction(id);
 }

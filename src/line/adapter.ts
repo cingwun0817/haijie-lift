@@ -1,7 +1,8 @@
-import type { ReservationRules } from "@/reservation/rules";
+import { formatDateLabel } from "@/lib/taipei-time";
+import { checkUserReservableDate, reservationWindow, type ReservationRules } from "@/reservation/rules";
 import type { Notification, User } from "@/reservation/types";
-import type { LineClient, LineMessage } from "./client";
-import type { MessageEvent, WebhookBody, WebhookEvent } from "./events";
+import type { LineClient, LineMessage, PostbackAction } from "./client";
+import type { MessageEvent, PostbackEvent, WebhookBody, WebhookEvent } from "./events";
 import { replies } from "./replies";
 import { verifySignature } from "./signature";
 
@@ -20,6 +21,18 @@ export type MenuAction = (typeof MENU_ACTIONS)[keyof typeof MENU_ACTIONS];
 
 export function menuPostbackData(action: MenuAction): string {
   return new URLSearchParams({ action }).toString();
+}
+
+/** 車況卡片上「預約」按鈕的 postback data */
+const BOOK_ACTION = "book";
+
+function bookAction(liftId: number, liftCode: string, date: string): PostbackAction {
+  return {
+    type: "postback",
+    label: "預約",
+    data: new URLSearchParams({ action: BOOK_ACTION, lift: String(liftId), date }).toString(),
+    displayText: `預約 ${liftCode} · ${formatDateLabel(date)}`,
+  };
 }
 
 function notificationMessages(notification: Notification): LineMessage[] {
@@ -63,12 +76,47 @@ export function createLineAdapter({ rules, client, channelSecret, now }: LineAda
     return [replies.invalidName(result.error.message)];
   }
 
-  function onPostback(user: User | null): LineMessage[] {
+  /**
+   * 「預約自走車」：圖文選單是固定的，無法每天更新日期選擇器的範圍，
+   * 所以先回覆一個範圍在當下算好的日期選擇器；選好日期後（params.date）再回覆車況卡片。
+   */
+  async function onReserve(user: User, date: string | undefined): Promise<LineMessage[]> {
+    const at = now();
+    const range = reservationWindow(at);
+    const pickerData = menuPostbackData(MENU_ACTIONS.reserve);
+    if (!date) return [replies.pickDate(range, pickerData)];
+    // 例如隔天才按舊的日期選擇器：說明原因，再給一個新的
+    const badDate = checkUserReservableDate(at, date);
+    if (badDate) return replies.dateOutOfRange(badDate.message, range, pickerData);
+    const days = await rules.queries.dayStatus(date);
+    if (days.length === 0) return [replies.noLifts()];
+    return replies.dayCards(date, days, user.id, (lift) => bookAction(lift.id, lift.code, date));
+  }
+
+  async function onBook(user: User, params: URLSearchParams): Promise<LineMessage[]> {
+    const liftId = Number(params.get("lift"));
+    const date = params.get("date") ?? "";
+    if (!Number.isInteger(liftId) || liftId <= 0) return [replies.reserveFailed("找不到這台自走車")];
+    const result = await rules.commands.reserve({ actor: { type: "user", userId: user.id }, now: now() }, { liftId, date });
+    if (!result.ok) return [replies.reserveFailed(result.error.message)];
+    const lift = await rules.queries.findLift(liftId);
+    return lift ? [replies.reserved(date, lift)] : [];
+  }
+
+  async function onPostback(event: PostbackEvent, user: User | null): Promise<LineMessage[]> {
     if (!user) return [replies.askName()];
     // 待啟用的使用者點選單任何功能，都回覆「尚未啟用」
     if (user.status === "pending") return [replies.notActivated()];
     if (user.status === "disabled") return [replies.disabled()];
-    return [replies.comingSoon()];
+    const params = new URLSearchParams(event.postback.data);
+    switch (params.get("action")) {
+      case MENU_ACTIONS.reserve:
+        return onReserve(user, event.postback.params?.date);
+      case BOOK_ACTION:
+        return onBook(user, params);
+      default:
+        return [replies.comingSoon()];
+    }
   }
 
   async function respond(event: WebhookEvent): Promise<LineMessage[]> {
@@ -83,7 +131,7 @@ export function createLineAdapter({ rules, client, channelSecret, now }: LineAda
       case "message":
         return onMessage(event, lineUserId, user);
       case "postback":
-        return onPostback(user);
+        return onPostback(event, user);
       default:
         return [];
     }

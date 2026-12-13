@@ -3,7 +3,7 @@ import { createMemoryStore } from "@/reservation/memory-store";
 import { createReservationRules, type ReservationRules } from "@/reservation/rules";
 import type { CommandContext } from "@/reservation/types";
 import { createLineAdapter, type LineAdapter } from "./adapter";
-import { createRecordingLineClient, type RecordingLineClient } from "./client";
+import { createRecordingLineClient, type FlexButton, type FlexMessage, type FlexText, type LineMessage, type RecordingLineClient } from "./client";
 import type { WebhookEvent } from "./events";
 import { signBody } from "./signature";
 
@@ -63,7 +63,7 @@ function lastReplyText(): string {
   const replies = client.sent.filter((s) => s.kind === "reply");
   const last = replies.at(-1);
   if (!last) throw new Error("沒有回覆");
-  return last.messages.map((m) => m.text).join("\n");
+  return last.messages.map((m) => (m.type === "text" ? m.text : m.altText)).join("\n");
 }
 
 describe("webhook 簽章", () => {
@@ -251,5 +251,187 @@ describe("封鎖後重新加好友", () => {
 
     expect(lastReplyText()).toContain("等管理者啟用");
     expect(await rules.queries.listUsers()).toHaveLength(1);
+  });
+});
+
+const postback = (userId: string, data: string, date?: string): WebhookEvent => ({
+  type: "postback",
+  ...base(userId),
+  postback: { data, ...(date ? { params: { date } } : {}) },
+});
+
+/** 最後一則回覆的所有訊息 */
+function lastReply(): LineMessage[] {
+  const last = client.sent.filter((s) => s.kind === "reply").at(-1);
+  if (!last) throw new Error("沒有回覆");
+  return last.messages;
+}
+
+/** Flex 訊息裡所有的文字和按鈕，依出現順序 */
+function flatten(node: unknown): (FlexText | FlexButton)[] {
+  if (!node || typeof node !== "object") return [];
+  const n = node as { type?: string; contents?: unknown; header?: unknown; body?: unknown; footer?: unknown };
+  if (n.type === "text" && "text" in n) return [n as FlexText];
+  if (n.type === "button") return [n as FlexButton];
+  return [n.header, n.body, n.footer, ...(Array.isArray(n.contents) ? n.contents : [n.contents])].flatMap(flatten);
+}
+
+/** 車況卡片：每台車一張，列出卡片上的文字和按鈕 */
+function liftCards(messages: LineMessage[]) {
+  return messages
+    .filter((m): m is FlexMessage => m.type === "flex")
+    .flatMap((m) => (m.contents.type === "carousel" ? m.contents.contents : [m.contents]))
+    .map((bubble) => {
+      const parts = flatten(bubble);
+      return {
+        texts: parts.filter((p): p is FlexText => p.type === "text").map((t) => t.text),
+        buttons: parts.filter((p): p is FlexButton => p.type === "button").map((b) => b.action),
+      };
+    });
+}
+
+async function activeUser(lineUserId: string, name: string) {
+  await send(text(lineUserId, name));
+  const user = await rules.queries.findUserByLineUserId(lineUserId);
+  await rules.commands.activateUser(admin, user!.id);
+  return user!;
+}
+
+async function createLift(code: string, name: string) {
+  const result = await rules.commands.createLift(admin, { code, name, note: "" });
+  if (!result.ok) throw new Error("setup failed");
+  return result.value;
+}
+
+describe("預約自走車", () => {
+  it("點「預約自走車」時，回覆一個日期選擇器，只能選今天到 14 天後", async () => {
+    await activeUser("U1", "王小明");
+
+    await send(menu("U1", "reserve"));
+
+    const [picker] = liftCards(lastReply())[0].buttons;
+    expect(picker).toEqual({
+      type: "datetimepicker",
+      label: expect.any(String),
+      data: "action=reserve",
+      mode: "date",
+      initial: "2026-12-13",
+      min: "2026-12-13",
+      max: "2026-12-27",
+    });
+  });
+
+  it("日期選擇器的範圍以台灣時間的今天計算", async () => {
+    const midnight = new Date("2026-12-13T16:00:00Z"); // 台灣 12/14 00:00
+    line = createLineAdapter({ rules, client, channelSecret: SECRET, now: () => midnight });
+    await activeUser("U1", "王小明");
+
+    await send(menu("U1", "reserve"));
+
+    expect(liftCards(lastReply())[0].buttons[0]).toEqual(
+      expect.objectContaining({ initial: "2026-12-14", min: "2026-12-14", max: "2026-12-28" }),
+    );
+  });
+
+  it("選好日期後，回覆那天每台未除役自走車的車況卡片", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    await createLift("B-01", "二號車");
+    await createLift("C-01", "三號車");
+    const hua = await activeUser("U2", "李小華");
+    await activeUser("U1", "王小明");
+    const ming = await rules.queries.findUserByLineUserId("U1");
+    await rules.commands.reserve({ actor: { type: "user", userId: hua.id }, now }, { liftId: a01.id, date: "2026-12-14" });
+    const c01 = (await rules.queries.listLifts()).find((l) => l.code === "C-01")!;
+    await rules.commands.reserve({ actor: { type: "user", userId: ming!.id }, now }, { liftId: c01.id, date: "2026-12-14" });
+
+    await send(postback("U1", "action=reserve", "2026-12-14"));
+
+    const cards = liftCards(lastReply());
+    expect(cards).toHaveLength(3);
+    expect(cards[0].texts).toEqual(expect.arrayContaining(["A-01", "一號車", "已被 李小華 預約"]));
+    expect(cards[0].buttons).toEqual([]);
+    expect(cards[1].texts).toEqual(expect.arrayContaining(["B-01", "二號車", "可預約"]));
+    expect(cards[1].buttons).toEqual([
+      expect.objectContaining({ type: "postback", label: "預約", data: expect.stringContaining("action=book") }),
+    ]);
+    expect(cards[2].texts).toEqual(expect.arrayContaining(["C-01", "你已預約這台"]));
+    expect(cards[2].buttons).toEqual([]);
+    expect(lastReply()[0]).toEqual(expect.objectContaining({ altText: expect.stringContaining("12/14（一）") }));
+  });
+
+  it("超過 12 台自走車時分成多組卡片（LINE 一組最多 12 張）", async () => {
+    for (let i = 1; i <= 13; i++) await createLift(`A-${String(i).padStart(2, "0")}`, `${i} 號車`);
+    await activeUser("U1", "王小明");
+
+    await send(postback("U1", "action=reserve", "2026-12-14"));
+
+    expect(lastReply().filter((m) => m.type === "flex")).toHaveLength(2);
+    expect(liftCards(lastReply())).toHaveLength(13);
+  });
+
+  it("系統裡還沒有自走車時，說明目前沒有自走車可以預約", async () => {
+    await activeUser("U1", "王小明");
+
+    await send(postback("U1", "action=reserve", "2026-12-14"));
+
+    expect(lastReplyText()).toContain("目前沒有自走車");
+  });
+
+  it("規則不接受選的日期時（例如隔天才按舊的日期選擇器），回覆原因並重新給日期選擇器", async () => {
+    await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+
+    await send(postback("U1", "action=reserve", "2026-12-28"));
+
+    expect(lastReply()[0]).toEqual({ type: "text", text: expect.any(String) });
+    expect(liftCards(lastReply())[0].buttons[0]).toEqual(expect.objectContaining({ type: "datetimepicker" }));
+  });
+
+  it("按「預約」後建立預約，回覆日期和車號", async () => {
+    await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+    await send(postback("U1", "action=reserve", "2026-12-14"));
+    const [book] = liftCards(lastReply())[0].buttons;
+
+    await send(postback("U1", (book as { data: string }).data));
+
+    expect(lastReplyText()).toContain("預約成功");
+    expect(lastReplyText()).toContain("12/14（一）");
+    expect(lastReplyText()).toContain("A-01");
+    const [day] = await rules.queries.dayStatus("2026-12-14");
+    expect(day.reservation?.userName).toBe("王小明");
+    expect(client.sent.some((s) => s.kind === "push")).toBe(false);
+  });
+
+  it("預約失敗時回覆規則模組給的原因，例如有人搶先一步預約了", async () => {
+    await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+    await activeUser("U2", "李小華");
+    await send(postback("U1", "action=reserve", "2026-12-14"));
+    const [book] = liftCards(lastReply())[0].buttons;
+    await send(postback("U2", (book as { data: string }).data));
+
+    await send(postback("U1", (book as { data: string }).data));
+
+    expect(lastReplyText()).toMatch(/^預約失敗：.+/);
+    expect(client.sent.some((s) => s.kind === "push")).toBe(false);
+  });
+
+  it("按鈕的內容被竄改時，回覆無法處理", async () => {
+    await activeUser("U1", "王小明");
+
+    await send(postback("U1", "action=book&lift=abc&date=2026-12-14"));
+
+    expect(lastReplyText()).toContain("預約失敗");
+  });
+
+  it("待啟用的使用者按「預約」按鈕時，不會建立預約", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    await send(text("U1", "王小明"));
+
+    await send(postback("U1", `action=book&lift=${a01.id}&date=2026-12-14`));
+
+    expect(lastReplyText()).toContain("尚未啟用");
+    expect((await rules.queries.dayStatus("2026-12-14"))[0].state).toBe("available");
   });
 });

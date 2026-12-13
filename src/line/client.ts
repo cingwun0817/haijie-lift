@@ -1,5 +1,40 @@
-/** 送給 LINE 的訊息（只列出這個系統用到的種類）。 */
-export type LineMessage = { type: "text"; text: string };
+// 送給 LINE 的訊息（只列出這個系統用到的種類和欄位）。
+// https://developers.line.biz/en/reference/messaging-api/#message-objects
+
+/** 按下後送出 postback 事件；displayText 會以使用者的名義顯示在聊天室 */
+export type PostbackAction = { type: "postback"; label: string; data: string; displayText?: string };
+/** 日期選擇器：選好的日期放在 postback 事件的 params.date */
+export type DatePickerAction = {
+  type: "datetimepicker";
+  label: string;
+  data: string;
+  mode: "date";
+  initial: string;
+  min: string;
+  max: string;
+};
+export type LineAction = PostbackAction | DatePickerAction;
+
+export type FlexText = {
+  type: "text";
+  text: string;
+  size?: "xs" | "sm" | "md" | "lg" | "xl";
+  weight?: "regular" | "bold";
+  color?: string;
+  wrap?: boolean;
+};
+export type FlexButton = { type: "button"; action: LineAction; style?: "primary"; color?: string; height?: "sm" | "md" };
+export type FlexSeparator = { type: "separator"; margin?: "sm" | "md" | "lg" };
+export type FlexBox = { type: "box"; layout: "vertical"; contents: FlexComponent[]; spacing?: "xs" | "sm" | "md" | "lg" };
+export type FlexComponent = FlexBox | FlexText | FlexButton | FlexSeparator;
+export type FlexBubble = { type: "bubble"; size?: "kilo" | "mega"; body?: FlexBox; footer?: FlexBox };
+export type FlexCarousel = { type: "carousel"; contents: FlexBubble[] };
+
+export type TextMessage = { type: "text"; text: string };
+/** Flex 訊息；altText 顯示在通知和聊天列表 */
+export type FlexMessage = { type: "flex"; altText: string; contents: FlexBubble | FlexCarousel };
+
+export type LineMessage = TextMessage | FlexMessage;
 
 /**
  * 可以替換的 LINE 客戶端：回覆用 reply token 回應使用者自己的操作（不計費），

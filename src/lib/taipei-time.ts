@@ -23,9 +23,34 @@ export function taipeiDate(at: Date | string | number): string {
   return `${p.y}-${p.m}-${p.d}`;
 }
 
+/** 是否為存在的日期，格式必須是 YYYY-MM-DD */
+export function isDateString(s: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const t = Date.parse(`${s}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === s;
+}
+
 /** 日期（YYYY-MM-DD）加上天數 */
 export function addDaysToDate(date: string, days: number): string {
   return new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+}
+
+const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
+
+/** 日期（YYYY-MM-DD）的月日，例如 12/14 */
+export function formatMonthDay(date: string): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+}
+
+/** 日期（YYYY-MM-DD）是星期幾，例如 一；日 和 六 是週末 */
+export function weekdayOf(date: string): string {
+  return WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()];
+}
+
+/** 日期（YYYY-MM-DD）的簡短顯示，例如 12/14（一） */
+export function formatDateLabel(date: string): string {
+  return `${formatMonthDay(date)}（${weekdayOf(date)}）`;
 }
 
 /** 例如 2026/12/13 09:05 */
