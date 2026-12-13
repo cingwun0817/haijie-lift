@@ -5,12 +5,11 @@ import { verifyAdminLogin } from "@/auth/admin";
 import { startAdminSession } from "@/auth/session";
 import { app } from "@/server/app";
 
-export type LoginState = { error: string | null };
+export type LoginInput = { username: string; password: string };
 
-export async function loginAction(_prev: LoginState, formData: FormData): Promise<LoginState> {
-  const username = String(formData.get("username") ?? "");
-  const password = String(formData.get("password") ?? "");
-  const admin = await verifyAdminLogin(app().store, username, password);
+/** 登入成功時導向後台；失敗時回傳原因。 */
+export async function loginAction(input: LoginInput): Promise<{ error: string }> {
+  const admin = await verifyAdminLogin(app().store, String(input.username ?? ""), String(input.password ?? ""));
   if (!admin) return { error: "帳號或密碼錯誤" };
   await startAdminSession(admin);
   redirect("/admin/lifts");
