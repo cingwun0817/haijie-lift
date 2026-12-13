@@ -1,0 +1,169 @@
+import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import { UniqueViolationError, type Admin, type LiftPatch, type Store } from "./store";
+import type { Actor, AuditAction, AuditEntry, Lift, LiftStatus } from "./types";
+
+type Db = Pool | PoolConnection;
+
+type LiftRow = RowDataPacket & { id: number; code: string; name: string; note: string; status: LiftStatus };
+type AdminRow = RowDataPacket & { id: number; username: string; password_hash: string };
+type AuditRow = RowDataPacket & {
+  id: number | string;
+  occurred_at: Date;
+  actor_type: Actor["type"];
+  actor_id: number;
+  action: AuditAction;
+  target_type: "lift";
+  target_id: number;
+  summary: string | Record<string, unknown>;
+};
+
+const LIFT_COLUMNS = "id, code, name, note, status";
+
+function toLift(r: LiftRow): Lift {
+  return { id: r.id, code: r.code, name: r.name, note: r.note, status: r.status };
+}
+
+function toAdmin(r: AdminRow): Admin {
+  return { id: r.id, username: r.username, passwordHash: r.password_hash };
+}
+
+function toActor(type: Actor["type"], id: number): Actor {
+  return type === "admin" ? { type: "admin", adminId: id } : { type: "user", userId: id };
+}
+
+function actorId(actor: Actor): number {
+  return actor.type === "admin" ? actor.adminId : actor.userId;
+}
+
+function toAuditEntry(r: AuditRow): AuditEntry {
+  return {
+    id: Number(r.id),
+    occurredAt: r.occurred_at,
+    actor: toActor(r.actor_type, r.actor_id),
+    action: r.action,
+    target: { type: r.target_type, id: r.target_id },
+    // MariaDB 的 JSON 是 LONGTEXT 的別名，讀回來是字串
+    summary: typeof r.summary === "string" ? JSON.parse(r.summary) : r.summary,
+  };
+}
+
+function isDuplicateEntry(err: unknown): boolean {
+  return typeof err === "object" && err !== null && (err as { code?: string }).code === "ER_DUP_ENTRY";
+}
+
+async function rethrowUnique<T>(field: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    if (isDuplicateEntry(err)) throw new UniqueViolationError(field);
+    throw err;
+  }
+}
+
+function bind(db: Db, transaction: Store["transaction"]): Store {
+  const lifts: Store["lifts"] = {
+    async insert(input) {
+      const [res] = await rethrowUnique("code", () =>
+        db.query<ResultSetHeader>("INSERT INTO lifts (code, name, note, status) VALUES (?, ?, ?, ?)", [
+          input.code,
+          input.name,
+          input.note,
+          input.status,
+        ]),
+      );
+      return { id: res.insertId, ...input };
+    },
+    async update(id, patch: LiftPatch) {
+      const entries = Object.entries(patch).filter(([, v]) => v !== undefined);
+      if (entries.length > 0) {
+        // 欄位名稱來自 LiftPatch 的固定鍵，不是使用者輸入
+        const sets = entries.map(([k]) => `${k} = ?`).join(", ");
+        await db.query(`UPDATE lifts SET ${sets} WHERE id = ?`, [...entries.map(([, v]) => v), id]);
+      }
+      return lifts.findById(id);
+    },
+    async findById(id) {
+      const [rows] = await db.query<LiftRow[]>(`SELECT ${LIFT_COLUMNS} FROM lifts WHERE id = ?`, [id]);
+      return rows[0] ? toLift(rows[0]) : null;
+    },
+    async findByCode(code) {
+      const [rows] = await db.query<LiftRow[]>(`SELECT ${LIFT_COLUMNS} FROM lifts WHERE code = ?`, [code]);
+      return rows[0] ? toLift(rows[0]) : null;
+    },
+    async list() {
+      const [rows] = await db.query<LiftRow[]>(`SELECT ${LIFT_COLUMNS} FROM lifts ORDER BY code`);
+      return rows.map(toLift);
+    },
+  };
+
+  const auditLog: Store["auditLog"] = {
+    async append(input) {
+      const [res] = await db.query<ResultSetHeader>(
+        `INSERT INTO audit_log (occurred_at, actor_type, actor_id, action, target_type, target_id, summary)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          input.occurredAt,
+          input.actor.type,
+          actorId(input.actor),
+          input.action,
+          input.target.type,
+          input.target.id,
+          JSON.stringify(input.summary),
+        ],
+      );
+      return structuredClone({ id: Number(res.insertId), ...input });
+    },
+    async list() {
+      const [rows] = await db.query<AuditRow[]>(
+        `SELECT id, occurred_at, actor_type, actor_id, action, target_type, target_id, summary
+         FROM audit_log ORDER BY occurred_at DESC, id DESC`,
+      );
+      return rows.map(toAuditEntry);
+    },
+  };
+
+  const admins: Store["admins"] = {
+    async insert(input) {
+      const [res] = await rethrowUnique("username", () =>
+        db.query<ResultSetHeader>("INSERT INTO admins (username, password_hash) VALUES (?, ?)", [
+          input.username,
+          input.passwordHash,
+        ]),
+      );
+      return { id: res.insertId, ...input };
+    },
+    async findByUsername(username) {
+      const [rows] = await db.query<AdminRow[]>(
+        "SELECT id, username, password_hash FROM admins WHERE username = ?",
+        [username],
+      );
+      return rows[0] ? toAdmin(rows[0]) : null;
+    },
+    async count() {
+      const [rows] = await db.query<(RowDataPacket & { n: number })[]>("SELECT COUNT(*) AS n FROM admins");
+      return Number(rows[0].n);
+    },
+  };
+
+  return { transaction, lifts, auditLog, admins };
+}
+
+/** MariaDB 版儲存，正式與開發環境使用。 */
+export function createMariaDbStore(pool: Pool): Store {
+  return bind(pool, async (fn) => {
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      // 交易內再呼叫 transaction 時，直接沿用同一個連線
+      const tx: Store = bind(conn, (inner) => inner(tx));
+      const result = await fn(tx);
+      await conn.commit();
+      return result;
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    } finally {
+      conn.release();
+    }
+  });
+}

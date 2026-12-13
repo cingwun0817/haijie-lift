@@ -1,1 +1,74 @@
 # haijie-lift
+
+自走車預約管理系統。規格見 [`docs/spec.md`](docs/spec.md)，名詞見 [`GLOSSARY.md`](GLOSSARY.md)。
+
+> ⚠️ **以下是開發環境，僅限開發使用。**
+> `docker-compose.yml` 使用固定的開發用密碼、把資料庫埠開放到本機，並以 `next dev` 執行。
+> 不要拿來部署正式環境。
+
+## 啟動開發環境
+
+需要 Docker（含 Docker Compose）。
+
+```sh
+docker compose up
+```
+
+- 會啟動 MariaDB 和 Next.js（`next dev`），第一次啟動要等 `npm install` 跑完。
+- 後台：<http://localhost:3000>（未登入時會導向登入頁）
+- Next.js 啟動時會自動建立資料表結構（`src/db/migrations.ts`）。
+- **第一次啟動**時，若資料庫中還沒有管理者，會用環境變數 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 建立管理者帳號，密碼以 scrypt 雜湊儲存。之後修改這兩個變數**不會**覆蓋已存在的帳號。
+
+開發用的預設值（可在執行前用環境變數或 `.env` 覆寫）：
+
+| 變數 | 預設值 | 說明 |
+| --- | --- | --- |
+| `ADMIN_USERNAME` | `admin` | 第一次啟動時建立的管理者帳號 |
+| `ADMIN_PASSWORD` | `admin-dev-password` | 第一次啟動時建立的管理者密碼 |
+| `SESSION_SECRET` | 開發用固定字串 | 簽署登入 session 的金鑰，至少 32 字元 |
+| `DB_HOST_PORT` | `3306` | MariaDB 對本機開放的埠 |
+| `APP_HOST_PORT` | `3000` | Next.js 對本機開放的埠 |
+
+要清空開發資料（包括管理者帳號）重新開始：
+
+```sh
+docker compose down -v
+```
+
+## 執行測試
+
+```sh
+npm install
+
+# 單元測試：預約規則模組 + 記憶體版儲存，不需要 Docker
+npm test
+
+# 整合測試：接 MariaDB。先啟動資料庫
+docker compose up -d db
+npm run test:int
+
+# 全部
+npm run test:all
+
+# 型別檢查
+npm run typecheck
+```
+
+整合測試預設連到 `mysql://haijie:haijie@127.0.0.1:3306/haijie_test`（docker compose 第一次建立資料庫時會一併建立 `haijie_test`），可用 `TEST_DATABASE_URL` 覆寫；資料庫名稱必須含有 `test`，測試會清空它的資料表。
+
+如果 `haijie_test` 不存在（例如資料庫 volume 是在加入初始化腳本之前建立的），執行 `docker compose down -v` 重建，或手動執行 `docker/mariadb/init/01-test-database.sql`。
+
+## 程式結構
+
+| 路徑 | 內容 |
+| --- | --- |
+| `src/reservation/rules.ts` | **預約規則模組**：`commands`（每個指令帶上操作者與現在時間）與 `queries` |
+| `src/reservation/store.ts` | 儲存介面 |
+| `src/reservation/memory-store.ts` | 記憶體版儲存（單元測試用） |
+| `src/reservation/mariadb-store.ts` | MariaDB 版儲存 |
+| `src/reservation/store.contract.ts` | 兩種儲存共用的儲存測試 |
+| `src/db/` | 連線池、資料表結構（migrations） |
+| `src/auth/` | 密碼雜湊、管理者建立與登入、session |
+| `src/app/` | Next.js 頁面（登入、後台） |
+
+測試檔命名：`*.test.ts` 是單元測試，`*.int.test.ts` 是需要 MariaDB 的整合測試。

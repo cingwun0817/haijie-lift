@@ -1,0 +1,55 @@
+import type { Actor, AuditAction, AuditEntry, AuditTarget, Lift, LiftStatus } from "./types";
+
+export type NewLift = { code: string; name: string; note: string; status: LiftStatus };
+export type LiftPatch = Partial<Pick<Lift, "name" | "note" | "status">>;
+
+export type NewAuditEntry = {
+  occurredAt: Date;
+  actor: Actor;
+  action: AuditAction;
+  target: AuditTarget;
+  summary: Record<string, unknown>;
+};
+
+export type Admin = { id: number; username: string; passwordHash: string };
+
+/** 違反唯一性約束（例如自走車編號重複）時，儲存實作丟出這個錯誤。 */
+export class UniqueViolationError extends Error {
+  constructor(public readonly field: string) {
+    super(`unique violation: ${field}`);
+    this.name = "UniqueViolationError";
+  }
+}
+
+/**
+ * 預約規則模組的儲存介面。兩個實作：MariaDB 版與記憶體版，
+ * 兩者必須通過同一組儲存測試（store.contract.ts）。
+ */
+export interface Store {
+  /** 在同一個交易中執行；fn 丟出錯誤時，fn 內的寫入全部撤回。 */
+  transaction<T>(fn: (tx: Store) => Promise<T>): Promise<T>;
+
+  lifts: {
+    /** 編號重複時丟出 UniqueViolationError("code") */
+    insert(lift: NewLift): Promise<Lift>;
+    /** 找不到時回傳 null */
+    update(id: number, patch: LiftPatch): Promise<Lift | null>;
+    findById(id: number): Promise<Lift | null>;
+    findByCode(code: string): Promise<Lift | null>;
+    /** 依編號排序 */
+    list(): Promise<Lift[]>;
+  };
+
+  auditLog: {
+    append(entry: NewAuditEntry): Promise<AuditEntry>;
+    /** 依發生時間由新到舊；同時間依 id 由大到小 */
+    list(): Promise<AuditEntry[]>;
+  };
+
+  admins: {
+    /** 帳號重複時丟出 UniqueViolationError("username") */
+    insert(admin: { username: string; passwordHash: string }): Promise<Admin>;
+    findByUsername(username: string): Promise<Admin | null>;
+    count(): Promise<number>;
+  };
+}
