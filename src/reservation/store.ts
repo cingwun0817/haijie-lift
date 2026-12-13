@@ -1,4 +1,4 @@
-import type { Actor, AuditAction, AuditEntry, AuditTarget, Lift, LiftStatus, Reservation, User } from "./types";
+import type { Actor, AuditAction, AuditEntry, AuditTarget, DateRange, Lift, LiftStatus, Reservation, User } from "./types";
 
 export type NewLift = { code: string; name: string; note: string; status: LiftStatus };
 export type LiftPatch = Partial<Pick<Lift, "name" | "note" | "status">>;
@@ -19,11 +19,14 @@ export type NewAuditEntry = {
 export type Admin = { id: number; username: string; passwordHash: string };
 
 /**
- * 違反唯一性約束（例如自走車編號重複）時，儲存實作丟出這個錯誤。
- * field 是違反的約束：code、lineUserId、username、liftDate（同一台車同一天）、userDate（同一人同一天）。
+ * 違反的唯一性約束：自走車編號、LINE user ID、管理者帳號，
+ * 以及有效預約的「同一台自走車同一天」（liftDate）和「同一位使用者同一天」（userDate）。
  */
+export type UniqueField = "code" | "lineUserId" | "username" | "liftDate" | "userDate";
+
+/** 違反唯一性約束（例如自走車編號重複）時，儲存實作丟出這個錯誤。 */
 export class UniqueViolationError extends Error {
-  constructor(public readonly field: string) {
+  constructor(public readonly field: UniqueField) {
     super(`unique violation: ${field}`);
     this.name = "UniqueViolationError";
   }
@@ -67,7 +70,7 @@ export interface Store {
      */
     insert(reservation: NewReservation): Promise<Reservation>;
     /** from 到 to（含）之間的有效預約，依日期、再依 id 排序 */
-    listActive(range: { from: string; to: string }): Promise<Reservation[]>;
+    listActive(range: DateRange): Promise<Reservation[]>;
   };
 
   auditLog: {

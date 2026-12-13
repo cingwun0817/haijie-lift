@@ -19,13 +19,13 @@ import {
 } from "antd";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
-import type { Lift, LiftStatus } from "@/reservation/types";
+import { LIFT_STATUS_LABEL, type Lift, type LiftStatus } from "@/reservation/types";
 import { createLiftAction, updateLiftAction, type LiftActionResult } from "./actions";
 
 const STATUS: Record<LiftStatus, { label: string; color: string; dot: string }> = {
-  available: { label: "可預約", color: "success", dot: "#22c55e" },
-  maintenance: { label: "維修中", color: "warning", dot: "#f59e0b" },
-  retired: { label: "已除役", color: "default", dot: "#94a3b8" },
+  available: { label: LIFT_STATUS_LABEL.available, color: "success", dot: "#22c55e" },
+  maintenance: { label: LIFT_STATUS_LABEL.maintenance, color: "warning", dot: "#f59e0b" },
+  retired: { label: LIFT_STATUS_LABEL.retired, color: "default", dot: "#94a3b8" },
 };
 const STATUS_ORDER: LiftStatus[] = ["available", "maintenance", "retired"];
 

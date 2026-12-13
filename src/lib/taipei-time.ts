@@ -37,10 +37,20 @@ export function addDaysToDate(date: string, days: number): string {
 
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 
+/** 日期（YYYY-MM-DD）的月日，例如 12/14 */
+export function formatMonthDay(date: string): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+}
+
+/** 日期（YYYY-MM-DD）是星期幾，例如 一；日 和 六 是週末 */
+export function weekdayOf(date: string): string {
+  return WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()];
+}
+
 /** 日期（YYYY-MM-DD）的簡短顯示，例如 12/14（一） */
 export function formatDateLabel(date: string): string {
-  const d = new Date(`${date}T00:00:00Z`);
-  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}（${WEEKDAYS[d.getUTCDay()]}）`;
+  return `${formatMonthDay(date)}（${weekdayOf(date)}）`;
 }
 
 /** 例如 2026/12/13 09:05 */

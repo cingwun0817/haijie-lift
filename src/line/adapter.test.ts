@@ -359,7 +359,7 @@ describe("預約自走車", () => {
     expect(lastReply()[0]).toEqual(expect.objectContaining({ altText: expect.stringContaining("12/14（一）") }));
   });
 
-  it("超過 12 台車時分成多組卡片（LINE 一組最多 12 張）", async () => {
+  it("超過 12 台自走車時分成多組卡片（LINE 一組最多 12 張）", async () => {
     for (let i = 1; i <= 13; i++) await createLift(`A-${String(i).padStart(2, "0")}`, `${i} 號車`);
     await activeUser("U1", "王小明");
 
@@ -369,7 +369,7 @@ describe("預約自走車", () => {
     expect(liftCards(lastReply())).toHaveLength(13);
   });
 
-  it("系統裡還沒有自走車時，說明沒有車可以預約", async () => {
+  it("系統裡還沒有自走車時，說明目前沒有自走車可以預約", async () => {
     await activeUser("U1", "王小明");
 
     await send(postback("U1", "action=reserve", "2026-12-14"));
@@ -377,13 +377,13 @@ describe("預約自走車", () => {
     expect(lastReplyText()).toContain("目前沒有自走車");
   });
 
-  it("選的日期超出範圍（例如隔天才按舊的日期選擇器）時，說明原因並重新給日期選擇器", async () => {
+  it("規則不接受選的日期時（例如隔天才按舊的日期選擇器），回覆原因並重新給日期選擇器", async () => {
     await createLift("A-01", "一號車");
     await activeUser("U1", "王小明");
 
     await send(postback("U1", "action=reserve", "2026-12-28"));
 
-    expect(lastReply()[0]).toEqual({ type: "text", text: expect.stringContaining("只能預約今天到 14 天後") });
+    expect(lastReply()[0]).toEqual({ type: "text", text: expect.any(String) });
     expect(liftCards(lastReply())[0].buttons[0]).toEqual(expect.objectContaining({ type: "datetimepicker" }));
   });
 
@@ -403,7 +403,7 @@ describe("預約自走車", () => {
     expect(client.sent.some((s) => s.kind === "push")).toBe(false);
   });
 
-  it("預約失敗時回覆原因，例如有人搶先一步訂走了", async () => {
+  it("預約失敗時回覆規則模組給的原因，例如有人搶先一步預約了", async () => {
     await createLift("A-01", "一號車");
     await activeUser("U1", "王小明");
     await activeUser("U2", "李小華");
@@ -413,8 +413,8 @@ describe("預約自走車", () => {
 
     await send(postback("U1", (book as { data: string }).data));
 
-    expect(lastReplyText()).toContain("預約失敗");
-    expect(lastReplyText()).toContain("已被李小華預約");
+    expect(lastReplyText()).toMatch(/^預約失敗：.+/);
+    expect(client.sent.some((s) => s.kind === "push")).toBe(false);
   });
 
   it("按鈕的內容被竄改時，回覆無法處理", async () => {

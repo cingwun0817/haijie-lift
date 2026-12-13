@@ -22,22 +22,12 @@ export type FlexText = {
   weight?: "regular" | "bold";
   color?: string;
   wrap?: boolean;
-  flex?: number;
-  align?: "start" | "end" | "center";
 };
-export type FlexButton = { type: "button"; action: LineAction; style?: "primary" | "secondary" | "link"; color?: string; height?: "sm" | "md" };
+export type FlexButton = { type: "button"; action: LineAction; style?: "primary"; color?: string; height?: "sm" | "md" };
 export type FlexSeparator = { type: "separator"; margin?: "sm" | "md" | "lg" };
-export type FlexBox = {
-  type: "box";
-  layout: "vertical" | "horizontal" | "baseline";
-  contents: FlexComponent[];
-  spacing?: "xs" | "sm" | "md" | "lg";
-  margin?: "sm" | "md" | "lg";
-  paddingAll?: string;
-  backgroundColor?: string;
-};
+export type FlexBox = { type: "box"; layout: "vertical"; contents: FlexComponent[]; spacing?: "xs" | "sm" | "md" | "lg" };
 export type FlexComponent = FlexBox | FlexText | FlexButton | FlexSeparator;
-export type FlexBubble = { type: "bubble"; size?: "micro" | "kilo" | "mega"; header?: FlexBox; body?: FlexBox; footer?: FlexBox };
+export type FlexBubble = { type: "bubble"; size?: "kilo" | "mega"; body?: FlexBox; footer?: FlexBox };
 export type FlexCarousel = { type: "carousel"; contents: FlexBubble[] };
 
 export type TextMessage = { type: "text"; text: string };

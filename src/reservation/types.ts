@@ -14,6 +14,16 @@ export type CommandContext = {
 /** 自走車狀態：可預約、維修中、已除役。 */
 export type LiftStatus = "available" | "maintenance" | "retired";
 
+/** 自走車狀態的名稱；規則的錯誤訊息、LINE 卡片和後台共用 */
+export const LIFT_STATUS_LABEL: Record<LiftStatus, string> = {
+  available: "可預約",
+  maintenance: "維修中",
+  retired: "已除役",
+};
+
+/** 日期範圍（台灣時間的 YYYY-MM-DD，含頭尾） */
+export type DateRange = { from: string; to: string };
+
 /** 自走車 */
 export type Lift = {
   id: number;

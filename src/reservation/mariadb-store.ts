@@ -1,5 +1,5 @@
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
-import { UniqueViolationError, type Admin, type LiftPatch, type Store, type UserPatch } from "./store";
+import { UniqueViolationError, type Admin, type LiftPatch, type Store, type UniqueField, type UserPatch } from "./store";
 import type {
   Actor,
   AuditAction,
@@ -107,8 +107,8 @@ function isDuplicateEntry(err: unknown): boolean {
   return typeof err === "object" && err !== null && (err as { code?: string }).code === "ER_DUP_ENTRY";
 }
 
-/** field 是固定的欄位名稱，或依違反的索引名稱決定欄位的函式 */
-async function rethrowUnique<T>(field: string | ((message: string) => string), run: () => Promise<T>): Promise<T> {
+/** field 是固定的約束，或依違反的索引名稱（在錯誤訊息裡）決定約束的函式 */
+async function rethrowUnique<T>(field: UniqueField | ((message: string) => UniqueField), run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (err) {

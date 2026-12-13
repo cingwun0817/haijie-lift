@@ -1,11 +1,13 @@
 import { addDaysToDate, formatDateLabel, isDateString, taipeiDate } from "@/lib/taipei-time";
 import { UniqueViolationError, type Store } from "./store";
 import {
+  LIFT_STATUS_LABEL,
   USER_NAME_MAX_LENGTH,
   type AuditEntry,
   type Board,
   type CommandContext,
   type CommandResult,
+  type DateRange,
   type Lift,
   type LiftDay,
   type LiftDayState,
@@ -52,12 +54,11 @@ function liftTaken(lift: Lift, date: string, holder: User | null): RuleError {
   return { code: "lift_taken", message: `自走車 ${lift.code} 在 ${formatDateLabel(date)}${by}，請改選別台` };
 }
 
-function userHasReservation(date: string, lift: Lift | null): RuleError {
+/** 同一天已經有一筆有效預約；sameLift 表示就是想預約的這一台 */
+function userHasReservation(date: string, lift: Lift | null, sameLift = false): RuleError {
   const which = lift ? `自走車 ${lift.code}` : "一台自走車";
-  return {
-    code: "user_has_reservation",
-    message: `你在 ${formatDateLabel(date)}已經預約了${which}，一天只能預約一台`,
-  };
+  const prefix = `你在 ${formatDateLabel(date)}已經預約了${which}`;
+  return { code: "user_has_reservation", message: sameLift ? prefix : `${prefix}，一天只能預約一台` };
 }
 
 function adminOnly(ctx: CommandContext): RuleError | null {
@@ -71,10 +72,23 @@ export type UpdateUserInput = { name: string; note: string };
 /** 使用者能預約的天數：今天到 RESERVATION_WINDOW_DAYS 天後 */
 export const RESERVATION_WINDOW_DAYS = 14;
 
-/** 使用者在 now 這個時間點能預約的日期範圍（台灣時間，含頭尾） */
-export function userReservableRange(now: Date): { from: string; to: string } {
+/**
+ * 預約期間：台灣時間的今天到 RESERVATION_WINDOW_DAYS 天後（含頭尾）。
+ * 使用者只能預約這段期間；車況表也顯示這段期間。
+ */
+export function reservationWindow(now: Date): DateRange {
   const from = taipeiDate(now);
   return { from, to: addDaysToDate(from, RESERVATION_WINDOW_DAYS) };
+}
+
+/** 使用者能不能預約這一天：日期格式正確，而且在預約期間內 */
+export function checkUserReservableDate(now: Date, date: string): RuleError | null {
+  if (!isDateString(date)) return invalid("日期格式不正確");
+  const range = reservationWindow(now);
+  if (date < range.from || date > range.to) {
+    return { code: "date_out_of_range", message: `只能預約今天到 ${RESERVATION_WINDOW_DAYS} 天後的日期` };
+  }
+  return null;
 }
 
 export type ReserveInput = { liftId: number; date: string };
@@ -239,11 +253,8 @@ export function createReservationRules(store: Store) {
       if (ctx.actor.type !== "user") return fail({ code: "forbidden", message: "只有使用者可以替自己預約" });
       const userId = ctx.actor.userId;
       const { date } = input;
-      if (!isDateString(date)) return fail(invalid("日期格式不正確"));
-      const range = userReservableRange(ctx.now);
-      if (date < range.from || date > range.to) {
-        return fail({ code: "date_out_of_range", message: `只能預約今天到 ${RESERVATION_WINDOW_DAYS} 天後的日期` });
-      }
+      const badDate = checkUserReservableDate(ctx.now, date);
+      if (badDate) return fail(badDate);
       const user = await store.users.findById(userId);
       if (!user) return fail(userNotFound());
       if (user.status === "pending") {
@@ -255,8 +266,10 @@ export function createReservationRules(store: Store) {
       const lift = await store.lifts.findById(input.liftId);
       if (!lift) return fail(liftNotFound());
       if (lift.status !== "available") {
-        const state = lift.status === "maintenance" ? "維修中" : "已除役";
-        return fail({ code: "lift_unavailable", message: `自走車 ${lift.code} ${state}，不能預約` });
+        return fail({
+          code: "lift_unavailable",
+          message: `自走車 ${lift.code} ${LIFT_STATUS_LABEL[lift.status]}，不能預約`,
+        });
       }
       // 先查一次給出清楚的原因；並發時仍由儲存的唯一性約束把關
       const conflict = await describeConflict(date, lift, userId);
@@ -295,9 +308,7 @@ export function createReservationRules(store: Store) {
     const sameDay = await store.reservations.listActive({ from: date, to: date });
     const liftHeld = sameDay.find((r) => r.liftId === lift.id);
     if (liftHeld) {
-      if (liftHeld.userId === userId) {
-        return { code: "user_has_reservation", message: `你在 ${formatDateLabel(date)}已經預約了自走車 ${lift.code}` };
-      }
+      if (liftHeld.userId === userId) return userHasReservation(date, lift, true);
       return liftTaken(lift, date, await store.users.findById(liftHeld.userId));
     }
     const mine = sameDay.find((r) => r.userId === userId);
@@ -339,7 +350,7 @@ export function createReservationRules(store: Store) {
 
     /** 車況表：自走車 × 台灣時間的今天起 14 天 */
     async board(now: Date): Promise<Board> {
-      const { from, to } = userReservableRange(now);
+      const { from, to } = reservationWindow(now);
       const { dates, rows } = await liftDays(from, to);
       return {
         dates,

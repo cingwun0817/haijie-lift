@@ -1,5 +1,5 @@
-import { formatDateLabel, isDateString } from "@/lib/taipei-time";
-import { RESERVATION_WINDOW_DAYS, userReservableRange, type ReservationRules } from "@/reservation/rules";
+import { formatDateLabel } from "@/lib/taipei-time";
+import { checkUserReservableDate, reservationWindow, type ReservationRules } from "@/reservation/rules";
 import type { Notification, User } from "@/reservation/types";
 import type { LineClient, LineMessage, PostbackAction } from "./client";
 import type { MessageEvent, PostbackEvent, WebhookBody, WebhookEvent } from "./events";
@@ -82,12 +82,12 @@ export function createLineAdapter({ rules, client, channelSecret, now }: LineAda
    */
   async function onReserve(user: User, date: string | undefined): Promise<LineMessage[]> {
     const at = now();
-    const range = userReservableRange(at);
+    const range = reservationWindow(at);
     const pickerData = menuPostbackData(MENU_ACTIONS.reserve);
     if (!date) return [replies.pickDate(range, pickerData)];
-    if (!isDateString(date) || date < range.from || date > range.to) {
-      return replies.dateOutOfRange(`只能預約今天到 ${RESERVATION_WINDOW_DAYS} 天後的日期`, range, pickerData);
-    }
+    // 例如隔天才按舊的日期選擇器：說明原因，再給一個新的
+    const badDate = checkUserReservableDate(at, date);
+    if (badDate) return replies.dateOutOfRange(badDate.message, range, pickerData);
     const days = await rules.queries.dayStatus(date);
     if (days.length === 0) return [replies.noLifts()];
     return replies.dayCards(date, days, user.id, (lift) => bookAction(lift.id, lift.code, date));

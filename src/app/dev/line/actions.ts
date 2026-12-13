@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { devModeEnabled } from "@/line/dev-mode";
 import { MENU_ACTIONS, type MenuAction } from "@/line/adapter";
 import type { TranscriptEntry } from "@/line/simulator";
+import { isDateString } from "@/lib/taipei-time";
 import type { UserStatus } from "@/reservation/types";
 import { app } from "@/server/app";
 
@@ -89,7 +90,7 @@ export async function postbackAction(
   const id = lineUserIdOf(lineUserId);
   // LINE 的 postback data 最多 300 字元
   if (typeof data !== "string" || !data || data.length > 300) throw new Error("按鈕的內容不正確");
-  const picked = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined;
+  const picked = typeof date === "string" && isDateString(date) ? date : undefined;
   const shown = typeof label === "string" && label.trim() ? label.slice(0, 300) : "按下按鈕";
   await simulator().postback(id, { data, date: picked, label: shown });
   return snapshotAction(id);

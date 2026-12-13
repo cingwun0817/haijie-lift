@@ -6,8 +6,8 @@ import dayjs from "dayjs";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTransition } from "react";
-import { formatDateLabel } from "@/lib/taipei-time";
-import type { LiftDayState } from "@/reservation/types";
+import { formatDateLabel, formatMonthDay, weekdayOf } from "@/lib/taipei-time";
+import { LIFT_STATUS_LABEL, type LiftDayState } from "@/reservation/types";
 
 type LiftSummary = { id: number; code: string; name: string };
 type Cell = { date: string; state: LiftDayState; userName: string | null };
@@ -19,7 +19,7 @@ function CellView({ cell }: { cell: Cell }) {
   if (cell.state === "maintenance") {
     return (
       <Tag icon={<ToolOutlined />} color="orange" variant="filled" style={{ marginInlineEnd: 0 }}>
-        維修中
+        {LIFT_STATUS_LABEL.maintenance}
       </Tag>
     );
   }
@@ -137,8 +137,8 @@ export function BoardView({
       ),
     },
     ...board.dates.map((d, i) => {
-      const label = formatDateLabel(d);
-      const [md, weekday] = [label.slice(0, label.indexOf("（")), label.slice(label.indexOf("（") + 1, -1)];
+      const md = formatMonthDay(d);
+      const weekday = weekdayOf(d);
       const weekend = weekday === "六" || weekday === "日";
       const isToday = i === 0;
       return {
@@ -167,7 +167,7 @@ export function BoardView({
           車況表
         </Typography.Title>
         <Typography.Text type="secondary">
-          今天起 14 天每台自走車的預約狀況 · 今天已預約 {reservedToday} / {board.rows.length} 台
+          今天起 {board.dates.length - 1} 天每台自走車的預約狀況 · 今天已預約 {reservedToday} / {board.rows.length} 台
         </Typography.Text>
       </div>
 
@@ -195,12 +195,12 @@ export function BoardView({
           </Flex>
           <Flex align="center" gap={6}>
             <Tag icon={<ToolOutlined />} color="orange" variant="filled" style={{ marginInlineEnd: 0 }}>
-              維修中
+              {LIFT_STATUS_LABEL.maintenance}
             </Tag>
           </Flex>
           <Flex align="center" gap={6}>
             <span style={{ color: "#cbd5e1" }}>·</span>
-            可預約
+            {LIFT_STATUS_LABEL.available}
           </Flex>
         </Flex>
         <Table<Row>

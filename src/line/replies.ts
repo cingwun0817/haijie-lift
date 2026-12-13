@@ -1,5 +1,5 @@
 import { formatDateLabel } from "@/lib/taipei-time";
-import type { Lift, LiftDay, User } from "@/reservation/types";
+import { LIFT_STATUS_LABEL, type DateRange, type Lift, type LiftDay, type User } from "@/reservation/types";
 import type { FlexBubble, FlexComponent, FlexMessage, LineMessage, PostbackAction } from "./client";
 
 // 官方帳號回覆和推播的文字。集中在這裡，方便之後統一調整語氣。
@@ -11,9 +11,6 @@ const COLOR = { primary: "#2563eb", text: "#0f172a", muted: "#64748b", ok: "#16a
 /** LINE 的一組卡片（carousel）最多 12 張；一次回覆最多 5 則訊息 */
 const CAROUSEL_MAX = 12;
 const REPLY_MAX = 5;
-
-/** 日期選擇器的範圍（台灣時間，含頭尾） */
-export type DateRange = { from: string; to: string };
 
 function datePicker(range: DateRange, data: string, prompt: string): FlexMessage {
   return {
@@ -51,12 +48,12 @@ function liftCard(date: string, day: LiftDay, viewerId: number, book: (lift: Lif
   const { lift, state, reservation } = day;
   const status =
     state === "maintenance"
-      ? { label: "維修中", color: COLOR.warn }
+      ? { label: LIFT_STATUS_LABEL.maintenance, color: COLOR.warn }
       : reservation && reservation.userId === viewerId
         ? { label: "你已預約這台", color: COLOR.primary }
         : reservation
           ? { label: `已被 ${reservation.userName} 預約`, color: COLOR.taken }
-          : { label: "可預約", color: COLOR.ok };
+          : { label: LIFT_STATUS_LABEL.available, color: COLOR.ok };
   const body: FlexComponent[] = [
     // 往回捲動對話時，也看得出是哪一天的車況
     { type: "text", text: formatDateLabel(date), size: "xs", color: COLOR.muted },

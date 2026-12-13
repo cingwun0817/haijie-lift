@@ -8,7 +8,7 @@ import type { FlexBox, FlexBubble, FlexComponent, FlexMessage, LineAction } from
 
 const SIZE: Record<string, number> = { xs: 11, sm: 13, md: 15, lg: 17, xl: 20 };
 const GAP: Record<string, number> = { xs: 2, sm: 4, md: 8, lg: 12 };
-const BUBBLE_WIDTH: Record<string, number> = { micro: 160, kilo: 220, mega: 280 };
+const BUBBLE_WIDTH: Record<string, number> = { kilo: 220, mega: 280 };
 
 type OnAction = (action: LineAction) => void;
 
@@ -26,8 +26,6 @@ function Component({ node, onAction, disabled }: { node: FlexComponent; onAction
             whiteSpace: node.wrap ? "pre-wrap" : "nowrap",
             overflow: "hidden",
             textOverflow: "ellipsis",
-            textAlign: node.align === "end" ? "right" : node.align === "center" ? "center" : "left",
-            flex: node.flex,
             lineHeight: 1.4,
           }}
         >
@@ -47,7 +45,7 @@ function Component({ node, onAction, disabled }: { node: FlexComponent; onAction
         fontWeight: 600,
         cursor: disabled ? "not-allowed" : "pointer",
         opacity: disabled ? 0.6 : 1,
-        background: primary ? (node.color ?? "#2563eb") : node.style === "secondary" ? "#f1f5f9" : "transparent",
+        background: primary ? (node.color ?? "#2563eb") : "transparent",
         color: primary ? "#fff" : (node.color ?? "#2563eb"),
       };
       return (
@@ -64,12 +62,8 @@ function Box({ box, onAction, disabled, style }: { box: FlexBox; onAction: OnAct
     <div
       style={{
         display: "flex",
-        flexDirection: box.layout === "vertical" ? "column" : "row",
-        alignItems: box.layout === "baseline" ? "baseline" : undefined,
-        gap: GAP[box.spacing ?? "xs"] ?? 0,
-        marginTop: box.margin ? GAP[box.margin] : undefined,
-        padding: box.paddingAll,
-        background: box.backgroundColor,
+        flexDirection: "column",
+        gap: GAP[box.spacing ?? "xs"],
         minWidth: 0,
         ...style,
       }}
@@ -95,7 +89,6 @@ function Bubble({ bubble, onAction, disabled }: { bubble: FlexBubble; onAction: 
         flexDirection: "column",
       }}
     >
-      {bubble.header && <Box box={bubble.header} onAction={onAction} disabled={disabled} style={{ padding: 16 }} />}
       {bubble.body && (
         <Box box={bubble.body} onAction={onAction} disabled={disabled} style={{ padding: 16, flex: 1 }} />
       )}
