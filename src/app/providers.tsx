@@ -7,9 +7,21 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <ConfigProvider
       locale={zhTW}
+      // 兩個中文字的按鈕不要自動插入空格（「登 入」）
+      button={{ autoInsertSpace: false }}
       theme={{
         token: {
+          colorPrimary: "#2563eb",
+          colorLink: "#2563eb",
+          borderRadius: 8,
+          colorBgLayout: "#f5f7fb",
           fontFamily: 'system-ui, -apple-system, "PingFang TC", "Noto Sans TC", sans-serif',
+        },
+        components: {
+          Layout: { siderBg: "#ffffff", headerBg: "#ffffff", headerHeight: 56, headerPadding: "0 24px" },
+          Menu: { itemBorderRadius: 8, itemSelectedBg: "#eff4ff", itemSelectedColor: "#2563eb", itemHeight: 40 },
+          Table: { headerBg: "#f8fafc", headerColor: "#475569", rowHoverBg: "#f8fafc" },
+          Card: { headerFontSize: 15 },
         },
       }}
     >
