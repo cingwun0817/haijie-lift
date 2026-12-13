@@ -109,11 +109,16 @@ export function createLineAdapter({ rules, client, channelSecret, now }: LineAda
     return replies.dayCards(date, days, user.id, (lift) => bookAction(lift.id, lift.code, date));
   }
 
+  /** 以這位使用者為操作者、現在時間的指令情境 */
+  function asUser(user: User) {
+    return { actor: { type: "user" as const, userId: user.id }, now: now() };
+  }
+
   async function onBook(user: User, params: URLSearchParams): Promise<LineMessage[]> {
     const liftId = idParam(params, "lift");
     const date = params.get("date") ?? "";
     if (liftId === null) return [replies.reserveFailed("找不到這台自走車")];
-    const result = await rules.commands.reserve({ actor: { type: "user", userId: user.id }, now: now() }, { liftId, date });
+    const result = await rules.commands.reserve(asUser(user), { liftId, date });
     if (!result.ok) return [replies.reserveFailed(result.error.message)];
     const lift = await rules.queries.findLift(liftId);
     return lift ? [replies.reserved(date, lift)] : [];
@@ -128,10 +133,7 @@ export function createLineAdapter({ rules, client, channelSecret, now }: LineAda
   async function onCancel(user: User, params: URLSearchParams): Promise<LineMessage[]> {
     const reservationId = idParam(params, "reservation");
     if (reservationId === null) return [replies.cancelFailed("找不到這筆預約")];
-    const result = await rules.commands.cancelReservation(
-      { actor: { type: "user", userId: user.id }, now: now() },
-      reservationId,
-    );
+    const result = await rules.commands.cancelReservation(asUser(user), reservationId);
     if (!result.ok) return [replies.cancelFailed(result.error.message)];
     const lift = await rules.queries.findLift(result.value.liftId);
     return lift ? [replies.cancelled(result.value, lift)] : [];

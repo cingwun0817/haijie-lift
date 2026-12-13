@@ -78,7 +78,7 @@ export interface Store {
     cancel(id: number, cancellation: { at: Date; by: Actor }): Promise<Reservation | null>;
     /** from 到 to（含）之間的有效預約，依日期、再依 id 排序 */
     listActive(range: DateRange): Promise<Reservation[]>;
-    /** 某位使用者 from（含）以後的有效預約，依日期排序 */
+    /** 某位使用者 from（含）以後的有效預約，依日期、再依 id 排序 */
     listActiveForUser(userId: number, from: string): Promise<Reservation[]>;
   };
 

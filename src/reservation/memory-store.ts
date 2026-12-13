@@ -10,6 +10,11 @@ type State = {
   nextId: { lift: number; user: number; reservation: number; audit: number; admin: number };
 };
 
+/** 依日期、再依 id 排序 */
+function byDateThenId(a: Reservation, b: Reservation): number {
+  return a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id;
+}
+
 function cloneState(s: State): State {
   return structuredClone(s);
 }
@@ -125,13 +130,13 @@ export function createMemoryStore(): Store {
         return state.reservations
           .filter((r) => r.status === "active" && r.userId === userId && r.date >= from)
           .map((r) => structuredClone(r))
-          .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id));
+          .sort(byDateThenId);
       },
       async listActive({ from, to }) {
         return state.reservations
           .filter((r) => r.status === "active" && r.date >= from && r.date <= to)
           .map((r) => structuredClone(r))
-          .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id));
+          .sort(byDateThenId);
       },
     },
 

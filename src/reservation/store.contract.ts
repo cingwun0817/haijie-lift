@@ -199,7 +199,7 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         expect(await store.reservations.cancel(r.id + 1000, { at: createdAt, by: { type: "admin", adminId: 1 } })).toBeNull();
       });
 
-      it("已取消的預約不參與唯一性約束：同一天同一台車、同一個人可以再預約，取消多次也不衝突", async () => {
+      it("已取消的預約不參與唯一性約束：同一天同一台自走車、同一位使用者可以再預約，取消多次也不衝突", async () => {
         const by = { type: "user" as const, userId: user1 };
         const first = await store.reservations.insert(base(lift1, user1, "2026-12-14"));
         await store.reservations.cancel(first.id, { at: createdAt, by });

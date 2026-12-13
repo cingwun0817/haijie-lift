@@ -1,4 +1,5 @@
 import { formatDateLabel } from "@/lib/taipei-time";
+import { CANCEL_DEADLINE_MESSAGE } from "@/reservation/rules";
 import {
   LIFT_STATUS_LABEL,
   type DateRange,
@@ -79,7 +80,7 @@ function myReservationCard(item: MyReservation, cancel: (r: Reservation, lift: L
   if (!cancellable) {
     body.push(
       { type: "separator", margin: "md" },
-      { type: "text", text: "預約當天不能取消，如需更改請聯絡管理者", size: "xs", color: COLOR.muted, wrap: true },
+      { type: "text", text: CANCEL_DEADLINE_MESSAGE, size: "xs", color: COLOR.muted, wrap: true },
     );
   }
   return {

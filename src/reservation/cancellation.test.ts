@@ -73,7 +73,7 @@ describe("使用者取消自己的預約", () => {
     );
   });
 
-  it("取消後，那台車那一天又能被預約，取消的人也能再預約同一天", async () => {
+  it("取消後，那台自走車那一天又能被預約，取消的人也能再預約同一天", async () => {
     const a01 = await lift("A-01");
     const b01 = await lift("B-01");
     const ming = await user("王小明");

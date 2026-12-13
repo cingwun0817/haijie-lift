@@ -104,6 +104,14 @@ export function userCanCancel(now: Date, date: string): boolean {
   return taipeiDate(now) < date;
 }
 
+/** 過了取消期限時給使用者的說明；規則的錯誤訊息和 LINE 卡片共用 */
+export const CANCEL_DEADLINE_MESSAGE = "預約當天不能取消，如需更改請聯絡管理者";
+
+/** 預約相關操作紀錄的內容摘要 */
+function reservationSummary(r: Pick<Reservation, "date" | "liftId" | "userId">, lift: Lift | null, user: User | null) {
+  return { date: r.date, liftId: r.liftId, liftCode: lift?.code ?? "", userId: r.userId, userName: user?.name ?? "" };
+}
+
 export type ReserveInput = { liftId: number; date: string };
 
 export type CreateLiftInput = { code: string; name: string; note: string };
@@ -301,7 +309,7 @@ export function createReservationRules(store: Store) {
             actor: ctx.actor,
             action: "reservation.created",
             target: { type: "reservation", id: reservation.id },
-            summary: { date, liftId: lift.id, liftCode: lift.code, userId, userName: user.name },
+            summary: reservationSummary(reservation, lift, user),
           });
           return reservation;
         });
@@ -328,7 +336,7 @@ export function createReservationRules(store: Store) {
       if (before.userId !== actor.userId) return fail({ code: "forbidden", message: "不能取消別人的預約" });
       if (before.status !== "active") return fail(reservationNotActive());
       if (!userCanCancel(ctx.now, before.date)) {
-        return fail({ code: "cancel_deadline_passed", message: "預約當天不能取消，如需更改請聯絡管理者" });
+        return fail({ code: "cancel_deadline_passed", message: CANCEL_DEADLINE_MESSAGE });
       }
       const [lift, user] = await Promise.all([store.lifts.findById(before.liftId), store.users.findById(before.userId)]);
       const cancelled = await store.transaction(async (tx) => {
@@ -340,13 +348,7 @@ export function createReservationRules(store: Store) {
           actor,
           action: "reservation.cancelled",
           target: { type: "reservation", id: after.id },
-          summary: {
-            date: after.date,
-            liftId: after.liftId,
-            liftCode: lift?.code ?? "",
-            userId: after.userId,
-            userName: user?.name ?? "",
-          },
+          summary: reservationSummary(after, lift, user),
         });
         return after;
       });

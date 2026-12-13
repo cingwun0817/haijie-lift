@@ -89,7 +89,7 @@ describe("預約規則模組（MariaDB）", () => {
     expect(board.rows[0].cells.find((c) => c.date === "2026-12-27")?.reservation?.userName).toBe("王小明");
   });
 
-  it("同時取消同一筆預約兩次，只有一次成功，只寫一筆操作紀錄；取消後別人能預約", async () => {
+  it("同時取消同一筆預約兩次，只有一次成功，只寫一筆操作紀錄；取消後別人能預約那台自走車", async () => {
     const lift = await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
     const ming = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "王小明" });
     const hua = await rules.commands.registerUser(admin, { lineUserId: "U2", name: "李小華" });
