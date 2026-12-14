@@ -89,8 +89,8 @@ describe("角色或狀態改變後，下一個請求就立刻生效", () => {
     const session = lineSession(manager);
     expect((await resolvePlatformAccess(rules, session)).kind).toBe("ok");
 
-    // 停用的指令屬於 #8，直接把狀態寫進儲存
-    await store.users.update(manager.id, { status: "disabled" });
+    const disabled = await rules.commands.disableUser(systemAdmin, manager.id);
+    expect(disabled.ok).toBe(true);
 
     expect(await resolvePlatformAccess(rules, session)).toEqual({ kind: "blocked", reason: "disabled" });
   });

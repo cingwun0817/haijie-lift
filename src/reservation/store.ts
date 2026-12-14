@@ -100,6 +100,11 @@ export interface Store {
     /** 找不到時回傳 null */
     update(id: number, patch: UserPatch): Promise<User | null>;
     findById(id: number): Promise<User | null>;
+    /**
+     * 在交易中讀取並鎖住這位使用者，直到交易結束；其他交易要鎖同一位時會等待。
+     * 用來讓「停用並連帶取消預約」和「這位使用者預約」不會交錯。找不到時回傳 null。
+     */
+    lock(id: number): Promise<User | null>;
     /** 區分大小寫 */
     findByLineUserId(lineUserId: string): Promise<User | null>;
     /** 依 id 排序 */
@@ -137,6 +142,11 @@ export interface Store {
      * 在交易中呼叫時鎖住這些預約直到交易結束，其他交易不能同時取消它們。
      */
     lockActiveForLift(liftId: number, from: string): Promise<Reservation[]>;
+    /**
+     * 某位使用者 from（含）以後的有效預約，依日期、再依 id 排序。
+     * 在交易中呼叫時鎖住這些預約直到交易結束，其他交易不能同時取消它們。
+     */
+    lockActiveForUser(userId: number, from: string): Promise<Reservation[]>;
   };
 
   auditLog: {

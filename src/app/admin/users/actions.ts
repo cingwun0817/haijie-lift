@@ -20,6 +20,17 @@ export async function activateUserAction(userId: number): Promise<ActivateUserRe
   return { ok: true, notified: report.failed === 0 };
 }
 
+export type DisableUserResult = { ok: true; cancelled: number } | { ok: false; error: RuleError };
+
+/** 停用使用者，連帶取消他今天以後的有效預約；不推播 */
+export async function disableUserAction(userId: number): Promise<DisableUserResult> {
+  const ctx = await adminContext();
+  const result = await app().rules.commands.disableUser(ctx, Number(userId));
+  if (!result.ok) return result;
+  revalidatePath("/admin", "layout");
+  return { ok: true, cancelled: result.value.cancelled.length };
+}
+
 export async function updateUserAction(userId: number, input: UpdateUserInput): Promise<UserActionResult> {
   const ctx = await adminContext();
   const result = await app().rules.commands.updateUser(ctx, Number(userId), {

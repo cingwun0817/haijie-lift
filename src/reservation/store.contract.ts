@@ -155,6 +155,14 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         expect(await store.users.findByLineUserId("U9999")).toBeNull();
       });
 
+      it("在交易中鎖住並讀取一位使用者；找不到時回傳 null", async () => {
+        const user = await store.users.insert(base);
+
+        const locked = await store.transaction(async (tx) => [await tx.users.lock(user.id), await tx.users.lock(user.id + 1000)]);
+
+        expect(locked).toEqual([{ ...user, phone: null, trade: null }, null]);
+      });
+
       it("LINE user ID 重複時丟出唯一性錯誤", async () => {
         await store.users.insert(base);
 
@@ -376,6 +384,19 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         await store.reservations.cancel(cancelled.id, { at: createdAt, by: { type: "user", userId: user1 } });
 
         const locked = await store.transaction((tx) => tx.reservations.lockActiveForLift(lift1, "2026-12-13"));
+
+        expect(locked).toEqual([d14, d16]);
+      });
+
+      it("列出並鎖住某位使用者某天以後的有效預約，依日期再依 id 排序", async () => {
+        const d16 = await store.reservations.insert(base(lift1, user1, "2026-12-16"));
+        const d14 = await store.reservations.insert(base(lift2, user1, "2026-12-14"));
+        await store.reservations.insert(base(lift1, user1, "2026-12-12"));
+        await store.reservations.insert(base(lift2, user2, "2026-12-15"));
+        const cancelled = await store.reservations.insert(base(lift1, user1, "2026-12-15"));
+        await store.reservations.cancel(cancelled.id, { at: createdAt, by: { type: "user", userId: user1 } });
+
+        const locked = await store.transaction((tx) => tx.reservations.lockActiveForUser(user1, "2026-12-13"));
 
         expect(locked).toEqual([d14, d16]);
       });

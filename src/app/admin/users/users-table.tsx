@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircleOutlined, EditOutlined, LinkOutlined, PhoneOutlined, SearchOutlined } from "@ant-design/icons";
+import { CheckCircleOutlined, EditOutlined, StopOutlined, LinkOutlined, PhoneOutlined, SearchOutlined } from "@ant-design/icons";
 import {
   App,
   Button,
@@ -24,12 +24,30 @@ import { usePathname, useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 import { formatTaipeiDateTime } from "@/lib/taipei-time";
 import { normalizePhone, PHONE_EXAMPLE, PHONE_FORMAT_MESSAGE } from "@/reservation/phone";
-import { ROLES, TRADE_LABEL, TRADES, USER_NAME_MAX_LENGTH, type Role, type Trade, type User, type UserStatus } from "@/reservation/types";
+import {
+  ROLES,
+  TRADE_LABEL,
+  TRADES,
+  USER_NAME_MAX_LENGTH,
+  type ReservationDayCount,
+  type Role,
+  type Trade,
+  type User,
+  type UserStatus,
+} from "@/reservation/types";
 import { USER_ROLE, USER_STATUS, USER_STATUS_ORDER } from "../../user-status";
-import { activateUserAction, changeUserRoleAction, updateUserAction } from "./actions";
+import { activateUserAction, changeUserRoleAction, disableUserAction, updateUserAction } from "./actions";
 
-/** 列表的一列：使用者，加上目前的操作者能不能處理他、能不能調整他的角色 */
-export type UserRow = User & { canManage: boolean; canAssignRole: boolean };
+/**
+ * 列表的一列：使用者，加上目前的操作者能不能處理他、能不能調整他的角色、是不是操作者本人，
+ * 以及他的預約天數（本月和累計，只計算有效預約）
+ */
+export type UserRow = User & {
+  canManage: boolean;
+  canAssignRole: boolean;
+  isSelf: boolean;
+  reservationDays: ReservationDayCount;
+};
 
 const CANNOT_MANAGE_HINT = "管理者只能處理角色為使用者的人";
 
@@ -197,6 +215,7 @@ export function UsersTable({
   const [keyword, setKeyword] = useState("");
   const [filtering, startFiltering] = useTransition();
   const [activatingId, setActivatingId] = useState<number | null>(null);
+  const [disablingId, setDisablingId] = useState<number | null>(null);
   const total = counts.pending + counts.active + counts.disabled;
 
   const visible = useMemo(() => {
@@ -234,6 +253,23 @@ export function UsersTable({
       router.refresh();
     } finally {
       setActivatingId(null);
+    }
+  };
+
+  const disable = async (user: User) => {
+    setDisablingId(user.id);
+    try {
+      const result = await disableUserAction(user.id);
+      if (!result.ok) {
+        message.error(result.error.message);
+      } else {
+        message.success(
+          result.cancelled > 0 ? `已停用 ${user.name}，並取消他之後的 ${result.cancelled} 筆預約` : `已停用 ${user.name}`,
+        );
+      }
+      router.refresh();
+    } finally {
+      setDisablingId(null);
     }
   };
 
@@ -304,6 +340,21 @@ export function UsersTable({
       render: (trade: Trade | null) => (trade ? TRADE_LABEL[trade] : <Missing />),
     },
     {
+      title: (
+        <Tooltip title="只計算有效預約，已取消的不算；本月包含本月還沒到的日期">
+          <span>預約天數（本月／累計）</span>
+        </Tooltip>
+      ),
+      key: "reservationDays",
+      width: 170,
+      render: (_, user) => (
+        <Typography.Text style={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
+          {user.reservationDays.thisMonth}
+          <Typography.Text type="secondary"> ／ {user.reservationDays.total}</Typography.Text>
+        </Typography.Text>
+      ),
+    },
+    {
       title: "備註",
       dataIndex: "note",
       ellipsis: { showTitle: true },
@@ -324,7 +375,7 @@ export function UsersTable({
     {
       title: "",
       key: "actions",
-      width: 150,
+      width: 230,
       align: "right",
       // 小螢幕表格要左右捲動；啟用按鈕固定在右邊，不用捲動就按得到
       fixed: "right",
@@ -339,8 +390,12 @@ export function UsersTable({
           <Space size={4}>
             {user.status !== "active" && (
               <Popconfirm
-                title={`啟用 ${user.name}？`}
-                description="啟用後他就能預約，系統會推播通知他。"
+                title={`${user.status === "disabled" ? "重新啟用" : "啟用"} ${user.name}？`}
+                description={
+                  user.status === "disabled"
+                    ? "重新啟用後他就能再預約，系統會推播通知他；停用時取消的預約不會恢復。"
+                    : "啟用後他就能預約，系統會推播通知他。"
+                }
                 okText="啟用"
                 cancelText="取消"
                 onConfirm={() => activate(user)}
@@ -352,7 +407,21 @@ export function UsersTable({
                   icon={<CheckCircleOutlined />}
                   loading={activatingId === user.id}
                 >
-                  啟用
+                  {user.status === "disabled" ? "重新啟用" : "啟用"}
+                </Button>
+              </Popconfirm>
+            )}
+            {user.status !== "disabled" && !user.isSelf && (
+              <Popconfirm
+                title={`停用 ${user.name}？`}
+                description="停用後他不能預約，今天以後的預約會全部取消，不會推播通知他。"
+                okText="停用"
+                okButtonProps={{ danger: true }}
+                cancelText="取消"
+                onConfirm={() => disable(user)}
+              >
+                <Button danger type="text" size="small" icon={<StopOutlined />} loading={disablingId === user.id}>
+                  停用
                 </Button>
               </Popconfirm>
             )}
@@ -401,7 +470,7 @@ export function UsersTable({
           dataSource={visible}
           loading={filtering}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
-          scroll={{ x: 1300 }}
+          scroll={{ x: 1550 }}
           locale={{
             emptyText: (
               <Empty
