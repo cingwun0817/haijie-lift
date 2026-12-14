@@ -15,6 +15,8 @@ export type LineAdapterDeps = {
   now: () => Date;
   /** 報修進行到一半的狀態；省略時用這個轉接層自己的記憶體 */
   repairDrafts?: RepairDrafts;
+  /** 平台首頁的網址，附在啟用推播裡；沒有設定時推播不附連結 */
+  platformUrl?: string | null;
 };
 
 /** 圖文選單的 postback data（action=reserve、action=my-reservations、action=repair） */
@@ -126,10 +128,10 @@ function groupBySite(days: LiftDay[]): { site: Site; days: LiftDay[] }[] {
   return [...groups.values()];
 }
 
-function notificationMessages(notification: Notification): LineMessage[] {
+function notificationMessages(notification: Notification, platformUrl: string | null): LineMessage[] {
   switch (notification.kind) {
     case "user.activated":
-      return [replies.activated()];
+      return [replies.activated(platformUrl)];
     case "reservation.cancelled_by_lift":
       return [replies.cancelledByLift(notification.lift, notification.liftStatus, notification.dates)];
   }
@@ -146,6 +148,7 @@ export function createLineAdapter({
   channelSecret,
   now,
   repairDrafts = createMemoryRepairDrafts(),
+  platformUrl = null,
 }: LineAdapterDeps) {
   /** 首次加入還沒填完時，請他填下一項：沒有草稿問名字，沒有電話問電話，否則問工種 */
   function askRegistrationStep(draft: RegistrationDraft | null): LineMessage[] {
@@ -475,7 +478,7 @@ export function createLineAdapter({
         try {
           const user = await rules.queries.findUser(notification.userId);
           if (!user) throw new Error(`找不到使用者 ${notification.userId}`);
-          await client.push(user.lineUserId, notificationMessages(notification));
+          await client.push(user.lineUserId, notificationMessages(notification, platformUrl));
           delivered++;
         } catch (err) {
           failed++;

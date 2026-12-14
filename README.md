@@ -33,7 +33,7 @@ docker compose up
 | `LINE_CHANNEL_SECRET` | （空） | 驗證 LINE webhook 簽章；留空時 `/api/line/webhook` 一律回應 503 |
 | `LINE_LOGIN_CHANNEL_ID` | （空） | 平台 LINE Login 的 channel ID。LINE Login channel 必須和 Messaging API channel 在同一個 provider 底下 |
 | `LINE_LOGIN_CHANNEL_SECRET` | （空） | 平台 LINE Login 的 channel secret |
-| `APP_BASE_URL` | （空） | 平台對外的網址，例如 `https://lift.example.com`；LINE Login 的 callback 是 `<APP_BASE_URL>/api/auth/line/callback`，要在 LINE Developers 後台登記。三個 LINE Login 變數沒有都設定時，登入頁的「用 LINE 登入」會停用 |
+| `APP_BASE_URL` | （空） | 平台對外的網址，例如 `https://lift.example.com`；LINE Login 的 callback 是 `<APP_BASE_URL>/api/auth/line/callback`，要在 LINE Developers 後台登記。三個 LINE Login 變數沒有都設定時，登入頁的「用 LINE 登入」會停用。使用者被啟用時的推播也會附上這個平台網址（沒有設定時不附連結） |
 | `LINE_ADD_FRIEND_URL` | （空） | 尚未加入的人登入時，說明頁上的加好友連結 |
 | `DB_HOST_PORT` | `3306` | MariaDB 對本機開放的埠 |
 | `APP_HOST_PORT` | `3000` | Next.js 對本機開放的埠 |
@@ -47,6 +47,12 @@ docker compose up
 還沒接上 LINE 官方帳號前，用 <http://localhost:3000/dev/line> 模擬 LINE 使用者：新增模擬使用者、加好友、傳文字、封鎖、點圖文選單。事件經過和真正 webhook 相同的 LINE 轉接層，回覆和推播送到記錄用的假客戶端，顯示在對話中；系統管理員或管理者在後台啟用使用者後，推播也會出現在那位使用者的對話裡。
 
 已啟用的使用者點「預約自走車」時，官方帳號會先回一個日期選擇器（範圍是回覆當下的今天到 14 天後；圖文選單本身是固定的，沒辦法每天更新範圍），選好日期後回車況卡片，卡片上的按鈕在模擬器裡都可以直接按。點「我的預約」會列出今天以後的有效預約，預約日前一天 23:59 以前可以按「取消」。後台首頁是車況表（自走車 × 今天起 14 天）。
+
+圖文選單是 4 格：預約自走車、我的預約、報修、開啟平台。模擬器裡的「開啟平台」會在新分頁開啟平台首頁。角色為使用者的人登入平台後只看得到唯讀頁面：某天車況（今天到 14 天後，可以選廠區）和自己今天以後的預約；管理頁面一律導回首頁。
+
+### 圖文選單（正式的官方帳號）
+
+圖文選單的定義在 `src/line/rich-menu.ts`：`richMenuDefinition(<平台網址>)` 產生 Messaging API [建立圖文選單](https://developers.line.biz/en/reference/messaging-api/#create-rich-menu) 用的 JSON（2500 × 1686，2 × 2 四格）。前三格送出 postback（`action=reserve`、`action=my-reservations`、`action=repair`），「開啟平台」是開啟平台網址的 URI 動作（v1 不使用 LIFF）。建立後再上傳對應的圖片並設為預設選單。
 
 模擬的對話記錄只存在記憶體，伺服器重新啟動後會清空；系統裡已有的使用者仍會列在模擬器中。
 

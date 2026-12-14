@@ -380,6 +380,32 @@ describe("啟用通知", () => {
     ]);
   });
 
+  it("啟用推播附上平台連結", async () => {
+    const withUrl = createLineAdapter({ rules, client, channelSecret: SECRET, now: () => now, platformUrl: "https://lift.example.com/" });
+    await join("U1", "王小明");
+    const user = await rules.queries.findUserByLineUserId("U1");
+    const result = await rules.commands.activateUser(admin, user!.id);
+    if (!result.ok) throw new Error("setup failed");
+
+    await withUrl.deliverNotifications(result.notifications);
+
+    const push = client.sent.find((s) => s.kind === "push");
+    expect(push?.messages).toEqual([{ type: "text", text: expect.stringContaining("https://lift.example.com/") }]);
+    expect(push?.messages[0]).toMatchObject({ text: expect.stringContaining("你現在可以預約了") });
+  });
+
+  it("沒有設定平台網址時，啟用推播不附連結", async () => {
+    await join("U1", "王小明");
+    const user = await rules.queries.findUserByLineUserId("U1");
+    const result = await rules.commands.activateUser(admin, user!.id);
+    if (!result.ok) throw new Error("setup failed");
+
+    await line.deliverNotifications(result.notifications);
+
+    const push = client.sent.find((s) => s.kind === "push");
+    expect(push?.messages).toEqual([{ type: "text", text: expect.not.stringContaining("http") }]);
+  });
+
   it("推播失敗時不丟出錯誤，回報失敗的通知", async () => {
     await join("U1", "王小明");
     const user = await rules.queries.findUserByLineUserId("U1");

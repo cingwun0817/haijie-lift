@@ -1,34 +1,198 @@
 "use client";
 
-import { LogoutOutlined } from "@ant-design/icons";
-import { Button, Card, Flex, Typography } from "antd";
-import { useTransition } from "react";
+import { CalendarOutlined, EnvironmentOutlined, LogoutOutlined, ToolOutlined, UnorderedListOutlined } from "@ant-design/icons";
+import { Button, Card, DatePicker, Empty, Flex, Select, Tag, Typography } from "antd";
+import dayjs from "dayjs";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useTransition, type ReactNode } from "react";
+import { formatDateLabel } from "@/lib/taipei-time";
+import type { UserLiftDay, UserPlatformView } from "@/platform/user-view";
+import { liftLabel } from "@/reservation/types";
 import { BrandMark } from "./brand-mark";
 import { logoutAction } from "./session-actions";
 import { SiteFooter } from "./site-footer";
 
-/** 角色為使用者的人登入平台後看到的首頁。預約、取消、報修都在 LINE 聊天室進行。 */
-export function UserHome({ name, roleLabel }: { name: string; roleLabel: string }) {
+/** 清單的一列：左邊是內容，右邊是標籤；列與列之間有分隔線 */
+function Row({ children, extra, first }: { children: ReactNode; extra?: ReactNode; first: boolean }) {
+  return (
+    <Flex align="center" justify="space-between" gap={12} style={{ padding: "10px 0", borderTop: first ? "none" : "1px solid #f0f0f0" }}>
+      <Flex vertical style={{ minWidth: 0 }}>
+        {children}
+      </Flex>
+      {extra}
+    </Flex>
+  );
+}
+
+/** 改變網址上的篩選條件（日期、廠區）；值是 null 時從網址拿掉 */
+function useFilterNavigation() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const [pending, startTransition] = useTransition();
+  const go = (key: "date" | "site", value: string | null) => {
+    const params = new URLSearchParams(searchParams.toString());
+    if (value === null) params.delete(key);
+    else params.set(key, value);
+    const query = params.toString();
+    startTransition(() => router.push(query ? `${pathname}?${query}` : pathname, { scroll: false }));
+  };
+  return { go, pending };
+}
+
+function StateTag({ day }: { day: UserLiftDay }) {
+  if (day.state === "maintenance") {
+    return (
+      <Tag icon={<ToolOutlined />} color="orange" variant="filled" style={{ marginInlineEnd: 0 }}>
+        維修中
+      </Tag>
+    );
+  }
+  if (day.state === "reserved") {
+    return (
+      <Tag color={day.mine ? "green" : "blue"} variant="filled" style={{ marginInlineEnd: 0 }}>
+        {day.mine ? "你的預約" : `已被 ${day.holderName ?? ""} 預約`}
+      </Tag>
+    );
+  }
+  return (
+    <Tag color="green" variant="outlined" style={{ marginInlineEnd: 0 }}>
+      可預約
+    </Tag>
+  );
+}
+
+function DayStatus({ view }: { view: UserPlatformView }) {
+  const { go, pending } = useFilterNavigation();
+  const today = view.window.from;
+  return (
+    <Card
+      variant="borderless"
+      title={
+        <Flex align="center" gap={8}>
+          <CalendarOutlined style={{ color: "#2563eb" }} />
+          <span>車況</span>
+        </Flex>
+      }
+    >
+      <Flex vertical gap={14}>
+        <Flex align="center" gap={8} wrap>
+          <DatePicker
+            aria-label="選擇日期"
+            allowClear={false}
+            value={dayjs(view.date)}
+            format="YYYY/MM/DD dd"
+            // 只能看今天到 14 天後，看不到過去
+            disabledDate={(d) => {
+              const s = d.format("YYYY-MM-DD");
+              return s < view.window.from || s > view.window.to;
+            }}
+            onChange={(d) => d && go("date", d.format("YYYY-MM-DD") === today ? null : d.format("YYYY-MM-DD"))}
+            style={{ width: 160 }}
+          />
+          <Select<number | "all">
+            aria-label="選擇廠區"
+            value={view.siteId ?? "all"}
+            onChange={(v) => go("site", v === "all" ? null : String(v))}
+            loading={pending}
+            prefix={<EnvironmentOutlined style={{ color: "#94a3b8" }} />}
+            options={[{ value: "all", label: "全部廠區" }, ...view.sites.map((s) => ({ value: s.id, label: s.name }))]}
+            style={{ width: 180 }}
+          />
+          <Typography.Text type="secondary">{view.date === today ? "今天" : formatDateLabel(view.date)}</Typography.Text>
+        </Flex>
+        <div style={{ opacity: pending ? 0.5 : 1, transition: "opacity .15s" }}>
+          {view.days.length === 0 ? (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="沒有自走車" />
+          ) : (
+            <div>
+              {view.days.map((day, i) => (
+                <Row key={day.liftId} first={i === 0} extra={<StateTag day={day} />}>
+                  <Typography.Text strong>{liftLabel(day.siteName, day.code)}</Typography.Text>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {day.name}
+                    {day.reported && " · 已有人報修"}
+                  </Typography.Text>
+                </Row>
+              ))}
+            </div>
+          )}
+        </div>
+      </Flex>
+    </Card>
+  );
+}
+
+function MyReservations({ view }: { view: UserPlatformView }) {
+  return (
+    <Card
+      variant="borderless"
+      title={
+        <Flex align="center" gap={8}>
+          <UnorderedListOutlined style={{ color: "#16a34a" }} />
+          <span>我的預約</span>
+        </Flex>
+      }
+    >
+      {view.mine.length === 0 ? (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="今天以後沒有預約" />
+      ) : (
+        <div>
+          {view.mine.map((r, i) => (
+            <Row
+              key={r.id}
+              first={i === 0}
+              extra={
+                r.cancellable ? null : (
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    已過取消期限
+                  </Typography.Text>
+                )
+              }
+            >
+              <Typography.Text strong>{formatDateLabel(r.date)}</Typography.Text>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {liftLabel(r.siteName, r.code)}（{r.name}）
+              </Typography.Text>
+            </Row>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/**
+ * 角色為使用者的人登入平台後看到的唯讀頁面：某天車況和我的預約（今天以後）。
+ * 預約、取消、報修都在 LINE 聊天室進行。
+ */
+export function UserHome({ name, roleLabel, view }: { name: string; roleLabel: string; view: UserPlatformView }) {
   const [loggingOut, startLogout] = useTransition();
   return (
-    <Flex vertical align="center" justify="center" gap={24} style={{ minHeight: "100vh", padding: 16, background: "#f5f7fb" }}>
-      <Card variant="borderless" style={{ width: 440, maxWidth: "100%", borderRadius: 16 }} styles={{ body: { padding: 32 } }}>
-        <Flex vertical align="center" gap={16} style={{ textAlign: "center" }}>
-          <BrandMark size={44} />
-          <div>
-            <Typography.Title level={4} style={{ margin: 0 }}>
-              {name}，你好
-            </Typography.Title>
-            <Typography.Text type="secondary">{roleLabel}</Typography.Text>
-          </div>
-          <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
-            預約、查看和取消預約都在 LINE 官方帳號的聊天室裡進行，請點聊天室下方的選單。
-          </Typography.Paragraph>
+    <Flex vertical align="center" gap={16} style={{ minHeight: "100vh", padding: 16, background: "#f5f7fb" }}>
+      <Flex vertical gap={16} style={{ width: 640, maxWidth: "100%" }}>
+        <Flex align="center" justify="space-between" gap={12}>
+          <Flex align="center" gap={12}>
+            <BrandMark size={36} />
+            <div>
+              <Typography.Title level={5} style={{ margin: 0 }}>
+                {name}，你好
+              </Typography.Title>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {roleLabel}
+              </Typography.Text>
+            </div>
+          </Flex>
           <Button icon={<LogoutOutlined />} loading={loggingOut} onClick={() => startLogout(() => logoutAction())}>
             登出
           </Button>
         </Flex>
-      </Card>
+        <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
+          這裡只能查看。預約、取消和報修請在 LINE 官方帳號的聊天室裡，點下方的選單操作。
+        </Typography.Paragraph>
+        <MyReservations view={view} />
+        <DayStatus view={view} />
+      </Flex>
       <SiteFooter />
     </Flex>
   );
