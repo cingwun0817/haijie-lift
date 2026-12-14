@@ -287,9 +287,15 @@ export function UsersTable({
     {
       title: "電話",
       dataIndex: "phone",
-      width: 130,
+      width: 160,
       render: (phone: string | null) =>
-        phone ? <Typography.Text copyable={{ text: phone }}>{phone}</Typography.Text> : <Missing />,
+        phone ? (
+          <Typography.Text copyable={{ text: phone }} style={{ whiteSpace: "nowrap" }}>
+            {phone}
+          </Typography.Text>
+        ) : (
+          <Missing />
+        ),
     },
     {
       title: "工種",
@@ -395,7 +401,7 @@ export function UsersTable({
           dataSource={visible}
           loading={filtering}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
-          scroll={{ x: 1270 }}
+          scroll={{ x: 1300 }}
           locale={{
             emptyText: (
               <Empty
