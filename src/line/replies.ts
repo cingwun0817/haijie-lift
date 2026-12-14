@@ -23,17 +23,13 @@ import type {
   TextMessage,
   UriAction,
 } from "./client";
-import { button, card, COLOR, field, flex, LINE_LIMITS, listRow, textWithQuickReply, truncate, vbox } from "./flex";
+import { button, card, COLOR, field, flex, LINE_LIMITS, LIST_TEXT_MAX, listLiftLabel, listRow, textWithQuickReply, truncate, vbox } from "./flex";
 
 // 官方帳號回覆和推播的訊息。集中在這裡，方便之後統一調整語氣。
 // 訊息型態見 docs/spec.md 4.4：選項用快速回覆，車況、收據、我的預約、推播用 Flex。
 
 const text = (t: string): TextMessage => ({ type: "text", text: t });
 
-/** 車況卡片、報修選車的列表裡，車號、名稱、預約人名字最多顯示幾個字；讓 30 台車的泡泡不超過 LINE 的大小上限 */
-const LIST_CODE_MAX = 20;
-const LIST_NAME_MAX = 20;
-const LIST_USER_MAX = 10;
 
 /** 有待處理報修的車，車況卡片上的標示；仍然可以預約 */
 const REPAIR_REPORTED_LABEL = "已有人報修";
@@ -106,8 +102,8 @@ function dayStatus(day: LiftDay, viewerId: number, reported: boolean) {
   if (state === "maintenance") return { label: LIFT_STATUS_LABEL.maintenance, color: COLOR.danger };
   if (reservation) {
     const label =
-      reservation.userId === viewerId ? "你已預約這台" : `已被 ${truncate(reservation.userName, LIST_USER_MAX)} 預約`;
-    return { label, color: COLOR.taken };
+      reservation.userId === viewerId ? "你已預約這台" : `已被 ${truncate(reservation.userName, LIST_TEXT_MAX.user)} 預約`;
+    return { label, color: COLOR.taken, wrap: true };
   }
   if (reported) return { label: REPAIR_REPORTED_LABEL, color: COLOR.warn };
   return { label: LIFT_STATUS_LABEL.available, color: COLOR.ok };
@@ -231,8 +227,8 @@ export const replies = {
       const reported = (openRepairs[day.lift.id] ?? 0) > 0;
       const status = dayStatus(day, viewerId, reported);
       return listRow({
-        title: liftLabel(day.site.name, truncate(day.lift.code, LIST_CODE_MAX)),
-        subtitle: truncate(day.lift.name, LIST_NAME_MAX),
+        title: listLiftLabel(day.site.name, day.lift.code),
+        subtitle: truncate(day.lift.name, LIST_TEXT_MAX.name),
         status,
         // 狀態已經是別的（例如已被預約）時，報修另外用小字標出來
         note: reported && status.label !== REPAIR_REPORTED_LABEL && day.state !== "maintenance"
@@ -396,14 +392,16 @@ export const replies = {
       const maintenance = day.lift.status === "maintenance";
       const reported = (openRepairs[day.lift.id] ?? 0) > 0;
       return listRow({
-        title: liftLabel(day.site.name, truncate(day.lift.code, LIST_CODE_MAX)),
-        subtitle: truncate(day.lift.name, LIST_NAME_MAX),
+        title: listLiftLabel(day.site.name, day.lift.code),
+        subtitle: truncate(day.lift.name, LIST_TEXT_MAX.name),
+        // 維修中又有人報修時併成一行，少一個文字元件
         status: maintenance
-          ? { label: LIFT_STATUS_LABEL.maintenance, color: COLOR.danger }
+          ? reported
+            ? { label: `${LIFT_STATUS_LABEL.maintenance}・${REPAIR_REPORTED_LABEL}`, color: COLOR.danger, wrap: true }
+            : { label: LIFT_STATUS_LABEL.maintenance, color: COLOR.danger }
           : reported
             ? { label: REPAIR_REPORTED_LABEL, color: COLOR.warn }
             : undefined,
-        note: maintenance && reported ? { label: REPAIR_REPORTED_LABEL, color: COLOR.warn } : undefined,
         action: action(day),
         actionColor: COLOR.danger,
       });

@@ -1,3 +1,4 @@
+import { liftLabel } from "@/reservation/types";
 import type {
   DatePickerAction,
   FlexBox,
@@ -49,6 +50,17 @@ export const COLOR = {
   danger: "#dc2626",
   white: "#ffffff",
 };
+
+/**
+ * 一張泡泡列出很多台車時（車況卡片、報修選車），每一列顯示的字數上限。
+ * 廠區最多 30 台車；這些上限讓最壞情況（全部欄位都是最長值、4 bytes 的字）也在 30 KB 內，見 replies.test.ts。
+ */
+export const LIST_TEXT_MAX = { site: 10, code: 15, name: 20, user: 10 } as const;
+
+/** 列表裡和列表按鈕的 displayText 用的「廠區＋編號」；太長時截斷加「…」 */
+export function listLiftLabel(siteName: string, code: string): string {
+  return liftLabel(truncate(siteName, LIST_TEXT_MAX.site), truncate(code, LIST_TEXT_MAX.code));
+}
 
 /** 超過上限時截斷，最後一個字換成「…」；以字（code point）計算 */
 export function truncate(label: string, max: number): string {
@@ -143,31 +155,33 @@ export function listRow({
 }: {
   title: string;
   subtitle: string;
-  status?: { label: string; color: string };
+  /** wrap：狀態文字可能很長（例如帶預約人名字）時才換行；固定的短字不加，省下 30 列重複的屬性 */
+  status?: { label: string; color: string; wrap?: boolean };
   /** 狀態下方的小字，例如「已有人報修」 */
   note?: { label: string; color: string };
   action?: PostbackAction;
   actionColor?: string;
 }): FlexBox {
   const right: FlexComponent[] = [];
-  if (status) right.push({ type: "text", text: status.label, size: "sm", weight: "bold", color: status.color, wrap: true });
-  if (note) right.push({ type: "text", text: note.label, size: "xxs", color: note.color, wrap: true });
+  if (status) {
+    right.push({ type: "text", text: status.label, size: "sm", weight: "bold", color: status.color, ...(status.wrap ? { wrap: true } : {}) });
+  }
+  if (note) right.push({ type: "text", text: note.label, size: "xxs", color: note.color });
+  // 每列的屬性盡量精簡：一個廠區最多 30 列，每多一個屬性整張泡泡就多約 0.5 KB
   return {
     type: "box",
     layout: "horizontal",
-    spacing: "sm",
     contents: [
       vbox(
         [
-          { type: "text", text: title, size: "sm", weight: "bold", color: COLOR.text, wrap: true },
+          // 顏色用 LINE 預設的文字色，少一個屬性；30 列時差 0.6 KB
+          { type: "text", text: title, size: "sm", weight: "bold", wrap: true },
           { type: "text", text: subtitle, size: "xxs", color: COLOR.muted, wrap: true },
         ],
         { flex: 4 },
       ),
       vbox(right, { flex: 4 }),
-      action
-        ? { ...button(action, { style: "primary", color: actionColor, flex: 3 }), gravity: "center" }
-        : vbox([], { flex: 3 }),
+      action ? button(action, { style: "primary", color: actionColor, flex: 3 }) : vbox([], { flex: 3 }),
     ],
   };
 }

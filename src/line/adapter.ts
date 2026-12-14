@@ -3,6 +3,7 @@ import { CANCEL_DEADLINE_MESSAGE, checkUserReservableDate, missingProfileField, 
 import { isTrade, liftLabel, TRADE_LABEL, TRADES, type LiftDay, type Notification, type RegistrationDraft, type Site, type Trade, type User } from "@/reservation/types";
 import type { LineClient, LineMessage, PostbackAction } from "./client";
 import type { MessageEvent, PostbackEvent, WebhookBody, WebhookEvent } from "./events";
+import { listLiftLabel } from "./flex";
 import { createMemoryRepairDrafts, type RepairDrafts } from "./repair-drafts";
 import { createMemoryReservationNoteDrafts, type ReservationNoteDrafts } from "./reservation-note-drafts";
 import { replies } from "./replies";
@@ -115,7 +116,8 @@ function idParam(params: URLSearchParams, name: string): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
-function bookAction(liftId: number, label: string, date: string): PostbackAction {
+/** 車況卡片上的「預約」；label 用列表的短稱呼（listLiftLabel），30 列的 displayText 才不會撐大泡泡 */
+export function bookAction(liftId: number, label: string, date: string): PostbackAction {
   return {
     type: "postback",
     label: "預約",
@@ -142,7 +144,8 @@ function repairSiteAction(site: Site, label: string): PostbackAction {
   };
 }
 
-function repairLiftAction(liftId: number, label: string): PostbackAction {
+/** 報修選車列表上的「報修這台」；label 同樣用列表的短稱呼 */
+export function repairLiftAction(liftId: number, label: string): PostbackAction {
   return {
     type: "postback",
     label: "報修這台",
@@ -311,7 +314,7 @@ export function createLineAdapter({
       rules.queries.openRepairCounts(),
     ]);
     if (days.length === 0) return [replies.noLiftsToRepairAtSite()];
-    return [replies.repairPickLift(days, openRepairs, (day) => repairLiftAction(day.lift.id, liftLabel(day.site.name, day.lift.code)))];
+    return [replies.repairPickLift(days, openRepairs, (day) => repairLiftAction(day.lift.id, listLiftLabel(day.site.name, day.lift.code)))];
   }
 
   /** 選好車：記下這台車，請他輸入故障描述 */
@@ -386,7 +389,7 @@ export function createLineAdapter({
         date,
         days,
         user.id,
-        (day) => bookAction(day.lift.id, liftLabel(day.site.name, day.lift.code), date),
+        (day) => bookAction(day.lift.id, listLiftLabel(day.site.name, day.lift.code), date),
         openRepairs,
       ),
     ];

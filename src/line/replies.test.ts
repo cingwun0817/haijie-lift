@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { Lift, LiftDay, MyReservation, ReservationView, Site } from "@/reservation/types";
+import { SITE_NAME_MAX_LENGTH, type Lift, type LiftDay, type MyReservation, type ReservationView, type Site } from "@/reservation/types";
 import type { FlexBox, FlexBubble, FlexButton, FlexMessage, FlexText, LineMessage, PostbackAction } from "./client";
-import { COLOR, jsonBytes, LINE_LIMITS } from "./flex";
+import { bookAction, repairLiftAction } from "./adapter";
+import { COLOR, jsonBytes, LINE_LIMITS, listLiftLabel } from "./flex";
 import { replies } from "./replies";
 
 // 訊息組裝（Flex JSON、快速回覆）的單元測試：結構、顏色、按鈕，以及 LINE 的大小和數量上限。
@@ -121,32 +122,66 @@ describe("車況卡片（Flex）", () => {
     expect(buttons(rows[1])).toEqual([]);
   });
 
-  it("30 台車、廠區名稱和編號、名稱、預約人名字都是最長時，仍是一張泡泡，大小在 LINE 的 30 KB 上限內", () => {
-    const longSite = site("北".repeat(20));
-    const days = Array.from({ length: 30 }, (_, i) => {
-      const l = lift(i + 1, `${"編".repeat(62)}${String(i).padStart(2, "0")}`, "名".repeat(255));
-      // 一半已被預約（名字 50 字），一半可預約（有按鈕）
-      return i % 2 === 0
-        ? day(l, "available", null, longSite)
-        : day(l, "reserved", reservation(i, i + 1, 99, "名".repeat(50)), longSite);
-    });
-    const longBook = (d: LiftDay): PostbackAction => ({
-      ...book(d),
-      displayText: `預約 ${d.site.name} ${d.lift.code} · 12/14（一）`,
-    });
+  it.each([
+    ["中文（3 bytes）", "北"],
+    ["表情符號（4 bytes）", "🚧"],
+  ])(
+    "最壞情況：30 台全部可預約又都有人報修、所有欄位都是最長值（%s），仍是一張泡泡，大小留一成餘量在 30 KB 內",
+    (_, ch) => {
+      const message = replies.dayCards(DATE, worstCaseDays(ch), 7, (d) =>
+        bookAction(d.lift.id, listLiftLabel(d.site.name, d.lift.code), DATE),
+        Object.fromEntries(worstCaseDays(ch).map((d) => [d.lift.id, 1])),
+      );
 
-    const message = replies.dayCards(DATE, days, 7, longBook, Object.fromEntries(days.map((d) => [d.lift.id, 1])));
+      expect(message.contents.type).toBe("bubble");
+      expect(rowsOf(message)).toHaveLength(30);
+      expect(rowsOf(message).every((r) => buttons(r).length === 1)).toBe(true);
+      expect(jsonBytes(message.contents)).toBeLessThanOrEqual(WORST_CASE_BUDGET);
+      expectWithinLimits(message);
+    },
+  );
 
-    expect(message.contents.type).toBe("bubble");
-    expect(rowsOf(message)).toHaveLength(30);
-    expect(jsonBytes(message.contents)).toBeLessThanOrEqual(LINE_LIMITS.bubbleBytes);
-    expect([...message.altText].length).toBeLessThanOrEqual(LINE_LIMITS.altText);
-    for (const b of buttons(message.contents)) {
-      expect([...b.action.label].length).toBeLessThanOrEqual(LINE_LIMITS.buttonLabel);
-      if (b.action.type === "postback") expect(b.action.data.length).toBeLessThanOrEqual(300);
-    }
+  it("列表上的「廠區＋編號」和按鈕的 displayText 用截短的稱呼，太長時加「…」", () => {
+    const [d] = worstCaseDays("北");
+
+    const message = replies.dayCards(DATE, [d], 7, (x) => bookAction(x.lift.id, listLiftLabel(x.site.name, x.lift.code), DATE));
+
+    const short = `${"北".repeat(9)}… ${"北".repeat(14)}…`;
+    expect(texts(rowsOf(message)[0])[0].text).toBe(short);
+    expect(buttons(message.contents)[0].action).toEqual({
+      type: "postback",
+      label: "預約",
+      data: `action=book&lift=${d.lift.id}&date=${DATE}`,
+      displayText: `預約 ${short} · 12/14（一）`,
+    });
   });
 });
+
+/** 每列字數上限換算成的預算：LINE 的 30 KB 再留一成餘量 */
+const WORST_CASE_BUDGET = 27_000;
+
+/**
+ * 最壞情況的 30 台車：廠區名 20 字、編號 64 字、名稱 255 字（系統允許的最長值），id 用 6 位數，
+ * 全部可預約（每列都有按鈕）。ch 是填滿欄位用的字。
+ */
+function worstCaseDays(ch: string): LiftDay[] {
+  const longSite = { ...site(ch.repeat(SITE_NAME_MAX_LENGTH)), id: 999_999 };
+  return Array.from({ length: 30 }, (_, i) =>
+    day({ ...lift(999_900 + i, `${ch.repeat(62)}${String(i).padStart(2, "0")}`, ch.repeat(255)), siteId: longSite.id }, "available", null, longSite),
+  );
+}
+
+/** altText、按鈕文字、postback data、displayText 都在 LINE 的上限內 */
+function expectWithinLimits(message: FlexMessage) {
+  expect([...message.altText].length).toBeLessThanOrEqual(LINE_LIMITS.altText);
+  for (const b of buttons(message.contents)) {
+    expect([...b.action.label].length).toBeLessThanOrEqual(LINE_LIMITS.buttonLabel);
+    if (b.action.type === "postback") {
+      expect(b.action.data.length).toBeLessThanOrEqual(300);
+      expect([...(b.action.displayText ?? "")].length).toBeLessThanOrEqual(LINE_LIMITS.displayText);
+    }
+  }
+}
 
 describe("快速回覆", () => {
   it("選廠區：不超過 13 個廠區時用快速回覆，按鈕文字截在 20 個字內，後綴的台數保持完整", () => {
@@ -326,16 +361,32 @@ describe("替代文字（altText）", () => {
 });
 
 describe("報修選車（Flex）", () => {
-  it("一張泡泡列出全部的車，各附「報修這台」；維修中紅、已有人報修黃；30 台時大小在上限內", () => {
-    const days = Array.from({ length: 30 }, (_, i) => day({ ...lift(i + 1, `A-${i}`, "名".repeat(255)), status: i === 0 ? "maintenance" : "available" }));
+  it("一張泡泡列出全部的車，各附「報修這台」；維修中紅、已有人報修黃", () => {
+    const days = Array.from({ length: 3 }, (_, i) => day({ ...lift(i + 1, `A-${i}`), status: i === 0 ? "maintenance" : "available" }));
 
     const message = replies.repairPickLift(days, { 2: 1 }, (d) => action("報修這台", `action=repair-lift&lift=${d.lift.id}`));
 
     const rows = rowsOf(message);
-    expect(rows).toHaveLength(30);
+    expect(rows).toHaveLength(3);
     expect(texts(rows[0]).map((t) => [t.text, t.color])).toEqual(expect.arrayContaining([["維修中", COLOR.danger]]));
     expect(texts(rows[1]).map((t) => [t.text, t.color])).toEqual(expect.arrayContaining([["已有人報修", COLOR.warn]]));
     expect(rows.every((r) => buttons(r).length === 1)).toBe(true);
-    expect(jsonBytes(message.contents)).toBeLessThanOrEqual(LINE_LIMITS.bubbleBytes);
+  });
+
+  it.each([
+    ["中文（3 bytes）", "北"],
+    ["表情符號（4 bytes）", "🚧"],
+  ])("最壞情況：30 台都在維修中又都有人報修、所有欄位都是最長值（%s），大小留一成餘量在 30 KB 內", (_, ch) => {
+    const days = worstCaseDays(ch).map((d) => ({ ...d, lift: { ...d.lift, status: "maintenance" as const } }));
+
+    const message = replies.repairPickLift(
+      days,
+      Object.fromEntries(days.map((d) => [d.lift.id, 1])),
+      (d) => repairLiftAction(d.lift.id, listLiftLabel(d.site.name, d.lift.code)),
+    );
+
+    expect(rowsOf(message)).toHaveLength(30);
+    expect(jsonBytes(message.contents)).toBeLessThanOrEqual(WORST_CASE_BUDGET);
+    expectWithinLimits(message);
   });
 });
