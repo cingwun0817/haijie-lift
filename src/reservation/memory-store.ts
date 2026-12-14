@@ -180,6 +180,7 @@ export function createMemoryStore(): Store {
         const reservation: Reservation = structuredClone({
           id: state.nextId.reservation++,
           ...input,
+          note: input.note ?? "",
           status: "active",
           cancelledAt: null,
           cancelledBy: null,

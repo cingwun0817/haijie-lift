@@ -136,3 +136,42 @@ describe("migration 0009_repair_reports", () => {
     ).rejects.toMatchObject({ code: "ER_NO_REFERENCED_ROW_2" });
   });
 });
+
+describe("migration 0010_reservation_note", () => {
+  beforeEach(async () => {
+    await migrateUntil("0009_repair_reports");
+  });
+
+  afterAll(async () => {
+    await migrate(db.pool);
+    await db.reset();
+  });
+
+  it("既有的預約升級後沒有備註（空字串）；之後新增的預約可以存備註", async () => {
+    await db.pool.query(`INSERT INTO sites (id, name) VALUES (1, '北廠')`);
+    await db.pool.query(`INSERT INTO lifts (id, site_id, code, name, note) VALUES (1, 1, 'A-01', '一號車', '')`);
+    await db.pool.query(
+      `INSERT INTO users (id, line_user_id, name, status, note, created_at) VALUES (1, 'U1', '王小明', 'active', '', NOW(3))`,
+    );
+    await db.pool.query(
+      `INSERT INTO reservations (date, lift_id, site_id, user_id, status, created_at, created_by_type, created_by_id)
+       VALUES ('2026-12-14', 1, 1, 1, 'active', NOW(3), 'user', 1)`,
+    );
+
+    await migrate(db.pool);
+
+    const store = createMariaDbStore(db.pool);
+    const [existing] = await store.reservations.listActive({ from: "2026-12-14", to: "2026-12-14" });
+    expect(existing).toMatchObject({ date: "2026-12-14", liftId: 1, userId: 1, note: "" });
+    const created = await store.reservations.insert({
+      date: "2026-12-15",
+      liftId: 1,
+      siteId: 1,
+      userId: 1,
+      createdAt: new Date("2026-12-13T01:00:00.000Z"),
+      createdBy: { type: "user", userId: 1 },
+      note: "早上 7 點到場",
+    });
+    expect((await store.reservations.findById(created.id))?.note).toBe("早上 7 點到場");
+  });
+});

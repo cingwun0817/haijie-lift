@@ -285,6 +285,7 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         expect(r).toEqual({
           id: r.id,
           status: "active",
+          note: "",
           cancelledAt: null,
           cancelledBy: null,
           ...base(lift1, user2, "2026-12-14"),
@@ -292,6 +293,16 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         expect(await store.reservations.findById(r.id)).toEqual(r);
         expect(await store.reservations.findById(r.id + 1000)).toBeNull();
         expect(await store.reservations.listActive({ from: "2026-12-14", to: "2026-12-14" })).toEqual([r]);
+      });
+
+      it("預約的備註原樣存入讀回；取消後仍保留", async () => {
+        const r = await store.reservations.insert({ ...base(lift1, user1, "2026-12-14"), note: "早上 7 點到場 🚧" });
+
+        expect(r.note).toBe("早上 7 點到場 🚧");
+        expect((await store.reservations.findById(r.id))?.note).toBe("早上 7 點到場 🚧");
+        expect((await store.reservations.listActiveForUser(user1, "2026-12-13")).map((x) => x.note)).toEqual(["早上 7 點到場 🚧"]);
+        const cancelled = await store.reservations.cancel(r.id, { at: createdAt, by: { type: "user", userId: user1 } });
+        expect(cancelled?.note).toBe("早上 7 點到場 🚧");
       });
 
       it("列出日期範圍內（含頭尾）的有效預約，依日期再依 id 排序", async () => {

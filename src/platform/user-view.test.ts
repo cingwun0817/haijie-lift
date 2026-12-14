@@ -37,8 +37,11 @@ async function user(name: string): Promise<User> {
   return activated.value;
 }
 
-async function reserve(u: User, l: Lift, date: string, at: Date = now) {
-  const result = await rules.commands.reserve({ actor: { type: "user", userId: u.id }, channel: "chat", now: at }, { liftId: l.id, date });
+async function reserve(u: User, l: Lift, date: string, at: Date = now, note?: string) {
+  const result = await rules.commands.reserve(
+    { actor: { type: "user", userId: u.id }, channel: "chat", now: at },
+    { liftId: l.id, date, note },
+  );
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
 }
@@ -114,7 +117,7 @@ describe("使用者的唯讀平台", () => {
     const a01 = await lift(north, "A-01");
     const ming = await user("王小明");
     const hua = await user("李小華");
-    await reserve(hua, a01, "2026-12-13");
+    await reserve(hua, a01, "2026-12-13", now, "別人的備註");
     const reported = await rules.commands.reportRepair(
       { actor: { type: "user", userId: hua.id }, channel: "chat", now },
       { liftId: a01.id, description: "煞車沒反應" },
@@ -128,6 +131,8 @@ describe("使用者的唯讀平台", () => {
     expect(Object.keys(view.days[0]).sort()).toEqual(["code", "holderName", "liftId", "mine", "name", "reported", "siteName", "state"]);
     expect(JSON.stringify(view)).not.toContain("0912345678");
     expect(JSON.stringify(view)).not.toContain("煞車沒反應");
+    // 別人預約的備註只有管理者看得到
+    expect(JSON.stringify(view)).not.toContain("別人的備註");
   });
 
   it("我的預約只有自己今天以後的有效預約，看不到過去的預約和別人的預約", async () => {
@@ -139,14 +144,14 @@ describe("使用者的唯讀平台", () => {
     // 過去的預約（在 12/10 預約 12/11）
     await reserve(ming, a01, "2026-12-11", earlier);
     const today = await reserve(ming, a01, "2026-12-13");
-    const later = await reserve(ming, a01, "2026-12-20");
+    const later = await reserve(ming, a01, "2026-12-20", now, "下午才用");
     await reserve(hua, a02, "2026-12-14");
 
     const view = await loadUserPlatform(rules, await viewerOf(ming), {}, now);
 
     expect(view.mine).toEqual([
-      { id: today.id, date: "2026-12-13", code: "A-01", name: "A-01 號車", siteName: "北廠", cancellable: false },
-      { id: later.id, date: "2026-12-20", code: "A-01", name: "A-01 號車", siteName: "北廠", cancellable: true },
+      { id: today.id, date: "2026-12-13", code: "A-01", name: "A-01 號車", siteName: "北廠", note: "", cancellable: false },
+      { id: later.id, date: "2026-12-20", code: "A-01", name: "A-01 號車", siteName: "北廠", note: "下午才用", cancellable: true },
     ]);
     expect(view.days.find((d) => d.liftId === a01.id)).toMatchObject({ holderName: "王小明", mine: true });
   });

@@ -154,6 +154,9 @@ function MyReservations({ view }: { view: UserPlatformView }) {
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 {liftLabel(r.siteName, r.code)}（{r.name}）
               </Typography.Text>
+              {r.note && (
+                <Typography.Text style={{ fontSize: 12, overflowWrap: "anywhere" }}>備註：{r.note}</Typography.Text>
+              )}
             </Row>
           ))}
         </div>

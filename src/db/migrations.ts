@@ -189,6 +189,13 @@ export const migrations: { id: string; statements: string[] }[] = [
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     ],
   },
+  {
+    id: "0010_reservation_note",
+    statements: [
+      // 預約的選填備註；既有的預約沒有備註（空字串）
+      `ALTER TABLE reservations ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '' AFTER created_by_id`,
+    ],
+  },
 ];
 
 /** 套用尚未執行的 migration。可重複呼叫。 */

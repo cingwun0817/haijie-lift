@@ -1,6 +1,13 @@
 "use client";
 
-import { CalendarOutlined, CarOutlined, EnvironmentOutlined, ToolOutlined, WarningOutlined } from "@ant-design/icons";
+import {
+  CalendarOutlined,
+  CarOutlined,
+  EnvironmentOutlined,
+  FileTextOutlined,
+  ToolOutlined,
+  WarningOutlined,
+} from "@ant-design/icons";
 import {
   Button,
   Card,
@@ -34,6 +41,8 @@ type Cell = {
   /** 預約人目前的電話和工種（顯示用的文字）；沒有填時是 null */
   userPhone: string | null;
   userTrade: string | null;
+  /** 預約的備註；沒有時是空字串 */
+  note: string;
 };
 /** openRepairs：這台車的待處理報修件數 */
 type Row = { lift: LiftSummary; openRepairs: number; cells: Cell[] };
@@ -92,12 +101,15 @@ function CellView({ cell }: { cell: Cell }) {
             </div>
             <div>電話：{cell.userPhone ?? "未填"}</div>
             <div>工種：{cell.userTrade ?? "未填"}</div>
+            {cell.note && <div style={{ overflowWrap: "anywhere" }}>備註：{cell.note}</div>}
           </>
         }
       >
         <Tag
           color="blue"
           variant="filled"
+          // 有備註的預約加上圖示，滑過去看內容
+          icon={cell.note ? <FileTextOutlined aria-label="有備註" /> : undefined}
           style={{ marginInlineEnd: 0, maxWidth: 84, overflow: "hidden", textOverflow: "ellipsis", verticalAlign: "middle" }}
         >
           {cell.userName}

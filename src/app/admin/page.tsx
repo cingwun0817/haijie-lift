@@ -35,6 +35,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
         userName: c.reservation?.userName ?? null,
         userPhone: c.reservation?.userPhone ?? null,
         userTrade: c.reservation?.userTrade ? TRADE_LABEL[c.reservation.userTrade] : null,
+        note: c.reservation?.note ?? "",
       })),
     })),
   };

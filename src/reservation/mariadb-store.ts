@@ -61,6 +61,7 @@ type ReservationRow = RowDataPacket & {
   created_at: Date;
   created_by_type: Actor["type"];
   created_by_id: number;
+  note: string;
   cancelled_at: Date | null;
   cancelled_by_type: Actor["type"] | null;
   cancelled_by_id: number | null;
@@ -97,7 +98,7 @@ const LIFT_COLUMNS = "id, site_id, code, name, note, status";
 const USER_COLUMNS = "id, line_user_id, name, phone, trade, status, role, note, created_at";
 // DATE 欄位以字串讀回，不經過 JavaScript 的 Date（會受時區影響）
 const RESERVATION_COLUMNS =
-  "id, DATE_FORMAT(date, '%Y-%m-%d') AS date, lift_id, site_id, user_id, status, created_at, created_by_type, created_by_id, " +
+  "id, DATE_FORMAT(date, '%Y-%m-%d') AS date, lift_id, site_id, user_id, status, created_at, created_by_type, created_by_id, note, " +
   "cancelled_at, cancelled_by_type, cancelled_by_id";
 
 function toUser(r: UserRow): User {
@@ -148,6 +149,7 @@ function toReservation(r: ReservationRow): Reservation {
     status: r.status,
     createdAt: r.created_at,
     createdBy: toActor(r.created_by_type, r.created_by_id),
+    note: r.note,
     cancelledAt: r.cancelled_at,
     cancelledBy:
       r.cancelled_by_type && r.cancelled_by_id !== null ? toActor(r.cancelled_by_type, r.cancelled_by_id) : null,
@@ -365,12 +367,28 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
         (message) => (message.includes("uq_reservations_user_date") ? "userDate" : "liftDate"),
         () =>
           db.query<ResultSetHeader>(
-            `INSERT INTO reservations (date, lift_id, site_id, user_id, status, created_at, created_by_type, created_by_id)
-             VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
-            [input.date, input.liftId, input.siteId, input.userId, input.createdAt, input.createdBy.type, actorId(input.createdBy)],
+            `INSERT INTO reservations (date, lift_id, site_id, user_id, status, created_at, created_by_type, created_by_id, note)
+             VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
+            [
+              input.date,
+              input.liftId,
+              input.siteId,
+              input.userId,
+              input.createdAt,
+              input.createdBy.type,
+              actorId(input.createdBy),
+              input.note ?? "",
+            ],
           ),
       );
-      return structuredClone({ id: res.insertId, ...input, status: "active" as const, cancelledAt: null, cancelledBy: null });
+      return structuredClone({
+        id: res.insertId,
+        ...input,
+        note: input.note ?? "",
+        status: "active" as const,
+        cancelledAt: null,
+        cancelledBy: null,
+      });
     },
     async findById(id) {
       const [rows] = await db.query<ReservationRow[]>(`SELECT ${RESERVATION_COLUMNS} FROM reservations WHERE id = ?`, [id]);

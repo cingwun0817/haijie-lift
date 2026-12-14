@@ -131,6 +131,9 @@ function myReservationCard(item: MyReservation, cancel: (item: MyReservation) =>
     { type: "text", text: liftLabel(site.name, lift.code), weight: "bold", size: "xl", color: COLOR.text, wrap: true },
     { type: "text", text: lift.name, size: "sm", color: COLOR.muted, wrap: true },
   ];
+  if (reservation.note) {
+    body.push({ type: "text", text: `備註：${reservation.note}`, size: "sm", color: COLOR.text, wrap: true });
+  }
   if (!cancellable) {
     body.push(
       { type: "separator", margin: "md" },
@@ -305,8 +308,50 @@ export const replies = {
     );
   },
 
-  reserved: (date: string, lift: Lift, site: Site) =>
-    text(`預約成功！\n日期：${formatDateLabel(date)}\n自走車：${liftLabel(site.name, lift.code)}（${lift.name}）`),
+  /** 按下「預約」後：問要不要加備註，附「不用備註，直接預約」按鈕 */
+  askReservationNote: (date: string, label: string, skip: PostbackAction): FlexMessage => ({
+    type: "flex",
+    altText: `預約 ${label}：要加備註嗎？`,
+    contents: {
+      type: "bubble",
+      size: "kilo",
+      body: {
+        type: "box",
+        layout: "vertical",
+        spacing: "sm",
+        contents: [
+          { type: "text", text: formatDateLabel(date), size: "xs", color: COLOR.muted },
+          { type: "text", text: `預約 ${label}`, weight: "bold", size: "lg", color: COLOR.text, wrap: true },
+          { type: "text", text: "要加備註嗎？", weight: "bold", size: "md", color: COLOR.primary },
+          {
+            type: "text",
+            text: "要加的話，直接回覆一則文字訊息；不用的話，按下方按鈕就會完成預約。",
+            size: "sm",
+            color: COLOR.muted,
+            wrap: true,
+          },
+        ],
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        contents: [{ type: "button", style: "primary", color: COLOR.primary, height: "sm", action: skip }],
+      },
+    },
+  }),
+  reservationNoteRequired: (skip: PostbackAction): LineMessage[] => [
+    text("請用文字回覆備註。"),
+    cancelOnly("不用備註的話，可以按下方按鈕", skip),
+  ],
+  reservationNoteInvalid: (reason: string, skip: PostbackAction): LineMessage[] => [
+    text(`${reason}，請重新輸入備註。`),
+    cancelOnly("不用備註的話，可以按下方按鈕", skip),
+  ],
+  reserved: (date: string, lift: Lift, site: Site, note = "") =>
+    text(
+      `預約成功！\n日期：${formatDateLabel(date)}\n自走車：${liftLabel(site.name, lift.code)}（${lift.name}）` +
+        (note ? `\n備註：${note}` : ""),
+    ),
   reserveFailed: (reason: string) => text(`預約失敗：${reason}`),
 
   noReservations: () => text("你目前沒有預約。\n點下方選單的「預約自走車」開始預約。"),

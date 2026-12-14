@@ -1,5 +1,5 @@
 // 使用者的唯讀平台（docs/spec.md 5.1）：某天車況與我的預約（今天以後）。
-// 只把畫面需要的欄位帶出來：不含預約人的電話、工種，不含報修內容、操作紀錄或過去的預約。
+// 只把畫面需要的欄位帶出來：不含預約人的電話、工種、別人預約的備註，不含報修內容、操作紀錄或過去的預約。
 
 import { isDateString, taipeiDate } from "@/lib/taipei-time";
 import type { Viewer } from "@/auth/platform";
@@ -30,6 +30,8 @@ export type UserReservation = {
   name: string;
   /** 預約當時的廠區 */
   siteName: string;
+  /** 預約的備註；沒有時是空字串 */
+  note: string;
   /** 還能不能在聊天室裡自己取消 */
   cancellable: boolean;
 };
@@ -96,6 +98,7 @@ export async function loadUserPlatform(
       code: lift.code,
       name: lift.name,
       siteName: at.name,
+      note: reservation.note,
       cancellable,
     })),
   };
