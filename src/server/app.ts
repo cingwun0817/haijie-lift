@@ -2,6 +2,7 @@ import "server-only";
 import type { Pool } from "mysql2/promise";
 import { createPool } from "@/db/pool";
 import { createLineAdapter, type LineAdapter } from "@/line/adapter";
+import { platformUrl } from "@/lib/app-url";
 import { createRecordingLineClient, type LineClient, type RecordingLineClient } from "@/line/client";
 import { devModeEnabled } from "@/line/dev-mode";
 import { createMemoryRepairDrafts, type RepairDrafts } from "@/line/repair-drafts";
@@ -71,6 +72,7 @@ export function app(): App {
       channelSecret: process.env.LINE_CHANNEL_SECRET ?? "",
       now: () => new Date(),
       repairDrafts,
+      platformUrl: platformUrl(),
     });
     instance = { pool, store, rules, line, simulator };
   }

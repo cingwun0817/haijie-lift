@@ -234,7 +234,7 @@ export const replies = {
   welcomeBackDisabled: (user: User) => text(`歡迎回來，${user.name}。\n你的帳號已停用，如有需要請聯絡管理者。`),
   notActivated: () => text("尚未啟用，請等管理者啟用後再使用。"),
   disabled: () => text("你的帳號已停用，如有需要請聯絡管理者。"),
-  useMenu: () => text("請使用下方選單操作：「預約自走車」、「我的預約」或「報修」。"),
+  useMenu: () => text("請使用下方選單操作：「預約自走車」、「我的預約」或「報修」；「開啟平台」可以查看車況。"),
   comingSoon: () => text("這個功能即將開放，敬請期待。"),
 
   /** 點「預約自走車」：請他用日期選擇器挑一天 */
@@ -433,5 +433,10 @@ export const replies = {
   repairFailed: (reason: string) => text(`報修失敗：${reason}`),
   repairCancelled: () => text("已取消報修。"),
 
-  activated: () => text("你現在可以預約了！\n點下方選單的「預約自走車」開始預約。"),
+  /** 啟用推播；有平台網址時附上連結，讓他用 LINE 登入平台看車況和自己的預約 */
+  activated: (platformUrl: string | null) =>
+    text(
+      "你現在可以預約了！\n點下方選單的「預約自走車」開始預約。" +
+        (platformUrl ? `\n\n在平台上可以查看車況和你的預約（用 LINE 登入）：\n${platformUrl}` : ""),
+    ),
 };

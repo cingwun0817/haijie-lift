@@ -3,6 +3,7 @@
 // 才會拿到同一個 LINE user ID（見 ADR-0001）。設定一律來自環境變數。
 
 import { randomBytes } from "node:crypto";
+import { appBaseUrl } from "@/lib/app-url";
 
 export const LINE_AUTHORIZE_URL = "https://access.line.me/oauth2/v2.1/authorize";
 export const LINE_TOKEN_URL = "https://api.line.me/oauth2/v2.1/token";
@@ -23,7 +24,7 @@ type Env = Record<string, string | undefined>;
 export function lineLoginConfig(env: Env = process.env): LineLoginConfig | null {
   const channelId = env.LINE_LOGIN_CHANNEL_ID?.trim();
   const channelSecret = env.LINE_LOGIN_CHANNEL_SECRET?.trim();
-  const baseUrl = env.APP_BASE_URL?.trim().replace(/\/+$/, "");
+  const baseUrl = appBaseUrl(env);
   if (!channelId || !channelSecret || !baseUrl) return null;
   return { channelId, channelSecret, callbackUrl: `${baseUrl}${LINE_CALLBACK_PATH}` };
 }

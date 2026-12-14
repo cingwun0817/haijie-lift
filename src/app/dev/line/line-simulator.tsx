@@ -3,6 +3,7 @@
 import {
   CalendarOutlined,
   DisconnectOutlined,
+  GlobalOutlined,
   PlusOutlined,
   SendOutlined,
   ToolOutlined,
@@ -412,8 +413,8 @@ export function LineSimulator({ initial, initialSelected }: { initial: SimSnapsh
         </Button>
       </Flex>
 
-      {/* 圖文選單：三個按鈕 */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", borderTop: `1px solid ${token.colorBorderSecondary}` }}>
+      {/* 圖文選單：四格（src/line/rich-menu.ts）；「開啟平台」在新分頁開啟平台首頁 */}
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", borderTop: `1px solid ${token.colorBorderSecondary}` }}>
         {[
           {
             key: "reserve",
@@ -433,6 +434,12 @@ export function LineSimulator({ initial, initialSelected }: { initial: SimSnapsh
             label: "報修",
             onClick: () => run(() => tapMenuAction(current.lineUserId, "repair")),
           },
+          {
+            key: "platform",
+            icon: <GlobalOutlined />,
+            label: "開啟平台",
+            onClick: () => window.open("/", "_blank", "noopener"),
+          },
         ].map((item, i) => (
           <button
             key={item.key}
@@ -442,10 +449,11 @@ export function LineSimulator({ initial, initialSelected }: { initial: SimSnapsh
             style={{
               all: "unset",
               cursor: busy ? "not-allowed" : "pointer",
-              padding: "18px 8px",
+              padding: "14px 8px",
               textAlign: "center",
               background: "#f8fafc",
-              borderLeft: i > 0 ? `1px solid ${token.colorBorderSecondary}` : "none",
+              borderLeft: i % 2 === 1 ? `1px solid ${token.colorBorderSecondary}` : "none",
+              borderTop: i >= 2 ? `1px solid ${token.colorBorderSecondary}` : "none",
             }}
           >
             <Flex vertical align="center" gap={4}>
