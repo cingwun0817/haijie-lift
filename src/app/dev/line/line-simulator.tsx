@@ -202,8 +202,11 @@ export function LineSimulator({ initial, initialSelected }: { initial: SimSnapsh
   const [picker, setPicker] = useState<DatePickerAction | null>(null);
   const [pickedDate, setPickedDate] = useState<Dayjs | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // 給輪詢和非同步回應比對目前身分；切換身分的地方會同步更新，這裡只負責和 state 保持一致
   const selectedRef = useRef(selected);
-  selectedRef.current = selected;
+  useEffect(() => {
+    selectedRef.current = selected;
+  }, [selected]);
 
   const current = snapshot.identities.find((i) => i.lineUserId === selected) ?? null;
 

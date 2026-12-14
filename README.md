@@ -62,7 +62,12 @@ npm run test:all
 
 # 型別檢查
 npm run typecheck
+
+# ESLint（Next.js 官方設定 + TypeScript、React Hooks 規則）
+npm run lint
 ```
+
+`typescript` 套件指向 `@typescript/typescript6`（typescript-eslint 需要 TypeScript 6 的 API，還不支援 TypeScript 7）；TypeScript 7 以 `@typescript/native` 安裝，`npm run typecheck` 的 `tsc` 是 TypeScript 7。等 typescript-eslint 支援 TypeScript 7 後再改回來。
 
 整合測試預設連到 `mysql://haijie:haijie@127.0.0.1:3306/haijie_test`（docker compose 第一次建立資料庫時會一併建立 `haijie_test`），可用 `TEST_DATABASE_URL` 覆寫；資料庫名稱必須含有 `test`，測試會清空它的資料表。
 

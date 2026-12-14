@@ -123,7 +123,6 @@ function LiftForm({
 }
 
 export function LiftsTable({ lifts }: { lifts: Lift[] }) {
-  const { message } = App.useApp();
   const router = useRouter();
   // 關閉時保留 editing，讓對話框的關閉動畫期間內容不會消失；openCount 讓每次開啟都重新掛載表單
   const [editing, setEditing] = useState<Editing>(null);
