@@ -1,4 +1,4 @@
-import { requireAdmin } from "@/auth/session";
+import { requireManager } from "@/auth/session";
 import { isDateString, taipeiDate } from "@/lib/taipei-time";
 import { app } from "@/server/app";
 import { BoardView, type BoardData } from "./board-view";
@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 /** 後台首頁：車況表（自走車 × 今天起 14 天）與某一天可預約的自走車 */
 export default async function BoardPage({ searchParams }: { searchParams: Promise<{ date?: string }> }) {
-  await requireAdmin();
+  await requireManager();
   const now = new Date();
   const today = taipeiDate(now);
   const { date: raw } = await searchParams;

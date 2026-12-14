@@ -37,6 +37,13 @@ services:
       DEV_MODE: ${DEV_MODE:-true}
       # 還沒接上 LINE 官方帳號前可以留空；留空時 webhook 一律回應 503
       LINE_CHANNEL_SECRET: ${LINE_CHANNEL_SECRET:-}
+      # 平台的 LINE Login（和 Messaging API 同一個 provider 底下的 LINE Login channel）。
+      # 三個都設定了才能用 LINE 登入；開發模式可以改用 /dev/login 模擬
+      LINE_LOGIN_CHANNEL_ID: ${LINE_LOGIN_CHANNEL_ID:-}
+      LINE_LOGIN_CHANNEL_SECRET: ${LINE_LOGIN_CHANNEL_SECRET:-}
+      APP_BASE_URL: ${APP_BASE_URL:-}
+      # 尚未加入的人登入時，說明頁上的加好友連結（例如 https://line.me/R/ti/p/@xxx）
+      LINE_ADD_FRIEND_URL: ${LINE_ADD_FRIEND_URL:-}
     ports:
       - "127.0.0.1:${APP_HOST_PORT:-3000}:3000"
     volumes:
