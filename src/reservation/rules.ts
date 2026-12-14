@@ -1,8 +1,10 @@
 import { addDaysToDate, formatDateLabel, isDateString, taipeiDate } from "@/lib/taipei-time";
 import { can, canAssignRole, canManageUser, isRole, type Operator, type Permission } from "./permissions";
+import { normalizePhone, PHONE_FORMAT_MESSAGE } from "./phone";
 import { UniqueViolationError, type NewAuditEntry, type Store } from "./store";
 import {
   ACTOR_ROLE_LABEL,
+  isTrade,
   LIFT_STATUS_LABEL,
   USER_NAME_MAX_LENGTH,
   type Actor,
@@ -17,10 +19,12 @@ import {
   type LiftStatus,
   type Notification,
   type MyReservation,
+  type RegistrationDraft,
   type Reservation,
   type ReservationView,
   type Role,
   type RuleError,
+  type Trade,
   type User,
   type UserStatus,
 } from "./types";
@@ -42,6 +46,16 @@ function validateUserName(raw: string): { ok: true; name: string } | { ok: false
   if (!name) return fail(invalid("名字不能空白"));
   if ([...name].length > USER_NAME_MAX_LENGTH) return fail(invalid(`名字最多 ${USER_NAME_MAX_LENGTH} 個字`));
   return { ok: true, name };
+}
+
+function validatePhone(raw: string): { ok: true; phone: string } | { ok: false; error: RuleError } {
+  if (!raw.trim()) return fail(invalid("電話不能空白"));
+  const phone = normalizePhone(raw);
+  return phone ? { ok: true, phone } : fail(invalid(PHONE_FORMAT_MESSAGE));
+}
+
+function validateTrade(raw: unknown): { ok: true; trade: Trade } | { ok: false; error: RuleError } {
+  return isTrade(raw) ? { ok: true, trade: raw } : fail(invalid("請從清單中選擇工種"));
 }
 
 function lineUserTaken(): RuleError {
@@ -95,12 +109,25 @@ function forbidden(message: string): RuleError {
   return { code: "forbidden", message };
 }
 
-export type RegisterUserInput = { lineUserId: string; name: string };
-
 /** 調整角色的錯誤訊息 */
 const CANNOT_CHANGE_OWN_ROLE = "不能調整自己的角色";
-/** 管理者只能修改名字和備註；LINE 綁定不能修改 */
-export type UpdateUserInput = { name: string; note: string };
+/** 首次加入：名字、電話、工種三項都填完才建立使用者 */
+export type RegisterUserInput = { lineUserId: string; name: string; phone: string; trade: Trade };
+/**
+ * 管理者可以修改名字、電話、工種和備註；LINE 綁定不能修改。
+ * 電話或工種沒有給（undefined）時維持原樣；電話給空字串、工種給 null 表示清除
+ * （使用者下次點選單時會被引導補填）。
+ */
+export type UpdateUserInput = { name: string; note: string; phone?: string; trade?: Trade | null };
+/** 使用者在聊天室補填缺少的資料：一次補一項 */
+export type FillProfileInput = { phone: string } | { trade: Trade };
+
+/** 使用者還缺的資料：先補電話、再補工種；都有了是 null */
+export function missingProfileField(user: Pick<User, "phone" | "trade">): "phone" | "trade" | null {
+  if (!user.phone) return "phone";
+  if (!user.trade) return "trade";
+  return null;
+}
 
 /** 使用者能預約的天數：今天到 RESERVATION_WINDOW_DAYS 天後 */
 export const RESERVATION_WINDOW_DAYS = 14;
@@ -315,7 +342,7 @@ export function createReservationRules(store: Store) {
             target: { type: "reservation", id: done.id },
             summary: { ...reservationSummary(done, after, user), reason: LIFT_STATUS_ACTION[status] },
           });
-          cancelled.push({ ...done, userName: user?.name ?? "" });
+          cancelled.push({ ...done, userName: user?.name ?? "", userPhone: user?.phone ?? null, userTrade: user?.trade ?? null });
         }
         await tx.auditLog.append({
           occurredAt: ctx.now,
@@ -340,25 +367,64 @@ export function createReservationRules(store: Store) {
 
   const userCommands = {
     /**
-     * 使用者首次加入時留下名字：建立待啟用的使用者並綁定 LINE user ID。
-     * 這時使用者還不存在，所以只帶現在時間；操作紀錄的操作者是新建立的使用者本人。
+     * 首次加入的第一步：留下名字。還沒建立使用者，名字先存在草稿裡；
+     * 重新回覆名字時覆寫草稿（電話也一併清掉，從頭再填一次）。
+     */
+    async saveRegistrationName(
+      ctx: { now: Date },
+      raw: { lineUserId: string; name: string },
+    ): Promise<CommandResult<RegistrationDraft>> {
+      const lineUserId = raw.lineUserId.trim();
+      if (!lineUserId) return fail(invalid("LINE user ID 不能空白"));
+      const name = validateUserName(raw.name);
+      if (!name.ok) return name;
+      if (await store.users.findByLineUserId(lineUserId)) return fail(lineUserTaken());
+      const draft = await store.registrationDrafts.save({ lineUserId, name: name.name, phone: null, updatedAt: ctx.now });
+      return { ok: true, value: draft, notifications: [] };
+    },
+
+    /** 首次加入的第二步：留下電話。必須先留過名字。 */
+    async saveRegistrationPhone(
+      ctx: { now: Date },
+      raw: { lineUserId: string; phone: string },
+    ): Promise<CommandResult<RegistrationDraft>> {
+      const lineUserId = raw.lineUserId.trim();
+      if (await store.users.findByLineUserId(lineUserId)) return fail(lineUserTaken());
+      const draft = await store.registrationDrafts.findByLineUserId(lineUserId);
+      if (!draft) return fail(invalid("請先回覆你的名字"));
+      const phone = validatePhone(raw.phone);
+      if (!phone.ok) return phone;
+      const saved = await store.registrationDrafts.save({ ...draft, phone: phone.phone, updatedAt: ctx.now });
+      return { ok: true, value: saved, notifications: [] };
+    },
+
+    /**
+     * 首次加入的最後一步：名字、電話、工種都填完後，建立待啟用的使用者並綁定 LINE user ID，
+     * 同時刪除草稿。這時使用者還不存在，所以只帶現在時間；操作紀錄的操作者是新建立的使用者本人。
      */
     async registerUser(ctx: { now: Date }, raw: RegisterUserInput): Promise<CommandResult<User>> {
       const lineUserId = raw.lineUserId.trim();
       if (!lineUserId) return fail(invalid("LINE user ID 不能空白"));
       const name = validateUserName(raw.name);
       if (!name.ok) return name;
+      const phone = validatePhone(raw.phone);
+      if (!phone.ok) return phone;
+      const trade = validateTrade(raw.trade);
+      if (!trade.ok) return trade;
       if (await store.users.findByLineUserId(lineUserId)) return fail(lineUserTaken());
       try {
         const user = await store.transaction(async (tx) => {
           const user = await tx.users.insert({
             lineUserId,
             name: name.name,
+            phone: phone.phone,
+            trade: trade.trade,
             status: "pending",
             role: "user",
             note: "",
             createdAt: ctx.now,
           });
+          await tx.registrationDrafts.delete(lineUserId);
           await tx.auditLog.append({
             occurredAt: ctx.now,
             actor: { type: "user", userId: user.id },
@@ -366,7 +432,7 @@ export function createReservationRules(store: Store) {
             channel: "chat",
             action: "user.registered",
             target: { type: "user", id: user.id },
-            summary: { name: user.name },
+            summary: { name: user.name, phone: user.phone, trade: user.trade },
           });
           return user;
         });
@@ -375,6 +441,50 @@ export function createReservationRules(store: Store) {
         if (err instanceof UniqueViolationError) return fail(lineUserTaken());
         throw err;
       }
+    },
+
+    /**
+     * 電話和工種出現之前就加入的使用者，在聊天室補填缺少的那一項。
+     * 已經填過的資料只能由管理者修改；已停用的使用者不能補填。
+     */
+    async fillProfile(ctx: CommandContext, raw: FillProfileInput): Promise<CommandResult<User>> {
+      if (ctx.actor.type !== "user") return fail({ code: "forbidden", message: "只有使用者可以補填自己的資料" });
+      const userId = ctx.actor.userId;
+      let patch: { phone: string } | { trade: Trade };
+      if ("phone" in raw) {
+        const phone = validatePhone(raw.phone);
+        if (!phone.ok) return phone;
+        patch = { phone: phone.phone };
+      } else {
+        const trade = validateTrade(raw.trade);
+        if (!trade.ok) return trade;
+        patch = { trade: trade.trade };
+      }
+      const field = "phone" in patch ? "phone" : "trade";
+      const op = await resolveOperator(ctx);
+      if ("code" in op) return fail(op);
+      const outcome = await store.transaction(async (tx): Promise<User | RuleError> => {
+        const before = await tx.users.findById(userId);
+        if (!before) return userNotFound();
+        if (before.status === "disabled") {
+          return { code: "user_not_active", message: "你的帳號已停用，如有需要請聯絡管理者" };
+        }
+        if (before[field]) {
+          return invalid(`${field === "phone" ? "電話" : "工種"}已經填過了，如需修改請聯絡管理者`);
+        }
+        const after = await tx.users.update(userId, patch);
+        if (!after) return userNotFound();
+        await tx.auditLog.append({
+          occurredAt: ctx.now,
+          ...auditActor(op),
+          action: "user.updated",
+          target: { type: "user", id: userId },
+          summary: { before: { [field]: before[field] }, after: { [field]: after[field] } },
+        });
+        return after;
+      });
+      if ("code" in outcome) return fail(outcome);
+      return { ok: true, value: outcome, notifications: [] };
     },
   };
 
@@ -410,12 +520,33 @@ export function createReservationRules(store: Store) {
       const name = validateUserName(raw.name);
       if (!name.ok) return name;
       const note = raw.note.trim();
+      // 電話留空表示清除；有填就要符合格式
+      let phone: string | null | undefined;
+      if (raw.phone !== undefined) {
+        if (raw.phone.trim()) {
+          const checked = validatePhone(raw.phone);
+          if (!checked.ok) return checked;
+          phone = checked.phone;
+        } else {
+          phone = null;
+        }
+      }
+      let trade: Trade | null | undefined;
+      if (raw.trade !== undefined) {
+        if (raw.trade === null) {
+          trade = null;
+        } else {
+          const checked = validateTrade(raw.trade);
+          if (!checked.ok) return checked;
+          trade = checked.trade;
+        }
+      }
       const outcome = await store.transaction(async (tx): Promise<User | RuleError> => {
         const before = await tx.users.findById(userId);
         if (!before) return userNotFound();
         const denied = cannotManage(op, before);
         if (denied) return denied;
-        const after = await tx.users.update(userId, { name: name.name, note });
+        const after = await tx.users.update(userId, { name: name.name, note, phone, trade });
         if (!after) return userNotFound();
         await tx.auditLog.append({
           occurredAt: ctx.now,
@@ -423,8 +554,8 @@ export function createReservationRules(store: Store) {
           action: "user.updated",
           target: { type: "user", id: userId },
           summary: {
-            before: { name: before.name, note: before.note },
-            after: { name: after.name, note: after.note },
+            before: { name: before.name, note: before.note, phone: before.phone, trade: before.trade },
+            after: { name: after.name, note: after.note, phone: after.phone, trade: after.trade },
           },
         });
         return after;
@@ -575,7 +706,7 @@ export function createReservationRules(store: Store) {
       store.reservations.listActive({ from, to }),
       store.users.list(),
     ]);
-    const names = new Map(users.map((u) => [u.id, u.name]));
+    const byUserId = new Map(users.map((u) => [u.id, u]));
     const held = new Map(reservations.map((r) => [`${r.liftId}:${r.date}`, r]));
     const dates: string[] = [];
     for (let d = from; d <= to; d = addDaysToDate(d, 1)) dates.push(d);
@@ -585,7 +716,11 @@ export function createReservationRules(store: Store) {
         lift,
         days: dates.map((date): LiftDay => {
           const r = held.get(`${lift.id}:${date}`);
-          const reservation: ReservationView | null = r ? { ...r, userName: names.get(r.userId) ?? "" } : null;
+          // 預約人的名字、電話和工種一律帶出使用者目前的資料，不存在預約上
+          const holder = r ? byUserId.get(r.userId) : undefined;
+          const reservation: ReservationView | null = r
+            ? { ...r, userName: holder?.name ?? "", userPhone: holder?.phone ?? null, userTrade: holder?.trade ?? null }
+            : null;
           const state: LiftDayState = lift.status === "maintenance" ? "maintenance" : r ? "reserved" : "available";
           return { lift, state, reservation };
         }),
@@ -648,6 +783,11 @@ export function createReservationRules(store: Store) {
 
     async findUserByLineUserId(lineUserId: string): Promise<User | null> {
       return store.users.findByLineUserId(lineUserId);
+    },
+
+    /** 首次加入還沒填完的資料；沒有時回傳 null */
+    async findRegistrationDraft(lineUserId: string): Promise<RegistrationDraft | null> {
+      return store.registrationDrafts.findByLineUserId(lineUserId);
     },
 
     async listLifts(): Promise<Lift[]> {

@@ -1,9 +1,10 @@
 import { UniqueViolationError, type Admin, type Store } from "./store";
-import type { AuditEntry, Lift, Reservation, User } from "./types";
+import type { AuditEntry, Lift, RegistrationDraft, Reservation, User } from "./types";
 
 type State = {
   lifts: Lift[];
   users: User[];
+  registrationDrafts: RegistrationDraft[];
   reservations: Reservation[];
   auditLog: AuditEntry[];
   admins: Admin[];
@@ -24,6 +25,7 @@ export function createMemoryStore(): Store {
   let state: State = {
     lifts: [],
     users: [],
+    registrationDrafts: [],
     reservations: [],
     auditLog: [],
     admins: [],
@@ -83,14 +85,15 @@ export function createMemoryStore(): Store {
         if (state.users.some((u) => u.lineUserId === input.lineUserId)) {
           throw new UniqueViolationError("lineUserId");
         }
-        const user: User = structuredClone({ id: state.nextId.user++, ...input });
+        const user: User = structuredClone({ id: state.nextId.user++, ...input, phone: input.phone ?? null, trade: input.trade ?? null });
         state.users.push(user);
         return structuredClone(user);
       },
       async update(id, patch) {
         const user = state.users.find((u) => u.id === id);
         if (!user) return null;
-        Object.assign(user, patch);
+        // 和 MariaDB 版一致：值是 undefined 的欄位維持原樣
+        Object.assign(user, Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)));
         return structuredClone(user);
       },
       async findById(id) {
@@ -103,6 +106,21 @@ export function createMemoryStore(): Store {
       },
       async list() {
         return state.users.map((u) => structuredClone(u)).sort((a, b) => a.id - b.id);
+      },
+    },
+
+    registrationDrafts: {
+      async save(draft) {
+        state.registrationDrafts = state.registrationDrafts.filter((d) => d.lineUserId !== draft.lineUserId);
+        state.registrationDrafts.push(structuredClone(draft));
+        return structuredClone(draft);
+      },
+      async findByLineUserId(lineUserId) {
+        const draft = state.registrationDrafts.find((d) => d.lineUserId === lineUserId);
+        return draft ? structuredClone(draft) : null;
+      },
+      async delete(lineUserId) {
+        state.registrationDrafts = state.registrationDrafts.filter((d) => d.lineUserId !== lineUserId);
       },
     },
 
@@ -202,6 +220,7 @@ export function createMemoryStore(): Store {
       }),
     lifts: locked(inTx.lifts),
     users: locked(inTx.users),
+    registrationDrafts: locked(inTx.registrationDrafts),
     reservations: locked(inTx.reservations),
     auditLog: locked(inTx.auditLog),
     admins: locked(inTx.admins),

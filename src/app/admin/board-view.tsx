@@ -10,7 +10,14 @@ import { formatDateLabel, formatMonthDay, weekdayOf } from "@/lib/taipei-time";
 import { LIFT_STATUS_LABEL, type LiftDayState } from "@/reservation/types";
 
 type LiftSummary = { id: number; code: string; name: string };
-type Cell = { date: string; state: LiftDayState; userName: string | null };
+type Cell = {
+  date: string;
+  state: LiftDayState;
+  userName: string | null;
+  /** 預約人目前的電話和工種（顯示用的文字）；沒有填時是 null */
+  userPhone: string | null;
+  userTrade: string | null;
+};
 type Row = { lift: LiftSummary; cells: Cell[] };
 
 export type BoardData = { dates: string[]; rows: Row[] };
@@ -25,7 +32,17 @@ function CellView({ cell }: { cell: Cell }) {
   }
   if (cell.state === "reserved") {
     return (
-      <Tooltip title={`${formatDateLabel(cell.date)} 由 ${cell.userName} 預約`}>
+      <Tooltip
+        title={
+          <>
+            <div>
+              {formatDateLabel(cell.date)} 由 {cell.userName} 預約
+            </div>
+            <div>電話：{cell.userPhone ?? "未填"}</div>
+            <div>工種：{cell.userTrade ?? "未填"}</div>
+          </>
+        }
+      >
         <Tag
           color="blue"
           variant="filled"

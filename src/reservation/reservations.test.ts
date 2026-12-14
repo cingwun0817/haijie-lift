@@ -20,7 +20,7 @@ async function lift(code: string, name = `${code} 號車`): Promise<Lift> {
 }
 
 async function user(name: string, status: "pending" | "active" = "active"): Promise<User> {
-  const result = await rules.commands.registerUser({ now }, { lineUserId: `U-${name}`, name });
+  const result = await rules.commands.registerUser({ now }, { lineUserId: `U-${name}`, name, phone: "0912345678", trade: "partition" });
   if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
   if (status === "pending") return result.value;
   const activated = await rules.commands.activateUser(admin, result.value.id);
@@ -290,6 +290,19 @@ describe("車況查詢", () => {
 
     const [a01] = await rules.queries.dayStatus("2026-12-14");
     expect(a01.reservation?.userName).toBe("王大明");
+  });
+
+  it("預約人帶出使用者目前的電話和工種，預約時不用重填；管理者修改後立刻反映", async () => {
+    const { ming } = await setup();
+
+    const [before] = await rules.queries.dayStatus("2026-12-14");
+    expect(before.reservation).toEqual(expect.objectContaining({ userPhone: "0912345678", userTrade: "partition" }));
+
+    await rules.commands.updateUser(admin, ming.id, { name: "王小明", note: "", phone: "0987654321", trade: "putty" });
+
+    const board = await rules.queries.board(now);
+    const cell = board.rows.find((r) => r.lift.code === "A-01")!.cells[board.dates.indexOf("2026-12-14")];
+    expect(cell.reservation).toEqual(expect.objectContaining({ userPhone: "0987654321", userTrade: "putty" }));
   });
 
   it("車況表：自走車 × 從今天起 14 天（共 15 天），格子裡是預約人", async () => {

@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import type { UpdateUserInput } from "@/reservation/rules";
-import type { Role, RuleError } from "@/reservation/types";
+import type { Role, RuleError, Trade } from "@/reservation/types";
 import { app } from "@/server/app";
 import { adminContext, asString } from "../admin-context";
 
@@ -25,6 +25,9 @@ export async function updateUserAction(userId: number, input: UpdateUserInput): 
   const result = await app().rules.commands.updateUser(ctx, Number(userId), {
     name: asString(input?.name),
     note: asString(input?.note),
+    phone: asString(input?.phone),
+    // 不認得的工種交給規則模組拒絕；null 表示清除
+    trade: input?.trade == null ? null : (String(input.trade) as Trade),
   });
   if (!result.ok) return result;
   revalidatePath("/admin/users");

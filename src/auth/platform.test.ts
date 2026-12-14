@@ -19,7 +19,7 @@ beforeEach(() => {
 });
 
 async function person(name: string, role: Role = "user", activate = true): Promise<User> {
-  const r = await rules.commands.registerUser({ now }, { lineUserId: `U${name}`, name });
+  const r = await rules.commands.registerUser({ now }, { lineUserId: `U${name}`, name, phone: "0912345678", trade: "partition" });
   if (!r.ok) throw new Error(r.error.message);
   if (activate) await rules.commands.activateUser(systemAdmin, r.value.id);
   if (role !== "user") await rules.commands.changeUserRole(systemAdmin, r.value.id, role);

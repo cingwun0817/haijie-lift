@@ -69,17 +69,52 @@ export type UserStatus = "pending" | "active" | "disabled";
 /** 名字的長度上限（以字元計，表情符號算一個字） */
 export const USER_NAME_MAX_LENGTH = 50;
 
+/** 工種：使用者的工作類別，固定四種。工種跟著使用者，不跟著預約。 */
+export type Trade = "partition" | "square_tube" | "grouting" | "putty";
+
+/** 工種的顯示順序；LINE 的按鈕和後台的選單都依這個順序 */
+export const TRADES: readonly Trade[] = ["partition", "square_tube", "grouting", "putty"];
+
+export const TRADE_LABEL: Record<Trade, string> = {
+  partition: "隔間組裝",
+  square_tube: "方管",
+  grouting: "灌漿",
+  putty: "批土",
+};
+
+export function isTrade(value: unknown): value is Trade {
+  return typeof value === "string" && (TRADES as readonly string[]).includes(value);
+}
+
 /** 使用者：透過 LINE 官方帳號預約的人，與 LINE user ID 一對一綁定。 */
 export type User = {
   id: number;
   /** LINE user ID，唯一；建立後不能修改 */
   lineUserId: string;
   name: string;
+  /**
+   * 電話（已去掉空白和連字號）與工種。首次加入時必填；
+   * 這兩個欄位出現之前就加入的使用者是 null，點選單時會被引導補填。
+   */
+  phone: string | null;
+  trade: Trade | null;
   status: UserStatus;
   /** 角色；只有最高管理者（和系統管理員）能調整 */
   role: Role;
   note: string;
   createdAt: Date;
+};
+
+/**
+ * 首次加入時還沒填完的資料：依序收集名字 → 電話 → 工種，
+ * 三項都填完才建立使用者（待啟用），這份草稿隨即刪除。
+ */
+export type RegistrationDraft = {
+  lineUserId: string;
+  name: string;
+  /** 還沒填電話時是 null */
+  phone: string | null;
+  updatedAt: Date;
 };
 
 /** 預約狀態：有效、已取消（取消採軟刪除，紀錄保留）。 */
@@ -104,8 +139,8 @@ export type Reservation = {
   cancelledBy: Actor | null;
 };
 
-/** 查詢結果裡的預約，附上預約人目前的名字 */
-export type ReservationView = Reservation & { userName: string };
+/** 查詢結果裡的預約，附上預約人目前的名字、電話和工種 */
+export type ReservationView = Reservation & { userName: string; userPhone: string | null; userTrade: Trade | null };
 
 /** 某台自走車在某一天的狀態：可預約、已被預約、維修中 */
 export type LiftDayState = "available" | "reserved" | "maintenance";

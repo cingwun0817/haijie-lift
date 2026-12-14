@@ -11,7 +11,7 @@ import { app } from "@/server/app";
 export type SimIdentity = {
   lineUserId: string;
   label: string;
-  /** 系統裡綁定這個 LINE user ID 的使用者；還沒留名字時是 null */
+  /** 系統裡綁定這個 LINE user ID 的使用者；名字、電話、工種還沒填完時是 null */
   user: { id: number; name: string; status: UserStatus } | null;
 };
 

@@ -112,6 +112,22 @@ export const migrations: { id: string; statements: string[] }[] = [
         MODIFY channel ENUM('chat', 'platform') NOT NULL`,
     ],
   },
+  {
+    id: "0007_user_phone_trade",
+    statements: [
+      // 既有的使用者沒有電話和工種，所以可以是 NULL；他們點選單時會被引導補填
+      `ALTER TABLE users
+        ADD COLUMN phone VARCHAR(20) NULL AFTER name,
+        ADD COLUMN trade ENUM('partition', 'square_tube', 'grouting', 'putty') NULL AFTER phone`,
+      // 首次加入時還沒填完的名字和電話；三項都填完、建立使用者後刪除
+      `CREATE TABLE registration_drafts (
+        line_user_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL PRIMARY KEY,
+        name VARCHAR(100) NOT NULL,
+        phone VARCHAR(20) NULL,
+        updated_at DATETIME(3) NOT NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    ],
+  },
 ];
 
 /** 套用尚未執行的 migration。可重複呼叫。 */

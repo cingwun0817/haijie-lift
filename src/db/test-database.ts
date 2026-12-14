@@ -24,7 +24,7 @@ export function openTestDatabase() {
       const conn = await pool.getConnection();
       try {
         await conn.query("SET FOREIGN_KEY_CHECKS = 0");
-        for (const table of ["reservations", "audit_log", "users", "lifts", "admins"]) {
+        for (const table of ["reservations", "audit_log", "users", "registration_drafts", "lifts", "admins"]) {
           await conn.query(`TRUNCATE TABLE ${table}`);
         }
       } finally {

@@ -50,7 +50,7 @@ const POLL_MS = 2000;
 const LINE_GREEN = "#06c755";
 
 const STATUS: Record<UserStatus | "none", { label: string; color: string }> = {
-  none: { label: "未留名字", color: "default" },
+  none: { label: "尚未加入", color: "default" },
   ...USER_STATUS,
 };
 

@@ -1,38 +1,53 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createMemoryStore } from "./memory-store";
-import { createReservationRules, type ReservationRules } from "./rules";
-import type { CommandContext } from "./types";
+import { createReservationRules, missingProfileField, type ReservationRules } from "./rules";
+import type { Store } from "./store";
+import type { CommandContext, Trade, UserStatus } from "./types";
 
 const joinedAt = new Date("2026-12-13T09:00:00+08:00");
 const admin: CommandContext = { actor: { type: "admin", adminId: 1 }, now: new Date("2026-12-13T10:00:00+08:00") };
 
+let store: Store;
 let rules: ReservationRules;
 
 beforeEach(() => {
-  rules = createReservationRules(createMemoryStore());
+  store = createMemoryStore();
+  rules = createReservationRules(store);
 });
 
+const PHONE = "0912345678";
+
 async function register(lineUserId = "U0001", name = "王小明") {
-  const result = await rules.commands.registerUser({ now: joinedAt }, { lineUserId, name });
+  const result = await rules.commands.registerUser({ now: joinedAt }, { lineUserId, name, phone: PHONE, trade: "partition" });
   if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
   return result.value;
 }
 
 describe("首次加入", () => {
-  it("留下名字後建立一位待啟用的使用者，綁定 LINE user ID", async () => {
-    const result = await rules.commands.registerUser({ now: joinedAt }, { lineUserId: "U0001", name: " 王小明 " });
+  const input = { lineUserId: "U0001", name: " 王小明 ", phone: "0912-345-678", trade: "grouting" } as const;
+
+  it("名字、電話、工種都填完後建立一位待啟用的使用者，綁定 LINE user ID", async () => {
+    const result = await rules.commands.registerUser({ now: joinedAt }, input);
 
     expect(result).toEqual({
       ok: true,
-      value: expect.objectContaining({ lineUserId: "U0001", name: "王小明", status: "pending", note: "", createdAt: joinedAt }),
+      value: expect.objectContaining({
+        lineUserId: "U0001",
+        name: "王小明",
+        phone: "0912345678",
+        trade: "grouting",
+        status: "pending",
+        note: "",
+        createdAt: joinedAt,
+      }),
       notifications: [],
     });
     expect(await rules.queries.findUserByLineUserId("U0001")).toEqual(
-      expect.objectContaining({ name: "王小明", status: "pending" }),
+      expect.objectContaining({ name: "王小明", phone: "0912345678", trade: "grouting", status: "pending" }),
     );
   });
 
-  it("建立使用者會寫入操作紀錄，操作者是使用者本人", async () => {
+  it("建立使用者會寫入操作紀錄，操作者是使用者本人，摘要包含電話和工種", async () => {
     const user = await register();
 
     expect(await rules.queries.listAuditLog()).toEqual([
@@ -41,7 +56,7 @@ describe("首次加入", () => {
         occurredAt: joinedAt,
         action: "user.registered",
         target: { type: "user", id: user.id },
-        summary: { name: "王小明" },
+        summary: { name: "王小明", phone: PHONE, trade: "partition" },
       }),
     ]);
   });
@@ -49,7 +64,7 @@ describe("首次加入", () => {
   it("同一個 LINE user ID 不會重複建立", async () => {
     await register("U0001", "王小明");
 
-    const result = await rules.commands.registerUser({ now: joinedAt }, { lineUserId: "U0001", name: "另一個名字" });
+    const result = await rules.commands.registerUser({ now: joinedAt }, { ...input, name: "另一個名字" });
 
     expect(result).toEqual({
       ok: false,
@@ -60,17 +75,167 @@ describe("首次加入", () => {
   });
 
   it("名字空白或超過 50 字時拒絕", async () => {
-    expect(await rules.commands.registerUser({ now: joinedAt }, { lineUserId: "U1", name: "  " })).toEqual({
+    expect(await rules.commands.registerUser({ now: joinedAt }, { ...input, lineUserId: "U1", name: "  " })).toEqual({
       ok: false,
       error: { code: "invalid_input", message: "名字不能空白" },
     });
-    expect(await rules.commands.registerUser({ now: joinedAt }, { lineUserId: "U1", name: "名".repeat(51) })).toEqual({
+    expect(
+      await rules.commands.registerUser({ now: joinedAt }, { ...input, lineUserId: "U1", name: "名".repeat(51) }),
+    ).toEqual({
       ok: false,
       error: { code: "invalid_input", message: "名字最多 50 個字" },
     });
-    expect((await rules.commands.registerUser({ now: joinedAt }, { lineUserId: "U1", name: "名".repeat(50) })).ok).toBe(
-      true,
-    );
+    expect(
+      (await rules.commands.registerUser({ now: joinedAt }, { ...input, lineUserId: "U1", name: "名".repeat(50) })).ok,
+    ).toBe(true);
+  });
+
+  it("電話格式不對或工種不在清單裡時拒絕，不建立使用者", async () => {
+    expect(await rules.commands.registerUser({ now: joinedAt }, { ...input, phone: "12345" })).toEqual({
+      ok: false,
+      error: { code: "invalid_input", message: "電話格式不正確，請輸入像 0912345678 的號碼" },
+    });
+    expect(await rules.commands.registerUser({ now: joinedAt }, { ...input, phone: " " })).toEqual({
+      ok: false,
+      error: { code: "invalid_input", message: "電話不能空白" },
+    });
+    expect(
+      await rules.commands.registerUser({ now: joinedAt }, { ...input, trade: "welding" as unknown as Trade }),
+    ).toEqual({
+      ok: false,
+      error: { code: "invalid_input", message: "請從清單中選擇工種" },
+    });
+    expect(await rules.queries.listUsers()).toEqual([]);
+  });
+
+  it("建立使用者後刪除填到一半的草稿", async () => {
+    await rules.commands.saveRegistrationName({ now: joinedAt }, { lineUserId: "U0001", name: "王小明" });
+    await rules.commands.saveRegistrationPhone({ now: joinedAt }, { lineUserId: "U0001", phone: PHONE });
+
+    await rules.commands.registerUser({ now: joinedAt }, input);
+
+    expect(await rules.queries.findRegistrationDraft("U0001")).toBeNull();
+  });
+});
+
+describe("首次加入：填到一半的草稿", () => {
+  it("先存名字，再存電話；這時還沒有建立使用者", async () => {
+    const named = await rules.commands.saveRegistrationName({ now: joinedAt }, { lineUserId: "U0001", name: " 王小明 " });
+    expect(named).toEqual({
+      ok: true,
+      value: { lineUserId: "U0001", name: "王小明", phone: null, updatedAt: joinedAt },
+      notifications: [],
+    });
+
+    const later = new Date(joinedAt.getTime() + 60_000);
+    const phoned = await rules.commands.saveRegistrationPhone({ now: later }, { lineUserId: "U0001", phone: "０９１２ ３４５ ６７８" });
+    expect(phoned).toEqual({
+      ok: true,
+      value: { lineUserId: "U0001", name: "王小明", phone: "0912345678", updatedAt: later },
+      notifications: [],
+    });
+    expect(await rules.queries.findRegistrationDraft("U0001")).toEqual(phoned.ok && phoned.value);
+    expect(await rules.queries.listUsers()).toEqual([]);
+    expect(await rules.queries.listAuditLog()).toEqual([]);
+  });
+
+  it("名字不合格時不存草稿", async () => {
+    expect(await rules.commands.saveRegistrationName({ now: joinedAt }, { lineUserId: "U0001", name: " " })).toEqual({
+      ok: false,
+      error: { code: "invalid_input", message: "名字不能空白" },
+    });
+    expect(await rules.queries.findRegistrationDraft("U0001")).toBeNull();
+  });
+
+  it("還沒留名字就存電話，或電話格式不對時拒絕，草稿不變", async () => {
+    expect(await rules.commands.saveRegistrationPhone({ now: joinedAt }, { lineUserId: "U0001", phone: PHONE })).toEqual({
+      ok: false,
+      error: { code: "invalid_input", message: "請先回覆你的名字" },
+    });
+
+    await rules.commands.saveRegistrationName({ now: joinedAt }, { lineUserId: "U0001", name: "王小明" });
+    expect(await rules.commands.saveRegistrationPhone({ now: joinedAt }, { lineUserId: "U0001", phone: "abc" })).toEqual({
+      ok: false,
+      error: { code: "invalid_input", message: "電話格式不正確，請輸入像 0912345678 的號碼" },
+    });
+    expect(await rules.queries.findRegistrationDraft("U0001")).toEqual(expect.objectContaining({ phone: null }));
+  });
+
+  it("已經是使用者的 LINE 帳號不能再存草稿", async () => {
+    await register("U0001");
+
+    expect(await rules.commands.saveRegistrationName({ now: joinedAt }, { lineUserId: "U0001", name: "王小明" })).toEqual({
+      ok: false,
+      error: { code: "line_user_taken", message: "這個 LINE 帳號已經綁定一位使用者" },
+    });
+  });
+});
+
+describe("補填電話和工種", () => {
+  /** 電話和工種出現之前加入的使用者 */
+  async function legacyUser(status: UserStatus = "active") {
+    return store.users.insert({ lineUserId: "U-old", name: "老鳥", status, role: "user", note: "", createdAt: joinedAt });
+  }
+  const as = (userId: number): CommandContext => ({ actor: { type: "user", userId }, now: admin.now });
+
+  it("既有的使用者沒有電話和工種，缺的欄位依序是電話、工種", async () => {
+    const user = await legacyUser();
+
+    expect(user).toEqual(expect.objectContaining({ phone: null, trade: null }));
+    expect(missingProfileField(user)).toBe("phone");
+    expect(missingProfileField({ phone: PHONE, trade: null })).toBe("trade");
+    expect(missingProfileField({ phone: PHONE, trade: "putty" })).toBeNull();
+  });
+
+  it("使用者自己補填電話、再補填工種，各寫入一筆操作紀錄", async () => {
+    const user = await legacyUser();
+
+    const phoned = await rules.commands.fillProfile(as(user.id), { phone: "02-2345-6789" });
+    expect(phoned).toEqual({ ok: true, value: { ...user, phone: "0223456789" }, notifications: [] });
+    const traded = await rules.commands.fillProfile(as(user.id), { trade: "square_tube" });
+    expect(traded).toEqual({ ok: true, value: { ...user, phone: "0223456789", trade: "square_tube" }, notifications: [] });
+
+    expect(await rules.queries.listAuditLog()).toEqual([
+      expect.objectContaining({
+        actor: { type: "user", userId: user.id },
+        action: "user.updated",
+        summary: { before: { trade: null }, after: { trade: "square_tube" } },
+      }),
+      expect.objectContaining({
+        actor: { type: "user", userId: user.id },
+        action: "user.updated",
+        summary: { before: { phone: null }, after: { phone: "0223456789" } },
+      }),
+    ]);
+  });
+
+  it("已經填過的資料不能由使用者自己改；格式不對時拒絕", async () => {
+    const user = await legacyUser();
+    await rules.commands.fillProfile(as(user.id), { phone: PHONE });
+
+    expect(await rules.commands.fillProfile(as(user.id), { phone: "0987654321" })).toEqual({
+      ok: false,
+      error: { code: "invalid_input", message: "電話已經填過了，如需修改請聯絡管理者" },
+    });
+    expect(await rules.commands.fillProfile(as(user.id), { trade: "x" as unknown as Trade })).toEqual({
+      ok: false,
+      error: { code: "invalid_input", message: "請從清單中選擇工種" },
+    });
+    expect(await rules.queries.findUser(user.id)).toEqual(expect.objectContaining({ phone: PHONE, trade: null }));
+  });
+
+  it("已停用的使用者不能補填；管理者不能用這個指令", async () => {
+    const disabled = await legacyUser("disabled");
+
+    expect(await rules.commands.fillProfile(as(disabled.id), { phone: PHONE })).toEqual({
+      ok: false,
+      error: { code: "user_not_active", message: "你的帳號已停用，如有需要請聯絡管理者" },
+    });
+    expect(await rules.commands.fillProfile(admin, { phone: PHONE })).toEqual({
+      ok: false,
+      error: { code: "forbidden", message: "只有使用者可以補填自己的資料" },
+    });
+    expect(await rules.queries.listAuditLog()).toEqual([]);
   });
 });
 
@@ -160,7 +325,10 @@ describe("修改使用者", () => {
         actor: { type: "admin", adminId: 1 },
         action: "user.updated",
         target: { type: "user", id: user.id },
-        summary: { before: { name: "王小明", note: "" }, after: { name: "王大明", note: "早班" } },
+        summary: {
+          before: { name: "王小明", note: "", phone: PHONE, trade: "partition" },
+          after: { name: "王大明", note: "早班", phone: PHONE, trade: "partition" },
+        },
       }),
     );
   });
@@ -183,6 +351,55 @@ describe("修改使用者", () => {
       }),
     ).toEqual({ ok: false, error: { code: "forbidden", message: "只有管理者可以執行這個動作" } });
     expect(await rules.queries.listAuditLog()).toHaveLength(1);
+  });
+});
+
+describe("管理者修改電話和工種", () => {
+  it("可以修改電話和工種，電話會整理成只有數字，並寫入操作紀錄", async () => {
+    const user = await register();
+
+    const result = await rules.commands.updateUser(admin, user.id, {
+      name: "王小明",
+      note: "",
+      phone: "(04) 2345-678",
+      trade: "putty",
+    });
+
+    expect(result).toEqual({ ok: true, value: { ...user, phone: "042345678", trade: "putty" }, notifications: [] });
+    const [latest] = await rules.queries.listAuditLog();
+    expect(latest).toEqual(
+      expect.objectContaining({
+        actor: { type: "admin", adminId: 1 },
+        action: "user.updated",
+        summary: {
+          before: { name: "王小明", note: "", phone: PHONE, trade: "partition" },
+          after: { name: "王小明", note: "", phone: "042345678", trade: "putty" },
+        },
+      }),
+    );
+  });
+
+  it("電話留空、工種給 null 時清除；沒有給時維持原樣", async () => {
+    const user = await register();
+
+    await rules.commands.updateUser(admin, user.id, { name: "王小明", note: "a" });
+    expect(await rules.queries.findUser(user.id)).toEqual(expect.objectContaining({ phone: PHONE, trade: "partition" }));
+
+    await rules.commands.updateUser(admin, user.id, { name: "王小明", note: "", phone: " ", trade: null });
+    expect(await rules.queries.findUser(user.id)).toEqual(expect.objectContaining({ phone: null, trade: null }));
+  });
+
+  it("電話格式不對或工種不在清單裡時拒絕，資料不變", async () => {
+    const user = await register();
+
+    expect(await rules.commands.updateUser(admin, user.id, { name: "王小明", note: "", phone: "0912" })).toEqual({
+      ok: false,
+      error: { code: "invalid_input", message: "電話格式不正確，請輸入像 0912345678 的號碼" },
+    });
+    expect(
+      await rules.commands.updateUser(admin, user.id, { name: "王小明", note: "", trade: "x" as unknown as Trade }),
+    ).toEqual({ ok: false, error: { code: "invalid_input", message: "請從清單中選擇工種" } });
+    expect(await rules.queries.findUser(user.id)).toEqual(user);
   });
 });
 

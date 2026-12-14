@@ -7,8 +7,10 @@ import {
   type LiftDay,
   type MyReservation,
   type Reservation,
+  TRADE_LABEL,
   type User,
 } from "@/reservation/types";
+import { PHONE_EXAMPLE } from "@/reservation/phone";
 import type { FlexBubble, FlexComponent, FlexMessage, LineMessage, PostbackAction } from "./client";
 
 // 官方帳號回覆和推播的文字。集中在這裡，方便之後統一調整語氣。
@@ -69,6 +71,35 @@ function carousels(altText: string, bubbles: FlexBubble[]): LineMessage[] {
   }
   return messages;
 }
+
+/** 選工種：每個工種一個按鈕 */
+function tradePicker(actions: PostbackAction[]): FlexMessage {
+  return {
+    type: "flex",
+    altText: "請選擇你的工種",
+    contents: {
+      type: "bubble",
+      size: "kilo",
+      body: {
+        type: "box",
+        layout: "vertical",
+        spacing: "sm",
+        contents: [
+          { type: "text", text: "請選擇你的工種", weight: "bold", size: "lg", color: COLOR.text },
+          { type: "text", text: "按下符合你工作的類別", size: "sm", color: COLOR.muted, wrap: true },
+        ],
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        spacing: "sm",
+        contents: actions.map((action) => ({ type: "button", style: "secondary", color: COLOR.primary, height: "sm", action })),
+      },
+    },
+  };
+}
+
+const ASK_PHONE = `請回覆你的手機或電話號碼，例如 ${PHONE_EXAMPLE}。`;
 
 function myReservationCard(item: MyReservation, cancel: (r: Reservation, lift: Lift) => PostbackAction): FlexBubble {
   const { reservation, lift, cancellable } = item;
@@ -139,7 +170,31 @@ export const replies = {
   askName: () => text("歡迎加入自走車預約！\n請回覆你的名字，讓管理者知道你是誰。"),
   askNameAgain: () => text("請回覆你的名字（傳一則文字訊息），讓管理者知道你是誰。"),
   invalidName: (reason: string) => text(`${reason}，請重新回覆你的名字。`),
-  registered: (user: User) => text(`謝謝你，${user.name}！\n已送出，等管理者啟用。啟用後會通知你。`),
+  /** 首次加入的第二步 */
+  askPhone: (name: string) => text(`謝謝你，${name}！\n${ASK_PHONE}`),
+  invalidPhone: (reason: string) => text(`${reason}。\n${ASK_PHONE}`),
+  /** 首次加入的第三步，也用於補填工種 */
+  askTrade: (actions: PostbackAction[]) => tradePicker(actions),
+  pickTradeWithButtons: () => text("請按下方的按鈕選擇你的工種。"),
+  registered: (user: User) =>
+    text(
+      `謝謝你，${user.name}！\n` +
+        (user.phone && user.trade ? `電話：${user.phone}\n工種：${TRADE_LABEL[user.trade]}\n` : "") +
+        "已送出，等管理者啟用。啟用後會通知你。",
+    ),
+  welcomeBackRegistering: () => text("歡迎回來！你的資料還沒填完，請接著填寫。"),
+  welcomeBack: (user: User) => text(`歡迎回來，${user.name}！`),
+  /** 已經加入、但缺電話或工種的使用者：補完才能繼續使用 */
+  profileMissingPhone: () => text(`使用前請先補填你的電話。\n${ASK_PHONE}`),
+  profileMissingTrade: () => text("使用前請先補填你的工種。"),
+  profileCompleted: (user: User) =>
+    text(
+      user.status === "active"
+        ? "資料已補齊，謝謝！\n現在可以點下方選單繼續使用。"
+        : "資料已補齊，謝謝！\n你的資料已送出，等管理者啟用。啟用後會通知你。",
+    ),
+  tradeAlreadySet: () => text("你的工種已經填過了，如需修改請聯絡管理者。"),
+  text,
   stillPending: (user: User) => text(`${user.name}，你的資料已送出，等管理者啟用。啟用後會通知你。`),
   welcomeBackPending: (user: User) => text(`歡迎回來，${user.name}！\n你的資料已送出，等管理者啟用。啟用後會通知你。`),
   welcomeBackActive: (user: User) => text(`歡迎回來，${user.name}！\n點下方選單就能預約自走車。`),

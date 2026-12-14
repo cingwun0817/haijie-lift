@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createMemoryStore } from "@/reservation/memory-store";
 import { createReservationRules, type ReservationRules } from "@/reservation/rules";
+import type { Store } from "@/reservation/store";
 import type { CommandContext } from "@/reservation/types";
 import { createLineAdapter, type LineAdapter } from "./adapter";
 import { createRecordingLineClient, type FlexButton, type FlexMessage, type FlexText, type LineMessage, type RecordingLineClient } from "./client";
@@ -11,13 +12,15 @@ const SECRET = "test-channel-secret";
 const now = new Date("2026-12-13T09:00:00+08:00");
 const admin: CommandContext = { actor: { type: "admin", adminId: 1 }, now };
 
+let store: Store;
 let rules: ReservationRules;
 let client: RecordingLineClient;
 let line: LineAdapter;
 let tokens = 0;
 
 beforeEach(() => {
-  rules = createReservationRules(createMemoryStore());
+  store = createMemoryStore();
+  rules = createReservationRules(store);
   client = createRecordingLineClient();
   line = createLineAdapter({ rules, client, channelSecret: SECRET, now: () => now });
 });
@@ -52,11 +55,29 @@ const sticker = (userId: string): WebhookEvent => ({
   ...base(userId),
   message: { type: "sticker", id: `m-${tokens}` },
 });
+const postback = (userId: string, data: string, date?: string): WebhookEvent => ({
+  type: "postback",
+  ...base(userId),
+  postback: { data, ...(date ? { params: { date } } : {}) },
+});
 const menu = (userId: string, action: string, date?: string): WebhookEvent => ({
   type: "postback",
   ...base(userId),
   postback: { data: `action=${action}`, ...(date ? { params: { date } } : {}) },
 });
+
+/** 選工種的按鈕：action=trade，label 是工種名稱 */
+function tradeButton(label: string): { data: string } {
+  const value = { 隔間組裝: "partition", 方管: "square_tube", 灌漿: "grouting", 批土: "putty" }[label];
+  return { data: `action=trade&trade=${value}` };
+}
+
+/** 首次加入：依序回覆名字、電話，再按工種按鈕 */
+async function join(userId: string, name: string, phone = "0912345678") {
+  await send(text(userId, name));
+  await send(text(userId, phone));
+  await send(postback(userId, tradeButton("隔間組裝").data));
+}
 
 /** 最後一則回覆的文字 */
 function lastReplyText(): string {
@@ -106,15 +127,87 @@ describe("首次加入", () => {
     expect(await rules.queries.listUsers()).toEqual([]);
   });
 
-  it("回覆名字後建立一位待啟用的使用者，並回覆「已送出，等管理者啟用」", async () => {
+  it("依序詢問名字 → 電話 → 工種，全部完成後才建立待啟用的使用者，並回覆「已送出，等管理者啟用」", async () => {
     await send(follow("U1"));
-    await send(text("U1", "  王小明  "));
 
-    expect(await rules.queries.listUsers()).toEqual([
-      expect.objectContaining({ lineUserId: "U1", name: "王小明", status: "pending" }),
-    ]);
+    await send(text("U1", "  王小明  "));
     expect(lastReplyText()).toContain("王小明");
+    expect(lastReplyText()).toContain("請回覆你的手機或電話號碼");
+    expect(await rules.queries.listUsers()).toEqual([]);
+
+    await send(text("U1", "0912-345-678"));
+    expect(lastReplyText()).toContain("請選擇你的工種");
+    expect(await rules.queries.listUsers()).toEqual([]);
+
+    await send(postback("U1", tradeButton("方管").data));
+    expect(await rules.queries.listUsers()).toEqual([
+      expect.objectContaining({ lineUserId: "U1", name: "王小明", phone: "0912345678", trade: "square_tube", status: "pending" }),
+    ]);
     expect(lastReplyText()).toContain("已送出，等管理者啟用");
+    expect(lastReplyText()).toContain("0912345678");
+    expect(lastReplyText()).toContain("方管");
+    expect(await rules.queries.findRegistrationDraft("U1")).toBeNull();
+  });
+
+  it("工種用按鈕選：四個按鈕依序是隔間組裝、方管、灌漿、批土，按下時以工種名稱顯示在聊天室", async () => {
+    await send(text("U1", "王小明"));
+    await send(text("U1", "0912345678"));
+
+    expect(bubbles(lastReply())[0].buttons).toEqual(
+      ["隔間組裝", "方管", "灌漿", "批土"].map((label) =>
+        expect.objectContaining({ type: "postback", label, displayText: label, data: expect.stringContaining("action=trade") }),
+      ),
+    );
+  });
+
+  it("直接打出工種名稱也可以；打其他文字時，請他按按鈕選", async () => {
+    await send(text("U1", "王小明"));
+    await send(text("U1", "0912345678"));
+
+    await send(text("U1", "水電"));
+    expect(lastReplyText()).toContain("請按下方的按鈕選擇你的工種");
+    expect(bubbles(lastReply())[0].buttons).toHaveLength(4);
+    expect(await rules.queries.listUsers()).toEqual([]);
+
+    await send(text("U1", " 批土 "));
+    expect(await rules.queries.listUsers()).toEqual([expect.objectContaining({ trade: "putty" })]);
+  });
+
+  it("電話格式不對時說明原因，請他重新回覆電話", async () => {
+    await send(text("U1", "王小明"));
+
+    await send(text("U1", "我沒有電話"));
+
+    expect(lastReplyText()).toContain("電話格式不正確");
+    expect(lastReplyText()).toContain("請回覆你的手機或電話號碼");
+    expect(await rules.queries.findRegistrationDraft("U1")).toEqual(expect.objectContaining({ phone: null }));
+
+    await send(text("U1", "0912345678"));
+    expect(lastReplyText()).toContain("請選擇你的工種");
+  });
+
+  it("還沒填完就按工種按鈕或點選單，會請他繼續填目前這一項", async () => {
+    await send(menu("U1", "reserve"));
+    expect(lastReplyText()).toContain("請回覆你的名字");
+
+    await send(text("U1", "王小明"));
+    await send(postback("U1", tradeButton("灌漿").data));
+    expect(lastReplyText()).toContain("請回覆你的手機或電話號碼");
+    await send(menu("U1", "my-reservations"));
+    expect(lastReplyText()).toContain("請回覆你的手機或電話號碼");
+
+    expect(await rules.queries.listUsers()).toEqual([]);
+  });
+
+  it("填到一半封鎖後重新加好友，接著填下一項", async () => {
+    await send(text("U1", "王小明"));
+    await send(text("U1", "0912345678"));
+
+    await send(unfollow("U1"));
+    await send(follow("U1"));
+
+    expect(lastReplyText()).toContain("還沒填完");
+    expect(lastReplyText()).toContain("請選擇你的工種");
   });
 
   it("回覆的訊息使用同一個事件的 reply token，不使用推播", async () => {
@@ -133,18 +226,18 @@ describe("首次加入", () => {
     await send(text("U1", "   "));
     expect(lastReplyText()).toContain("請回覆你的名字");
 
-    expect(await rules.queries.listUsers()).toEqual([]);
+    expect(await rules.queries.findRegistrationDraft("U1")).toBeNull();
   });
 
-  it("名字太長時說明原因，不建立使用者", async () => {
+  it("名字太長時說明原因，不存名字", async () => {
     await send(text("U1", "名".repeat(51)));
 
     expect(lastReplyText()).toContain("名字最多 50 個字");
-    expect(await rules.queries.listUsers()).toEqual([]);
+    expect(await rules.queries.findRegistrationDraft("U1")).toBeNull();
   });
 
-  it("已經留過名字後再傳文字，不會改名字也不會重複建立", async () => {
-    await send(text("U1", "王小明"));
+  it("加入完成後再傳文字，不會改資料也不會重複建立", async () => {
+    await join("U1", "王小明");
     await send(text("U1", "請問什麼時候可以用"));
 
     expect(await rules.queries.listUsers()).toEqual([expect.objectContaining({ name: "王小明" })]);
@@ -158,6 +251,103 @@ describe("首次加入", () => {
   });
 });
 
+describe("缺電話或工種的既有使用者", () => {
+  /** 電話和工種出現之前就加入的使用者 */
+  async function legacyUser(lineUserId: string, status: "pending" | "active" | "disabled" = "active") {
+    return store.users.insert({ lineUserId, name: "老鳥", status, role: "user", note: "", createdAt: now });
+  }
+
+  it.each([
+    ["預約自走車", "reserve"],
+    ["我的預約", "my-reservations"],
+  ])("點「%s」時先引導補填電話，不會進入功能", async (_, action) => {
+    await createLift("A-01", "一號車");
+    await legacyUser("U1");
+
+    await send(menu("U1", action));
+
+    expect(lastReply()).toEqual([{ type: "text", text: expect.stringContaining("使用前請先補填你的電話") }]);
+  });
+
+  it("回覆電話後引導選工種；選好後說明資料已補齊，可以繼續使用", async () => {
+    const user = await legacyUser("U1");
+    await send(menu("U1", "reserve"));
+
+    await send(text("U1", "0912 345 678"));
+    expect(lastReplyText()).toContain("使用前請先補填你的工種");
+    expect(bubbles(lastReply())[0].buttons).toHaveLength(4);
+
+    await send(postback("U1", tradeButton("灌漿").data));
+    expect(lastReplyText()).toContain("資料已補齊");
+    expect(await rules.queries.findUser(user.id)).toEqual(
+      expect.objectContaining({ phone: "0912345678", trade: "grouting", status: "active" }),
+    );
+
+    await send(menu("U1", "reserve"));
+    expect(bubbles(lastReply())[0].buttons[0]).toEqual(expect.objectContaining({ type: "datetimepicker" }));
+  });
+
+  it("補填的電話格式不對時說明原因，請他重新回覆", async () => {
+    const user = await legacyUser("U1");
+
+    await send(text("U1", "123"));
+
+    expect(lastReplyText()).toContain("電話格式不正確");
+    expect(await rules.queries.findUser(user.id)).toEqual(expect.objectContaining({ phone: null }));
+  });
+
+  it("只缺工種時，點選單直接引導選工種；打出工種名稱也可以", async () => {
+    const user = await legacyUser("U1");
+    await rules.commands.fillProfile({ actor: { type: "user", userId: user.id }, now }, { phone: "0912345678" });
+
+    await send(menu("U1", "my-reservations"));
+    expect(lastReplyText()).toContain("使用前請先補填你的工種");
+
+    await send(text("U1", "隔間組裝"));
+    expect(await rules.queries.findUser(user.id)).toEqual(expect.objectContaining({ trade: "partition" }));
+  });
+
+  it("待啟用的使用者補齊後，提醒他還在等管理者啟用", async () => {
+    await legacyUser("U1", "pending");
+
+    await send(menu("U1", "reserve"));
+    expect(lastReplyText()).toContain("使用前請先補填你的電話");
+    await send(text("U1", "0912345678"));
+    await send(postback("U1", tradeButton("批土").data));
+
+    expect(lastReplyText()).toContain("資料已補齊");
+    expect(lastReplyText()).toContain("等管理者啟用");
+    await send(menu("U1", "reserve"));
+    expect(lastReplyText()).toContain("尚未啟用");
+  });
+
+  it("已停用的使用者不會被引導補填", async () => {
+    await legacyUser("U1", "disabled");
+
+    await send(menu("U1", "reserve"));
+
+    expect(lastReplyText()).toContain("已停用");
+  });
+
+  it("重新加好友時，歡迎回來並引導補填", async () => {
+    await legacyUser("U1");
+
+    await send(follow("U1"));
+
+    expect(lastReplyText()).toContain("歡迎回來，老鳥");
+    expect(lastReplyText()).toContain("使用前請先補填你的電話");
+  });
+
+  it("資料齊全後再按舊的工種按鈕，說明工種已經填過，不會修改", async () => {
+    await activeUser("U1", "王小明");
+
+    await send(postback("U1", tradeButton("批土").data));
+
+    expect(lastReplyText()).toContain("工種已經填過了");
+    expect(await rules.queries.findUserByLineUserId("U1")).toEqual(expect.objectContaining({ trade: "partition" }));
+  });
+});
+
 describe("待啟用的使用者", () => {
   it.each([
     ["預約自走車（含日期選擇器的日期）", "reserve", "2026-12-14"],
@@ -165,7 +355,7 @@ describe("待啟用的使用者", () => {
     ["我的預約", "my-reservations", undefined],
     ["不認得的選單", "unknown", undefined],
   ])("點「%s」時回覆「尚未啟用」", async (_, action, date) => {
-    await send(text("U1", "王小明"));
+    await join("U1", "王小明");
 
     await send(menu("U1", action, date));
 
@@ -175,8 +365,8 @@ describe("待啟用的使用者", () => {
 
 describe("啟用通知", () => {
   it("管理者啟用後，推播「你現在可以預約了」給他本人", async () => {
-    await send(text("U1", "王小明"));
-    await send(text("U2", "李小華"));
+    await join("U1", "王小明");
+    await join("U2", "李小華");
     const user = await rules.queries.findUserByLineUserId("U1");
     const result = await rules.commands.activateUser(admin, user!.id);
     if (!result.ok) throw new Error("setup failed");
@@ -190,7 +380,7 @@ describe("啟用通知", () => {
   });
 
   it("推播失敗時不丟出錯誤，回報失敗的通知", async () => {
-    await send(text("U1", "王小明"));
+    await join("U1", "王小明");
     const user = await rules.queries.findUserByLineUserId("U1");
     const failing = createLineAdapter({
       rules,
@@ -210,7 +400,7 @@ describe("啟用通知", () => {
   });
 
   it("啟用後點選單，不再回覆「尚未啟用」", async () => {
-    await send(text("U1", "王小明"));
+    await join("U1", "王小明");
     const user = await rules.queries.findUserByLineUserId("U1");
     await rules.commands.activateUser(admin, user!.id);
 
@@ -222,7 +412,7 @@ describe("啟用通知", () => {
 
 describe("封鎖後重新加好友", () => {
   it("依 LINE user ID 接回原本的使用者，不重複建立，也不再要求名字", async () => {
-    await send(text("U1", "王小明"));
+    await join("U1", "王小明");
     const user = await rules.queries.findUserByLineUserId("U1");
     await rules.commands.activateUser(admin, user!.id);
 
@@ -236,7 +426,7 @@ describe("封鎖後重新加好友", () => {
   });
 
   it("封鎖時不回覆任何訊息", async () => {
-    await send(text("U1", "王小明"));
+    await join("U1", "王小明");
     const before = client.sent.length;
 
     await send(unfollow("U1"));
@@ -245,7 +435,7 @@ describe("封鎖後重新加好友", () => {
   });
 
   it("待啟用期間重新加好友，提醒他還在等管理者啟用", async () => {
-    await send(text("U1", "王小明"));
+    await join("U1", "王小明");
 
     await send(follow("U1"));
 
@@ -254,11 +444,6 @@ describe("封鎖後重新加好友", () => {
   });
 });
 
-const postback = (userId: string, data: string, date?: string): WebhookEvent => ({
-  type: "postback",
-  ...base(userId),
-  postback: { data, ...(date ? { params: { date } } : {}) },
-});
 
 /** 最後一則回覆的所有訊息 */
 function lastReply(): LineMessage[] {
@@ -291,7 +476,7 @@ function bubbles(messages: LineMessage[]) {
 }
 
 async function activeUser(lineUserId: string, name: string) {
-  await send(text(lineUserId, name));
+  await join(lineUserId, name);
   const user = await rules.queries.findUserByLineUserId(lineUserId);
   await rules.commands.activateUser(admin, user!.id);
   return user!;
@@ -427,7 +612,7 @@ describe("預約自走車", () => {
 
   it("待啟用的使用者按「預約」按鈕時，不會建立預約", async () => {
     const a01 = await createLift("A-01", "一號車");
-    await send(text("U1", "王小明"));
+    await join("U1", "王小明");
 
     await send(postback("U1", `action=book&lift=${a01.id}&date=2026-12-14`));
 
