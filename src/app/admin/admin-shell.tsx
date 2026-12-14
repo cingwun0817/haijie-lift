@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarOutlined, CarOutlined, DownOutlined, LogoutOutlined, MenuOutlined, MessageOutlined, TeamOutlined } from "@ant-design/icons";
+import { CalendarOutlined, CarOutlined, DownOutlined, EnvironmentOutlined, LogoutOutlined, MenuOutlined, MessageOutlined, TeamOutlined } from "@ant-design/icons";
 import { Avatar, Badge, Button, Drawer, Dropdown, Flex, Grid, Layout, Menu, Tag, Tooltip, Typography, theme } from "antd";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -9,10 +9,14 @@ import { BrandMark } from "../brand-mark";
 import { SiteFooter } from "../site-footer";
 import { logoutAction } from "../session-actions";
 
-function navItems(pendingUsers: number) {
+function navItems(pendingUsers: number, canManageSites: boolean) {
   return [
     { key: "/admin", icon: <CalendarOutlined />, label: <Link href="/admin">車況表</Link> },
     { key: "/admin/lifts", icon: <CarOutlined />, label: <Link href="/admin/lifts">自走車</Link> },
+    // 廠區清單只有最高管理者和系統管理員能維護
+    ...(canManageSites
+      ? [{ key: "/admin/sites", icon: <EnvironmentOutlined />, label: <Link href="/admin/sites">廠區</Link> }]
+      : []),
     {
       key: "/admin/users",
       icon: <TeamOutlined />,
@@ -54,6 +58,7 @@ export function AdminShell({
   isDev,
   devMode,
   pendingUsers,
+  canManageSites,
   children,
 }: {
   username: string;
@@ -64,12 +69,14 @@ export function AdminShell({
   devMode: boolean;
   /** 導覽列顯示的待啟用人數 */
   pendingUsers: number;
+  /** 最高管理者和系統管理員才看得到「廠區」 */
+  canManageSites: boolean;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
   const { token } = theme.useToken();
   const [loggingOut, startLogout] = useTransition();
-  const items = navItems(pendingUsers);
+  const items = navItems(pendingUsers, canManageSites);
   // 首頁（/admin）只在完全相同時選取，其他頁面包含子路徑
   const selected = items
     .filter((item) => (item.key === "/admin" ? pathname === item.key : pathname.startsWith(item.key)))

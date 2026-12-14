@@ -93,21 +93,27 @@ describe("LINE 模擬器", () => {
     const user = await rules.queries.findUserByLineUserId(lineUserId);
     const admin = { actor: { type: "admin" as const, adminId: 1 }, now };
     await rules.commands.activateUser(admin, user!.id);
-    await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
+    const site = await rules.commands.createSite(admin, { name: "北廠" });
+    if (!site.ok) throw new Error("setup failed");
+    await rules.commands.createLift(admin, { siteId: site.value.id, code: "A-01", name: "一號車", note: "" });
 
     await sim.tapMenu(lineUserId, "reserve");
     const picker = sim.transcript(lineUserId).at(-1)!;
     expect(picker.message).toEqual(expect.objectContaining({ type: "flex" }));
 
     await sim.postback(lineUserId, { data: "action=reserve", date: "2026-12-14", label: "選擇日期：2026-12-14" });
+    const sites = sim.transcript(lineUserId).at(-1)!;
+    expect(sites.text).toContain("請選擇廠區");
+
+    await sim.postback(lineUserId, { data: `action=site&site=${site.value.id}&date=2026-12-14`, label: "北廠" });
     const cards = sim.transcript(lineUserId).at(-1)!;
     expect(cards.text).toContain("12/14（一）");
 
     const [, liftId] = /lift=(\d+)/.exec(JSON.stringify(cards.message))!;
-    await sim.postback(lineUserId, { data: `action=book&lift=${liftId}&date=2026-12-14`, label: "預約 A-01" });
+    await sim.postback(lineUserId, { data: `action=book&lift=${liftId}&date=2026-12-14`, label: "預約 北廠 A-01" });
 
     expect(sim.transcript(lineUserId).slice(-2).map((e) => [e.from, e.kind, e.text])).toEqual([
-      ["user", "postback", "預約 A-01"],
+      ["user", "postback", "預約 北廠 A-01"],
       ["bot", "reply", expect.stringContaining("預約成功")],
     ]);
   });

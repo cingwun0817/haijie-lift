@@ -13,8 +13,17 @@ beforeEach(() => {
   rules = createReservationRules(createMemoryStore());
 });
 
+/** 測試用的廠區「北廠」：第一次用到時建立 */
+async function siteId(): Promise<number> {
+  const [existing] = await rules.queries.listSites();
+  if (existing) return existing.id;
+  const created = await rules.commands.createSite(admin, { name: "北廠" });
+  if (!created.ok) throw new Error(`setup failed: ${created.error.message}`);
+  return created.value.id;
+}
+
 async function lift(code: string, name = `${code} 名稱`): Promise<Lift> {
-  const result = await rules.commands.createLift(admin, { code, name, note: "" });
+  const result = await rules.commands.createLift(admin, { siteId: await siteId(), code, name, note: "" });
   if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
   return result.value;
 }
@@ -68,7 +77,7 @@ describe("使用者取消自己的預約", () => {
         actor: { type: "user", userId: ming.id },
         action: "reservation.cancelled",
         target: { type: "reservation", id: r.id },
-        summary: { date: "2026-12-14", liftId: a01.id, liftCode: "A-01", userId: ming.id, userName: "王小明" },
+        summary: { date: "2026-12-14", liftId: a01.id, liftCode: "A-01", siteId: a01.siteId, siteName: "北廠", userId: ming.id, userName: "王小明" },
       }),
     );
   });

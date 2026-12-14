@@ -11,10 +11,12 @@ const inChat = (u: User): CommandContext => ({ actor: { type: "user", userId: u.
 
 let store: Store;
 let rules: ReservationRules;
+let siteId: number;
 
-beforeEach(() => {
+beforeEach(async () => {
   store = createMemoryStore();
   rules = createReservationRules(store);
+  siteId = (await store.sites.insert({ name: "北廠", status: "active" })).id;
 });
 
 /** 建立一位已啟用、指定角色的人 */
@@ -169,7 +171,7 @@ describe("管理者只能處理角色為使用者的人", () => {
   it("管理者可以管理自走車", async () => {
     const manager = await person("組長", "manager");
 
-    const created = await rules.commands.createLift(onPlatform(manager), { code: "A-01", name: "a", note: "" });
+    const created = await rules.commands.createLift(onPlatform(manager), { siteId, code: "A-01", name: "a", note: "" });
 
     expect(created.ok).toBe(true);
     expect((await rules.queries.listAuditLog())[0]).toMatchObject({ actorRole: "manager", channel: "platform" });
@@ -179,7 +181,7 @@ describe("管理者只能處理角色為使用者的人", () => {
     const ming = await person("小明");
     const other = await pending("新人");
 
-    expect(await rules.commands.createLift(onPlatform(ming), { code: "A-01", name: "a", note: "" })).toEqual({
+    expect(await rules.commands.createLift(onPlatform(ming), { siteId, code: "A-01", name: "a", note: "" })).toEqual({
       ok: false,
       error: { code: "forbidden", message: "只有管理者可以執行這個動作" },
     });
@@ -211,7 +213,7 @@ describe("聊天室裡一律套用使用者規則", () => {
 
   it("管理者在聊天室預約，操作紀錄記下他的角色和聊天室", async () => {
     const manager = await person("組長", "manager");
-    const lift = await rules.commands.createLift(systemAdmin, { code: "A-01", name: "a", note: "" });
+    const lift = await rules.commands.createLift(systemAdmin, { siteId, code: "A-01", name: "a", note: "" });
     if (!lift.ok) throw new Error();
 
     const reserved = await rules.commands.reserve(inChat(manager), { liftId: lift.value.id, date: "2026-12-15" });

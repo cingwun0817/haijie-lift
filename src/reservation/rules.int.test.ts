@@ -8,10 +8,13 @@ import type { CommandContext, Reservation, User } from "./types";
 const db = openTestDatabase();
 const admin: CommandContext = { actor: { type: "admin", adminId: 1 }, now: new Date("2026-12-13T01:00:00Z") };
 let rules: ReservationRules;
+let siteId: number;
 
 beforeEach(async () => {
   await db.reset();
-  rules = createReservationRules(createMariaDbStore(db.pool));
+  const store = createMariaDbStore(db.pool);
+  siteId = (await store.sites.insert({ name: "北廠", status: "active" })).id;
+  rules = createReservationRules(store);
 });
 
 afterAll(() => db.close());
@@ -19,7 +22,7 @@ afterAll(() => db.close());
 describe("預約規則模組（MariaDB）", () => {
   it("同時新增同一個編號，只有一筆成功，另一筆回報編號重複", async () => {
     const results = await Promise.all(
-      Array.from({ length: 5 }, (_, i) => rules.commands.createLift(admin, { code: "A-01", name: `車 ${i}`, note: "" })),
+      Array.from({ length: 5 }, (_, i) => rules.commands.createLift(admin, { siteId, code: "A-01", name: `車 ${i}`, note: "" })),
     );
 
     expect(results.filter((r) => r.ok)).toHaveLength(1);
@@ -29,7 +32,7 @@ describe("預約規則模組（MariaDB）", () => {
   });
 
   it("新增與修改的操作紀錄寫入資料庫並可讀回", async () => {
-    const created = await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
+    const created = await rules.commands.createLift(admin, { siteId, code: "A-01", name: "一號車", note: "" });
     if (!created.ok) throw new Error("setup failed");
     await rules.commands.updateLift(admin, created.value.id, { name: "一號車", note: "新備註" });
 
@@ -37,7 +40,7 @@ describe("預約規則模組（MariaDB）", () => {
   });
 
   it("兩人同時預約同一台車同一天，只有一人成功，另一人收到原因", async () => {
-    const lift = await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
+    const lift = await rules.commands.createLift(admin, { siteId, code: "A-01", name: "一號車", note: "" });
     if (!lift.ok) throw new Error("setup failed");
     const users = [];
     for (const name of ["王小明", "李小華", "陳大文", "林小美"]) {
@@ -61,8 +64,8 @@ describe("預約規則模組（MariaDB）", () => {
   });
 
   it("同一人同時預約同一天的兩台車，只有一筆成功", async () => {
-    const a = await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
-    const b = await rules.commands.createLift(admin, { code: "B-01", name: "二號車", note: "" });
+    const a = await rules.commands.createLift(admin, { siteId, code: "A-01", name: "一號車", note: "" });
+    const b = await rules.commands.createLift(admin, { siteId, code: "B-01", name: "二號車", note: "" });
     const registered = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "王小明", phone: "0912345678", trade: "partition" });
     if (!a.ok || !b.ok || !registered.ok) throw new Error("setup failed");
     await rules.commands.activateUser(admin, registered.value.id);
@@ -78,7 +81,7 @@ describe("預約規則模組（MariaDB）", () => {
   });
 
   it("日期以台灣時間的日期存放，讀回不受時區影響", async () => {
-    const lift = await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
+    const lift = await rules.commands.createLift(admin, { siteId, code: "A-01", name: "一號車", note: "" });
     const registered = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "王小明", phone: "0912345678", trade: "partition" });
     if (!lift.ok || !registered.ok) throw new Error("setup failed");
     await rules.commands.activateUser(admin, registered.value.id);
@@ -91,7 +94,7 @@ describe("預約規則模組（MariaDB）", () => {
   });
 
   it("同時取消同一筆預約兩次，只有一次成功，只寫一筆操作紀錄；取消後別人能預約那台自走車", async () => {
-    const lift = await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
+    const lift = await rules.commands.createLift(admin, { siteId, code: "A-01", name: "一號車", note: "" });
     const ming = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "王小明", phone: "0912345678", trade: "partition" });
     const hua = await rules.commands.registerUser(admin, { lineUserId: "U2", name: "李小華", phone: "0912345678", trade: "partition" });
     if (!lift.ok || !ming.ok || !hua.ok) throw new Error("setup failed");
@@ -146,7 +149,7 @@ describe("預約規則模組（MariaDB）", () => {
     const as = (u: User): CommandContext => ({ actor: { type: "user", userId: u.id }, now: admin.now });
 
     it("連帶取消在同一個交易中完成：中途失敗時，狀態、預約和操作紀錄全部撤回", async () => {
-      const lift = await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
+      const lift = await rules.commands.createLift(admin, { siteId, code: "A-01", name: "一號車", note: "" });
       if (!lift.ok) throw new Error("setup failed");
       const users = await activeUsers(["王小明", "李小華", "陳大文"]);
       for (const [i, u] of users.entries()) {
@@ -184,7 +187,7 @@ describe("預約規則模組（MariaDB）", () => {
     });
 
     it("設成維修中後，取消、狀態和操作紀錄都寫入資料庫並可讀回", async () => {
-      const lift = await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
+      const lift = await rules.commands.createLift(admin, { siteId, code: "A-01", name: "一號車", note: "" });
       if (!lift.ok) throw new Error("setup failed");
       const [ming] = await activeUsers(["王小明"]);
       const r = await rules.commands.reserve(as(ming), { liftId: lift.value.id, date: "2026-12-14" });
@@ -206,7 +209,7 @@ describe("預約規則模組（MariaDB）", () => {
     it("同時預約和設成維修中：之後不會留下這台車今天以後的有效預約", async () => {
       const users = await activeUsers(["王小明", "李小華", "陳大文", "林小美", "張阿龍", "黃小玲"]);
       for (let round = 0; round < 5; round++) {
-        const lift = await rules.commands.createLift(admin, { code: `R-${round}`, name: "車", note: "" });
+        const lift = await rules.commands.createLift(admin, { siteId, code: `R-${round}`, name: "車", note: "" });
         if (!lift.ok) throw new Error("setup failed");
 
         const [change, ...reserves] = await Promise.all([
@@ -227,7 +230,7 @@ describe("預約規則模組（MariaDB）", () => {
 
     it("使用者同時取消自己的預約時，每筆預約只被取消一次，不會出錯", async () => {
       const users = await activeUsers(["王小明", "李小華", "陳大文", "林小美"]);
-      const lift = await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
+      const lift = await rules.commands.createLift(admin, { siteId, code: "A-01", name: "一號車", note: "" });
       if (!lift.ok) throw new Error("setup failed");
       const reservations: Reservation[] = [];
       for (const [i, u] of users.entries()) {
@@ -284,5 +287,70 @@ describe("預約規則模組（MariaDB）", () => {
     expect(await rules.queries.findUser(legacy!.id)).toEqual(
       expect.objectContaining({ phone: "0223456789", trade: "square_tube" }),
     );
+  });
+
+  it("同時把兩台同編號的車換到同一個廠區，只有一台成功，另一台回報編號重複", async () => {
+    const south = await rules.commands.createSite(admin, { name: "南廠" });
+    const east = await rules.commands.createSite(admin, { name: "東廠" });
+    if (!south.ok || !east.ok) throw new Error("setup failed");
+    const a = await rules.commands.createLift(admin, { siteId, code: "A-01", name: "北廠一號", note: "" });
+    const b = await rules.commands.createLift(admin, { siteId: east.value.id, code: "A-01", name: "東廠一號", note: "" });
+    if (!a.ok || !b.ok) throw new Error("setup failed");
+
+    const results = await Promise.all([
+      rules.commands.moveLift(admin, a.value.id, south.value.id),
+      rules.commands.moveLift(admin, b.value.id, south.value.id),
+    ]);
+
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.find((r) => !r.ok)).toEqual({ ok: false, error: expect.objectContaining({ code: "lift_code_taken" }) });
+    expect((await rules.queries.listLifts()).filter((l) => l.siteId === south.value.id)).toHaveLength(1);
+    expect((await rules.queries.listAuditLog()).filter((e) => e.action === "lift.moved")).toHaveLength(1);
+  });
+
+  describe("停用廠區和把車放進廠區同時發生", () => {
+    /** 停用的廠區裡不能有未除役的自走車 */
+    async function expectNoLiftsInDisabledSites() {
+      const sites = await rules.queries.listSites();
+      const disabled = new Set(sites.filter((s) => s.status === "disabled").map((s) => s.id));
+      const stranded = (await rules.queries.listLifts()).filter((l) => disabled.has(l.siteId) && l.status !== "retired");
+      expect(stranded).toEqual([]);
+    }
+
+    it("同時停用廠區和新增自走車到那個廠區：只有一個成功，另一個說明原因，停用的廠區裡不會有車", async () => {
+      for (let round = 0; round < 20; round++) {
+        const site = await rules.commands.createSite(admin, { name: `廠區 ${round}` });
+        if (!site.ok) throw new Error("setup failed");
+
+        const [disabled, created] = await Promise.all([
+          rules.commands.disableSite(admin, site.value.id),
+          rules.commands.createLift(admin, { siteId: site.value.id, code: "A-01", name: "車", note: "" }),
+        ]);
+
+        // 先停用就不能新增；先新增就不能停用
+        expect([disabled.ok, created.ok].sort()).toEqual([false, true]);
+        if (!disabled.ok) expect(disabled.error.code).toBe("site_has_lifts");
+        if (!created.ok) expect(created.error.code).toBe("site_disabled");
+      }
+      await expectNoLiftsInDisabledSites();
+    });
+
+    it("同時停用廠區和把車換到那個廠區：只有一個成功，另一個說明原因，不會丟出資料庫錯誤", async () => {
+      for (let round = 0; round < 20; round++) {
+        const site = await rules.commands.createSite(admin, { name: `廠區 ${round}` });
+        const lift = await rules.commands.createLift(admin, { siteId, code: `M-${round}`, name: "車", note: "" });
+        if (!site.ok || !lift.ok) throw new Error("setup failed");
+
+        const [disabled, moved] = await Promise.all([
+          rules.commands.disableSite(admin, site.value.id),
+          rules.commands.moveLift(admin, lift.value.id, site.value.id),
+        ]);
+
+        expect([disabled.ok, moved.ok].sort()).toEqual([false, true]);
+        if (!disabled.ok) expect(disabled.error.code).toBe("site_has_lifts");
+        if (!moved.ok) expect(moved.error.code).toBe("site_disabled");
+      }
+      await expectNoLiftsInDisabledSites();
+    });
   });
 });
