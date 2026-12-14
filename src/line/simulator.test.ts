@@ -47,7 +47,7 @@ describe("LINE 模擬器", () => {
       ["user", "text", "王小明"],
       ["bot", "reply", expect.stringContaining("請回覆你的手機或電話號碼")],
       ["user", "text", "0912345678"],
-      ["bot", "reply", "請選擇你的工種"],
+      ["bot", "reply", expect.stringContaining("請選擇你的工種")],
       ["user", "postback", "隔間組裝"],
       ["bot", "reply", expect.stringContaining("已送出，等管理者啟用")],
       ["user", "postback", "預約自走車"],
@@ -87,7 +87,7 @@ describe("LINE 模擬器", () => {
     expect(await rules.queries.listUsers()).toHaveLength(1);
   });
 
-  it("可以按回覆裡的按鈕：用日期選擇器挑一天，再按車況卡片上的「預約」", async () => {
+  it("可以按快速回覆和 Flex 卡片上的按鈕：用日期選擇器挑一天、選廠區，再按車況卡片上的「預約」", async () => {
     const { lineUserId } = sim.addIdentity("測試甲");
     await join(lineUserId, "王小明");
     const user = await rules.queries.findUserByLineUserId(lineUserId);
@@ -98,16 +98,23 @@ describe("LINE 模擬器", () => {
     await rules.commands.createLift(admin, { siteId: site.value.id, code: "A-01", name: "一號車", note: "" });
 
     await sim.tapMenu(lineUserId, "reserve");
+    // 對話記錄保留訊息原文，模擬器依此畫出快速回覆
     const picker = sim.transcript(lineUserId).at(-1)!;
-    expect(picker.message).toEqual(expect.objectContaining({ type: "flex" }));
+    expect(picker.message?.quickReply?.items).toEqual([
+      { type: "action", action: expect.objectContaining({ type: "datetimepicker", label: "選擇日期", data: "action=reserve" }) },
+    ]);
 
     await sim.postback(lineUserId, { data: "action=reserve", date: "2026-12-14", label: "選擇日期：2026-12-14" });
     const sites = sim.transcript(lineUserId).at(-1)!;
     expect(sites.text).toContain("請選擇廠區");
+    expect(sites.message?.quickReply?.items).toEqual([
+      { type: "action", action: expect.objectContaining({ label: "北廠（1 台可預約）", data: `action=site&site=${site.value.id}&date=2026-12-14` }) },
+    ]);
 
     await sim.postback(lineUserId, { data: `action=site&site=${site.value.id}&date=2026-12-14`, label: "北廠" });
     const cards = sim.transcript(lineUserId).at(-1)!;
     expect(cards.text).toContain("12/14（一）");
+    expect(cards.message).toEqual(expect.objectContaining({ type: "flex" }));
 
     const [, liftId] = /lift=(\d+)/.exec(JSON.stringify(cards.message))!;
     await sim.postback(lineUserId, { data: `action=book&lift=${liftId}&date=2026-12-14`, label: "預約 北廠 A-01" });
@@ -117,7 +124,8 @@ describe("LINE 模擬器", () => {
 
     expect(sim.transcript(lineUserId).slice(-2).map((e) => [e.from, e.kind, e.text])).toEqual([
       ["user", "text", "早上 7 點到場"],
-      ["bot", "reply", expect.stringContaining("備註：早上 7 點到場")],
+      ["bot", "reply", expect.stringContaining("預約成功")],
     ]);
+    expect(JSON.stringify(sim.transcript(lineUserId).at(-1)!.message)).toContain("早上 7 點到場");
   });
 });

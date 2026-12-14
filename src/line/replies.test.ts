@@ -1,0 +1,341 @@
+import { describe, expect, it } from "vitest";
+import type { Lift, LiftDay, MyReservation, ReservationView, Site } from "@/reservation/types";
+import type { FlexBox, FlexBubble, FlexButton, FlexMessage, FlexText, LineMessage, PostbackAction } from "./client";
+import { COLOR, jsonBytes, LINE_LIMITS } from "./flex";
+import { replies } from "./replies";
+
+// 訊息組裝（Flex JSON、快速回覆）的單元測試：結構、顏色、按鈕，以及 LINE 的大小和數量上限。
+
+const DATE = "2026-12-14";
+const site = (name = "北廠", id = 1): Site => ({ id, name, status: "active" });
+const lift = (id: number, code: string, name = `${id} 號車`, siteId = 1): Lift => ({
+  id,
+  siteId,
+  code,
+  name,
+  note: "",
+  status: "available",
+});
+
+function reservation(id: number, liftId: number, userId: number, userName: string, date = DATE): ReservationView {
+  return {
+    id,
+    date,
+    liftId,
+    siteId: 1,
+    userId,
+    status: "active",
+    createdAt: new Date("2026-12-13T09:00:00+08:00"),
+    createdBy: { type: "user", userId },
+    note: "",
+    cancelledAt: null,
+    cancelledBy: null,
+    userName,
+    userPhone: null,
+    userTrade: null,
+  } as ReservationView;
+}
+
+const day = (l: Lift, state: LiftDay["state"] = "available", r: ReservationView | null = null, s = site()): LiftDay => ({
+  lift: l,
+  site: s,
+  state,
+  reservation: r,
+});
+
+const book = (d: LiftDay): PostbackAction => ({
+  type: "postback",
+  label: "預約",
+  data: `action=book&lift=${d.lift.id}&date=${DATE}`,
+  displayText: `預約 ${d.site.name} ${d.lift.code} · 12/14（一）`,
+});
+
+const action = (label: string, data = "action=x"): PostbackAction => ({ type: "postback", label, data, displayText: label });
+
+function bubbleOf(message: LineMessage): FlexBubble {
+  if (message.type !== "flex" || message.contents.type !== "bubble") throw new Error("不是一張泡泡");
+  return message.contents;
+}
+
+function texts(node: unknown): FlexText[] {
+  if (!node || typeof node !== "object") return [];
+  const n = node as { type?: string; contents?: unknown; header?: unknown; body?: unknown; footer?: unknown };
+  if (n.type === "text") return [n as FlexText];
+  return [n.header, n.body, n.footer, ...(Array.isArray(n.contents) ? n.contents : [])].flatMap(texts);
+}
+
+function buttons(node: unknown): FlexButton[] {
+  if (!node || typeof node !== "object") return [];
+  const n = node as { type?: string; contents?: unknown; header?: unknown; body?: unknown; footer?: unknown };
+  if (n.type === "button") return [n as FlexButton];
+  return [n.header, n.body, n.footer, ...(Array.isArray(n.contents) ? n.contents : [])].flatMap(buttons);
+}
+
+/** 車況卡片、報修選車的每一列 */
+const rowsOf = (message: LineMessage) => (bubbleOf(message).body?.contents ?? []) as FlexBox[];
+
+describe("車況卡片（Flex）", () => {
+  it("一張泡泡列出該廠區全部的車；四種狀態的顏色和按鈕：可預約綠＋預約、已被預約灰、維修中紅、已有人報修黃＋預約", () => {
+    const days = [
+      day(lift(1, "A-01")),
+      day(lift(2, "A-02"), "reserved", reservation(1, 2, 99, "李小華")),
+      day(lift(3, "A-03"), "maintenance"),
+      day(lift(4, "A-04")),
+    ];
+
+    const message = replies.dayCards(DATE, days, 7, book, { 4: 1 });
+
+    expect(message.contents.type).toBe("bubble");
+    const rows = rowsOf(message);
+    expect(rows).toHaveLength(4);
+    const status = rows.map((r) => texts(r)[2]);
+    expect(status.map((t) => [t.text, t.color])).toEqual([
+      ["可預約", COLOR.ok],
+      ["已被 李小華 預約", COLOR.taken],
+      ["維修中", COLOR.danger],
+      ["已有人報修", COLOR.warn],
+    ]);
+    expect(rows.map((r) => buttons(r).map((b) => b.action.label))).toEqual([["預約"], [], [], ["預約"]]);
+    expect(texts(rows[0]).map((t) => t.text).slice(0, 2)).toEqual(["北廠 A-01", "1 號車"]);
+    expect(texts(message.contents).map((t) => t.text)).toEqual(
+      expect.arrayContaining(["12/14（一）", "北廠 自走車車況", "共 4 台，2 台可預約"]),
+    );
+    expect(message.altText).toBe("12/14（一）北廠的自走車車況：2 台可預約");
+  });
+
+  it("自己預約的車標示「你已預約這台」；已被預約又有人報修的車另外用黃色小字標出報修", () => {
+    const days = [
+      day(lift(1, "A-01"), "reserved", reservation(1, 1, 7, "王小明")),
+      day(lift(2, "A-02"), "reserved", reservation(2, 2, 99, "李小華")),
+    ];
+
+    const rows = rowsOf(replies.dayCards(DATE, days, 7, book, { 2: 1 }));
+
+    expect(texts(rows[0]).map((t) => t.text)).toContain("你已預約這台");
+    expect(texts(rows[1]).map((t) => [t.text, t.color])).toEqual(
+      expect.arrayContaining([
+        ["已被 李小華 預約", COLOR.taken],
+        ["已有人報修", COLOR.warn],
+      ]),
+    );
+    expect(buttons(rows[1])).toEqual([]);
+  });
+
+  it("30 台車、廠區名稱和編號、名稱、預約人名字都是最長時，仍是一張泡泡，大小在 LINE 的 30 KB 上限內", () => {
+    const longSite = site("北".repeat(20));
+    const days = Array.from({ length: 30 }, (_, i) => {
+      const l = lift(i + 1, `${"編".repeat(62)}${String(i).padStart(2, "0")}`, "名".repeat(255));
+      // 一半已被預約（名字 50 字），一半可預約（有按鈕）
+      return i % 2 === 0
+        ? day(l, "available", null, longSite)
+        : day(l, "reserved", reservation(i, i + 1, 99, "名".repeat(50)), longSite);
+    });
+    const longBook = (d: LiftDay): PostbackAction => ({
+      ...book(d),
+      displayText: `預約 ${d.site.name} ${d.lift.code} · 12/14（一）`,
+    });
+
+    const message = replies.dayCards(DATE, days, 7, longBook, Object.fromEntries(days.map((d) => [d.lift.id, 1])));
+
+    expect(message.contents.type).toBe("bubble");
+    expect(rowsOf(message)).toHaveLength(30);
+    expect(jsonBytes(message.contents)).toBeLessThanOrEqual(LINE_LIMITS.bubbleBytes);
+    expect([...message.altText].length).toBeLessThanOrEqual(LINE_LIMITS.altText);
+    for (const b of buttons(message.contents)) {
+      expect([...b.action.label].length).toBeLessThanOrEqual(LINE_LIMITS.buttonLabel);
+      if (b.action.type === "postback") expect(b.action.data.length).toBeLessThanOrEqual(300);
+    }
+  });
+});
+
+describe("快速回覆", () => {
+  it("選廠區：不超過 13 個廠區時用快速回覆，按鈕文字截在 20 個字內，後綴的台數保持完整", () => {
+    const sites = [
+      { site: site("北廠", 1), free: 3 },
+      { site: site("一二三四五六七八九十一二三四五六七八九十", 2), free: 12 },
+      { site: site("南廠", 3), free: 0 },
+    ];
+
+    const message = replies.pickSite(DATE, sites, (s, label) => action(label, `action=site&site=${s.id}`));
+
+    expect(message.type).toBe("text");
+    const labels = message.quickReply!.items.map((i) => i.action.label);
+    expect(labels).toEqual(["北廠（3 台可預約）", "一二三四五六七八九十…（12 台可預約）", "南廠（已無空車）"]);
+    for (const label of labels) expect([...label].length).toBeLessThanOrEqual(LINE_LIMITS.quickReplyLabel);
+  });
+
+  it("廠區超過 13 個時改用一張附按鈕的 Flex 卡片，每個廠區都列出", () => {
+    const sites = Array.from({ length: 14 }, (_, i) => ({ site: site(`廠區${i + 1}`, i + 1), free: 1 }));
+
+    const message = replies.pickSite(DATE, sites, (s, label) => action(label, `action=site&site=${s.id}`));
+
+    expect(message.type).toBe("flex");
+    expect(message.quickReply).toBeUndefined();
+    expect(buttons((message as FlexMessage).contents).map((b) => b.action.label)).toHaveLength(14);
+  });
+
+  it("工種、日期選擇器、不用備註、報修選廠區、不報修了都是快速回覆", () => {
+    const trades = ["隔間組裝", "方管", "灌漿", "批土"].map((t) => action(t));
+    expect(replies.askTrade(trades).quickReply!.items.map((i) => i.action.label)).toEqual(["隔間組裝", "方管", "灌漿", "批土"]);
+
+    const picker = replies.pickDate({ from: "2026-12-13", to: "2026-12-27" }, "action=reserve");
+    expect(picker.quickReply!.items).toEqual([
+      {
+        type: "action",
+        action: { type: "datetimepicker", label: "選擇日期", data: "action=reserve", mode: "date", initial: "2026-12-13", min: "2026-12-13", max: "2026-12-27" },
+      },
+    ]);
+
+    const skip = action("不用備註，直接預約");
+    expect(replies.askReservationNote(DATE, "北廠 A-01", skip).quickReply!.items[0].action).toEqual(skip);
+    expect(replies.reservationNoteRequired(skip).quickReply!.items[0].action).toEqual(skip);
+    expect(replies.reservationNoteInvalid("備註最多 200 個字", skip).quickReply!.items[0].action).toEqual(skip);
+
+    const repairSites = replies.repairPickSite([{ site: site(), lifts: 2 }], (_, label) => action(label));
+    expect(repairSites.quickReply!.items.map((i) => i.action.label)).toEqual(["北廠（2 台）"]);
+
+    const cancel = action("不報修了");
+    expect(replies.askRepairDescription("北廠 A-01", cancel).quickReply!.items[0].action).toEqual(cancel);
+    expect(replies.repairDescriptionRequired(cancel).quickReply!.items[0].action).toEqual(cancel);
+    expect(replies.repairDescriptionInvalid("故障描述最多 500 個字", cancel).quickReply!.items[0].action).toEqual(cancel);
+  });
+});
+
+describe("收據（Flex）", () => {
+  it("預約收據列出日期、廠區、自走車、備註，附「我的預約」按鈕", () => {
+    const my = action("我的預約", "action=my-reservations");
+
+    const message = replies.reserved(DATE, lift(1, "A-01", "一號車"), site(), "早上 7 點到場", my);
+
+    expect(message.altText).toBe("預約成功：12/14（一） 北廠 A-01");
+    expect(texts(message.contents).map((t) => t.text)).toEqual([
+      "預約成功",
+      "日期",
+      "12/14（一）",
+      "廠區",
+      "北廠",
+      "自走車",
+      "A-01（一號車）",
+      "備註",
+      "早上 7 點到場",
+    ]);
+    expect(buttons(message.contents).map((b) => b.action)).toEqual([my]);
+  });
+
+  it("沒有備註的預約收據不列備註", () => {
+    const message = replies.reserved(DATE, lift(1, "A-01"), site(), "", action("我的預約"));
+
+    expect(texts(message.contents).map((t) => t.text)).not.toContain("備註");
+  });
+
+  it("報修收據列出日期、廠區、自走車、故障描述", () => {
+    const message = replies.repairReported("2026-12-13", lift(1, "A-01", "一號車"), site(), "煞車沒反應");
+
+    expect(message.altText).toBe("報修已送出：北廠 A-01");
+    expect(texts(message.contents).map((t) => t.text)).toEqual(
+      expect.arrayContaining(["報修已送出", "12/13（日）", "北廠", "A-01（一號車）", "故障描述", "煞車沒反應"]),
+    );
+  });
+});
+
+describe("我的預約（Flex 輪播）與取消確認", () => {
+  const item = (id: number, cancellable = true): MyReservation => ({
+    reservation: reservation(id, 1, 7, "王小明", `2026-12-${String(13 + (id % 14)).padStart(2, "0")}`),
+    lift: lift(1, "A-01", "一號車"),
+    site: site(),
+    cancellable,
+  });
+  const cancel = (i: MyReservation) => action("取消", `action=cancel&reservation=${i.reservation.id}`);
+
+  it("一筆一張；可取消的附「取消」按鈕，當天的不附", () => {
+    const [message] = replies.myReservations([item(1), item(2, false)], cancel);
+
+    expect(message.type === "flex" && message.contents.type).toBe("carousel");
+    const cards = (message as FlexMessage).contents as { contents: FlexBubble[] };
+    expect(cards.contents.map((c) => buttons(c).map((b) => b.action.label))).toEqual([["取消"], []]);
+  });
+
+  it("超過 12 筆時分成幾組輪播，每組不超過 12 張，大小在 50 KB 內", () => {
+    const messages = replies.myReservations(Array.from({ length: 14 }, (_, i) => item(i + 1)), cancel);
+
+    expect(messages).toHaveLength(2);
+    for (const m of messages) {
+      const contents = (m as FlexMessage).contents as { contents: FlexBubble[] };
+      expect(contents.contents.length).toBeLessThanOrEqual(LINE_LIMITS.carouselBubbles);
+      expect(jsonBytes(contents)).toBeLessThanOrEqual(LINE_LIMITS.carouselBytes);
+    }
+  });
+
+  it("「確定取消？」卡片列出日期和自走車，附「確認」和「算了」兩個按鈕", () => {
+    const confirm = action("確認", "action=cancel-confirm&reservation=1");
+    const keep = action("算了", "action=cancel-keep");
+
+    const message = replies.confirmCancel(item(1), confirm, keep);
+
+    expect(message.altText).toBe("確定取消 12/14（一） 北廠 A-01 的預約？");
+    expect(texts(message.contents).map((t) => t.text)).toEqual(expect.arrayContaining(["確定取消？", "北廠 A-01（一號車）"]));
+    expect(buttons(message.contents).map((b) => b.action)).toEqual([confirm, keep]);
+  });
+});
+
+describe("推播（Flex 通知卡）", () => {
+  const notified = { code: "A-01", name: "一號車", siteName: "北廠" };
+
+  it("改派寫出「原車號 → 新車號」", () => {
+    const message = replies.reassigned(DATE, notified, { code: "B-02", name: "南廠二號", siteName: "南廠" });
+
+    expect(message.altText).toBe("管理者已改派你 12/14（一） 的預約：北廠 A-01 → 南廠 B-02");
+    expect(texts(message.contents).map((t) => t.text)).toContain("北廠 A-01 → 南廠 B-02");
+  });
+
+  it("帳號啟用有平台網址時附「開啟平台」按鈕，沒有時不附", () => {
+    expect(buttons(replies.activated("https://lift.example.com/").contents).map((b) => b.action)).toEqual([
+      { type: "uri", label: "開啟平台", uri: "https://lift.example.com/" },
+    ]);
+    expect(buttons(replies.activated(null).contents)).toEqual([]);
+  });
+});
+
+describe("替代文字（altText）", () => {
+  it("每則 Flex 訊息都有可讀的替代文字，且在 1500 字內", () => {
+    const l = lift(1, "A-01", "一號車");
+    const my = action("我的預約");
+    const flexMessages: LineMessage[] = [
+      replies.dayCards(DATE, [day(l)], 7, book),
+      replies.repairPickLift([day(l)], {}, () => action("報修這台")),
+      replies.reserved(DATE, l, site(), "", my),
+      replies.repairReported(DATE, l, site(), "壞".repeat(500)),
+      ...replies.myReservations(
+        [{ reservation: reservation(1, 1, 7, "王小明"), lift: l, site: site(), cancellable: true }],
+        () => action("取消"),
+      ),
+      replies.confirmCancel({ reservation: reservation(1, 1, 7, "王小明"), lift: l, site: site(), cancellable: true }, my, my),
+      replies.cancelledByLift({ code: "A-01", name: "一號車", siteName: "北廠" }, "maintenance", [DATE]),
+      replies.cancelledByManager(DATE, { code: "A-01", name: "一號車", siteName: "北廠" }),
+      replies.reassigned(DATE, { code: "A-01", name: "一號車", siteName: "北廠" }, { code: "A-02", name: "二號車", siteName: "北廠" }),
+      replies.activated(null),
+    ];
+
+    for (const m of flexMessages) {
+      expect(m.type).toBe("flex");
+      const alt = (m as FlexMessage).altText;
+      expect(alt.trim().length).toBeGreaterThan(0);
+      expect([...alt].length).toBeLessThanOrEqual(LINE_LIMITS.altText);
+    }
+  });
+});
+
+describe("報修選車（Flex）", () => {
+  it("一張泡泡列出全部的車，各附「報修這台」；維修中紅、已有人報修黃；30 台時大小在上限內", () => {
+    const days = Array.from({ length: 30 }, (_, i) => day({ ...lift(i + 1, `A-${i}`, "名".repeat(255)), status: i === 0 ? "maintenance" : "available" }));
+
+    const message = replies.repairPickLift(days, { 2: 1 }, (d) => action("報修這台", `action=repair-lift&lift=${d.lift.id}`));
+
+    const rows = rowsOf(message);
+    expect(rows).toHaveLength(30);
+    expect(texts(rows[0]).map((t) => [t.text, t.color])).toEqual(expect.arrayContaining([["維修中", COLOR.danger]]));
+    expect(texts(rows[1]).map((t) => [t.text, t.color])).toEqual(expect.arrayContaining([["已有人報修", COLOR.warn]]));
+    expect(rows.every((r) => buttons(r).length === 1)).toBe(true);
+    expect(jsonBytes(message.contents)).toBeLessThanOrEqual(LINE_LIMITS.bubbleBytes);
+  });
+});
