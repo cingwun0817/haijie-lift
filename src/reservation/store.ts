@@ -9,6 +9,8 @@ import type {
   Lift,
   LiftStatus,
   RegistrationDraft,
+  RepairReport,
+  RepairStatus,
   Reservation,
   Site,
   SiteStatus,
@@ -26,6 +28,10 @@ export type NewUser = Omit<User, "id" | "phone" | "trade"> & Partial<Pick<User, 
 export type UserPatch = Partial<Pick<User, "name" | "note" | "status" | "role" | "phone" | "trade">>;
 
 export type NewReservation = Omit<Reservation, "id" | "status" | "cancelledAt" | "cancelledBy">;
+
+export type NewRepairReport = Pick<RepairReport, "liftId" | "siteId" | "reporterId" | "description" | "createdAt">;
+
+export type RepairFilter = { status?: RepairStatus; siteId?: number };
 
 export type NewAuditEntry = {
   occurredAt: Date;
@@ -147,6 +153,20 @@ export interface Store {
      * 在交易中呼叫時鎖住這些預約直到交易結束，其他交易不能同時取消它們。
      */
     lockActiveForUser(userId: number, from: string): Promise<Reservation[]>;
+  };
+
+  repairReports: {
+    /** 建立一筆待處理的報修 */
+    insert(report: NewRepairReport): Promise<RepairReport>;
+    /** 找不到時回傳 null */
+    findById(id: number): Promise<RepairReport | null>;
+    /**
+     * 把待處理的報修標記為已處理，記下處理說明、時間和操作者。
+     * 回傳處理後的報修；找不到或已經處理過時回傳 null，不做任何修改。
+     */
+    resolve(id: number, resolution: { at: Date; by: Actor; resolution: string }): Promise<RepairReport | null>;
+    /** 依狀態、報修當時的廠區篩選；依報修時間由新到舊，同時間依 id 由大到小 */
+    list(filter?: RepairFilter): Promise<RepairReport[]>;
   };
 
   auditLog: {

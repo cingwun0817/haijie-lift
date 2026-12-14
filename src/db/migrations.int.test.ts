@@ -106,3 +106,33 @@ describe("migration 0008_sites", () => {
     expect(reservation.siteId).toBe(sites[0].id);
   });
 });
+
+describe("migration 0009_repair_reports", () => {
+  beforeEach(async () => {
+    await migrateUntil("0008_sites");
+  });
+
+  afterAll(async () => {
+    await migrate(db.pool);
+    await db.reset();
+  });
+
+  it("在已有資料的資料庫上新增報修資料表，既有資料不變；報修要對得上自走車、廠區和報修人", async () => {
+    await db.pool.query(`INSERT INTO sites (id, name) VALUES (1, '北廠')`);
+    await db.pool.query(`INSERT INTO lifts (id, site_id, code, name, note) VALUES (1, 1, 'A-01', '一號車', '')`);
+    await db.pool.query(
+      `INSERT INTO users (id, line_user_id, name, status, note, created_at) VALUES (1, 'U1', '王小明', 'active', '', NOW(3))`,
+    );
+
+    await migrate(db.pool);
+
+    const store = createMariaDbStore(db.pool);
+    expect((await store.lifts.list()).map((l) => [l.code, l.status])).toEqual([["A-01", "available"]]);
+    const at = new Date("2026-12-13T01:00:00.000Z");
+    const report = await store.repairReports.insert({ liftId: 1, siteId: 1, reporterId: 1, description: "異音", createdAt: at });
+    expect(await store.repairReports.list()).toEqual([report]);
+    await expect(
+      store.repairReports.insert({ liftId: 999, siteId: 1, reporterId: 1, description: "不存在的車", createdAt: at }),
+    ).rejects.toMatchObject({ code: "ER_NO_REFERENCED_ROW_2" });
+  });
+});

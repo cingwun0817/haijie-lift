@@ -22,6 +22,10 @@ import {
   type Notification,
   type MyReservation,
   type RegistrationDraft,
+  REPAIR_TEXT_MAX_LENGTH,
+  type RepairReport,
+  type RepairReportView,
+  type RepairStatus,
   type Reservation,
   type ReservationView,
   type Role,
@@ -113,6 +117,14 @@ function userHasReservation(date: string, label: string | null, sameLift = false
   const which = label ? `自走車 ${label}` : "一台自走車";
   const prefix = `你在 ${formatDateLabel(date)}已經預約了${which}`;
   return { code: "user_has_reservation", message: sameLift ? prefix : `${prefix}，一天只能預約一台` };
+}
+
+function repairNotFound(): RuleError {
+  return { code: "repair_not_found", message: "找不到這筆報修" };
+}
+
+function repairAlreadyResolved(): RuleError {
+  return { code: "repair_already_resolved", message: "這筆報修已經處理過了" };
 }
 
 function reservationNotActive(): RuleError {
@@ -256,6 +268,11 @@ export function liftStatusNotifications(
     dates,
   }));
 }
+
+/** 使用者報修：選好的自走車和故障描述 */
+export type ReportRepairInput = { liftId: number; description: string };
+/** 管理者處理報修：處理說明（選填） */
+export type ResolveRepairInput = { resolution: string };
 
 export type SiteInput = { name: string };
 
@@ -995,6 +1012,132 @@ export function createReservationRules(store: Store) {
     },
   };
 
+  const repairCommands = {
+    /**
+     * 已啟用的使用者回報某台自走車故障；故障描述必填。待啟用、已停用的人不能報修，已除役的車也不能報修。
+     * 報修不會改變自走車的狀態（不會設成維修中，也不會取消預約），只記下報修當時的廠區並寫入操作紀錄。
+     */
+    async reportRepair(ctx: CommandContext, input: ReportRepairInput): Promise<CommandResult<RepairReport>> {
+      if (ctx.actor.type !== "user") return fail(forbidden("只有使用者可以報修"));
+      const userId = ctx.actor.userId;
+      const description = input.description.trim();
+      if (!description) return fail(invalid("故障描述不能空白"));
+      if ([...description].length > REPAIR_TEXT_MAX_LENGTH) {
+        return fail(invalid(`故障描述最多 ${REPAIR_TEXT_MAX_LENGTH} 個字`));
+      }
+      const op = await resolveOperator(ctx);
+      if ("code" in op) return fail(op);
+      const user = await store.users.findById(userId);
+      if (!user) return fail(userNotFound());
+      if (user.status === "pending") {
+        return fail({ code: "user_not_active", message: "尚未啟用，請等管理者啟用後再報修" });
+      }
+      if (user.status === "disabled") {
+        return fail({ code: "user_not_active", message: "你的帳號已停用，如有需要請聯絡管理者" });
+      }
+      const outcome = await store.transaction(async (tx): Promise<RepairReport | RuleError> => {
+        const lift = await tx.lifts.findById(input.liftId);
+        if (!lift) return liftNotFound();
+        const site = await tx.sites.findById(lift.siteId);
+        if (lift.status === "retired") {
+          return { code: "lift_retired", message: `自走車 ${labelOf(lift, site)} 已除役，不能報修` };
+        }
+        const report = await tx.repairReports.insert({
+          liftId: lift.id,
+          siteId: lift.siteId,
+          reporterId: userId,
+          description,
+          createdAt: ctx.now,
+        });
+        await tx.auditLog.append({
+          occurredAt: ctx.now,
+          ...auditActor(op),
+          action: "repair.reported",
+          target: { type: "repair", id: report.id },
+          summary: {
+            liftId: lift.id,
+            liftCode: lift.code,
+            siteId: lift.siteId,
+            siteName: site?.name ?? "",
+            userId,
+            userName: user.name,
+            description,
+          },
+        });
+        return report;
+      });
+      if ("code" in outcome) return fail(outcome);
+      return { ok: true, value: outcome, notifications: [] };
+    },
+
+    /**
+     * 管理者把待處理的報修標記為已處理，可以填處理說明。不推播給報修的人，也不改變自走車的狀態。
+     */
+    async resolveRepair(ctx: CommandContext, repairId: number, input: ResolveRepairInput): Promise<CommandResult<RepairReport>> {
+      const op = await authorize(ctx, "platform.manage");
+      if ("code" in op) return fail(op);
+      const resolution = input.resolution.trim();
+      if ([...resolution].length > REPAIR_TEXT_MAX_LENGTH) {
+        return fail(invalid(`處理說明最多 ${REPAIR_TEXT_MAX_LENGTH} 個字`));
+      }
+      // 報修的內容建立後不會改變，可以在交易外先讀；狀態的並發由 resolve 的條件把關
+      const before = await store.repairReports.findById(repairId);
+      if (!before) return fail(repairNotFound());
+      if (before.status !== "open") return fail(repairAlreadyResolved());
+      const [lift, site] = await Promise.all([store.lifts.findById(before.liftId), store.sites.findById(before.siteId)]);
+      const resolved = await store.transaction(async (tx) => {
+        const after = await tx.repairReports.resolve(repairId, { at: ctx.now, by: ctx.actor, resolution });
+        if (!after) return null;
+        await tx.auditLog.append({
+          occurredAt: ctx.now,
+          ...auditActor(op),
+          action: "repair.resolved",
+          target: { type: "repair", id: repairId },
+          summary: {
+            liftId: after.liftId,
+            liftCode: lift?.code ?? "",
+            siteId: after.siteId,
+            siteName: site?.name ?? "",
+            before: before.status,
+            after: after.status,
+            resolution,
+          },
+        });
+        return after;
+      });
+      if (!resolved) return fail(repairAlreadyResolved());
+      return { ok: true, value: resolved, notifications: [] };
+    },
+  };
+
+  /** 報修清單：附上自走車、報修當時的廠區、報修人和處理人目前的名字 */
+  async function repairViews(reports: RepairReport[]): Promise<RepairReportView[]> {
+    if (reports.length === 0) return [];
+    const [lifts, sites, users] = await Promise.all([store.lifts.list(), store.sites.list(), store.users.list()]);
+    const liftsById = new Map(lifts.map((l) => [l.id, l]));
+    const sitesById = new Map(sites.map((s) => [s.id, s]));
+    const usersById = new Map(users.map((u) => [u.id, u]));
+    const nameOf = (actor: Actor | null): string | null => {
+      if (!actor) return null;
+      if (actor.type === "admin") return ACTOR_ROLE_LABEL.system_admin;
+      return usersById.get(actor.userId)?.name ?? "";
+    };
+    return reports.flatMap((report) => {
+      const lift = liftsById.get(report.liftId);
+      const site = sitesById.get(report.siteId);
+      if (!lift || !site) return [];
+      return [
+        {
+          ...report,
+          lift,
+          site,
+          reporterName: usersById.get(report.reporterId)?.name ?? "",
+          resolverName: nameOf(report.resolvedBy),
+        },
+      ];
+    });
+  }
+
   /** 同一天這台車或這個人已有有效預約時，回傳說明原因的錯誤 */
   async function describeConflict(date: string, lift: Lift, userId: number): Promise<RuleError | null> {
     const sameDay = await store.reservations.listActive({ from: date, to: date });
@@ -1172,6 +1315,23 @@ export function createReservationRules(store: Store) {
       return store.lifts.findById(id);
     },
 
+    /** 報修清單：可以依狀態、報修當時的廠區篩選；依報修時間由新到舊 */
+    async listRepairs(filter: { status?: RepairStatus; siteId?: number } = {}): Promise<RepairReportView[]> {
+      return repairViews(await store.repairReports.list(filter));
+    },
+
+    /** 待處理報修的件數（導覽列顯示） */
+    async countOpenRepairs(): Promise<number> {
+      return (await store.repairReports.list({ status: "open" })).length;
+    },
+
+    /** 每台有待處理報修的自走車的待處理件數（只列出有報修的車）；車況表和 LINE 車況卡片用來標示 */
+    async openRepairCounts(): Promise<Record<number, number>> {
+      const counts: Record<number, number> = {};
+      for (const r of await store.repairReports.list({ status: "open" })) counts[r.liftId] = (counts[r.liftId] ?? 0) + 1;
+      return counts;
+    },
+
     async listAuditLog(): Promise<AuditEntry[]> {
       return store.auditLog.list();
     },
@@ -1188,7 +1348,7 @@ export function createReservationRules(store: Store) {
     },
   };
 
-  return { commands: { ...siteCommands, ...commands, ...userCommands, ...adminUserCommands, ...reservationCommands, ...cancelCommands }, queries };
+  return { commands: { ...siteCommands, ...commands, ...userCommands, ...adminUserCommands, ...reservationCommands, ...cancelCommands, ...repairCommands }, queries };
 }
 
 export type ReservationRules = ReturnType<typeof createReservationRules>;

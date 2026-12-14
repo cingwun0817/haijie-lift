@@ -1,5 +1,5 @@
 import { UniqueViolationError, type Admin, type Store } from "./store";
-import type { AuditEntry, Lift, RegistrationDraft, Reservation, Site, User } from "./types";
+import type { AuditEntry, Lift, RegistrationDraft, RepairReport, Reservation, Site, User } from "./types";
 
 type State = {
   sites: Site[];
@@ -7,9 +7,10 @@ type State = {
   users: User[];
   registrationDrafts: RegistrationDraft[];
   reservations: Reservation[];
+  repairReports: RepairReport[];
   auditLog: AuditEntry[];
   admins: Admin[];
-  nextId: { site: number; lift: number; user: number; reservation: number; audit: number; admin: number };
+  nextId: { site: number; lift: number; user: number; reservation: number; repair: number; audit: number; admin: number };
 };
 
 /** 依日期、再依 id 排序 */
@@ -34,9 +35,10 @@ export function createMemoryStore(): Store {
     users: [],
     registrationDrafts: [],
     reservations: [],
+    repairReports: [],
     auditLog: [],
     admins: [],
-    nextId: { site: 1, lift: 1, user: 1, reservation: 1, audit: 1, admin: 1 },
+    nextId: { site: 1, lift: 1, user: 1, reservation: 1, repair: 1, audit: 1, admin: 1 },
   };
 
   // 交易以快照實作；為了不讓一個交易的撤回蓋掉別人的寫入，
@@ -218,6 +220,37 @@ export function createMemoryStore(): Store {
       },
     },
 
+    repairReports: {
+      async insert(input) {
+        const report: RepairReport = structuredClone({
+          id: state.nextId.repair++,
+          ...input,
+          status: "open",
+          resolution: "",
+          resolvedAt: null,
+          resolvedBy: null,
+        });
+        state.repairReports.push(report);
+        return structuredClone(report);
+      },
+      async findById(id) {
+        const report = state.repairReports.find((r) => r.id === id);
+        return report ? structuredClone(report) : null;
+      },
+      async resolve(id, { at, by, resolution }) {
+        const report = state.repairReports.find((r) => r.id === id && r.status === "open");
+        if (!report) return null;
+        Object.assign(report, structuredClone({ status: "resolved", resolution, resolvedAt: at, resolvedBy: by }));
+        return structuredClone(report);
+      },
+      async list(filter = {}) {
+        return state.repairReports
+          .filter((r) => (filter.status === undefined || r.status === filter.status) && (filter.siteId === undefined || r.siteId === filter.siteId))
+          .map((r) => structuredClone(r))
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id - a.id);
+      },
+    },
+
     auditLog: {
       async append(input) {
         const entry: AuditEntry = structuredClone({ id: state.nextId.audit++, ...input });
@@ -272,6 +305,7 @@ export function createMemoryStore(): Store {
     users: locked(inTx.users),
     registrationDrafts: locked(inTx.registrationDrafts),
     reservations: locked(inTx.reservations),
+    repairReports: locked(inTx.repairReports),
     auditLog: locked(inTx.auditLog),
     admins: locked(inTx.admins),
   };

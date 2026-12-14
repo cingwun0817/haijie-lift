@@ -481,6 +481,78 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
       });
     });
 
+    describe("報修", () => {
+      let siteId: number, liftId: number, userId: number;
+      const at = new Date("2026-12-13T01:00:00.000Z");
+      const later = new Date("2026-12-13T02:00:00.000Z");
+
+      beforeEach(async () => {
+        siteId = (await store.sites.insert({ name: "北廠", status: "active" })).id;
+        liftId = (await store.lifts.insert({ siteId, code: "A-01", name: "一號車", note: "", status: "available" })).id;
+        userId = (await store.users.insert({ lineUserId: "U1", name: "王小明", status: "active", role: "user", note: "", createdAt: at })).id;
+      });
+
+      it("新增的報修是待處理，可以用 id 找到", async () => {
+        const report = await store.repairReports.insert({ liftId, siteId, reporterId: userId, description: "煞車沒反應", createdAt: at });
+
+        const expected = {
+          id: report.id,
+          liftId,
+          siteId,
+          reporterId: userId,
+          description: "煞車沒反應",
+          status: "open",
+          createdAt: at,
+          resolution: "",
+          resolvedAt: null,
+          resolvedBy: null,
+        };
+        expect(report).toEqual(expected);
+        expect(await store.repairReports.findById(report.id)).toEqual(expected);
+        expect(await store.repairReports.findById(report.id + 1000)).toBeNull();
+      });
+
+      it("標記為已處理時記下處理說明、時間和操作者；已經處理過或找不到時回傳 null，不做任何修改", async () => {
+        const report = await store.repairReports.insert({ liftId, siteId, reporterId: userId, description: "異音", createdAt: at });
+
+        const resolved = await store.repairReports.resolve(report.id, { at: later, by: { type: "admin", adminId: 1 }, resolution: "已上油" });
+
+        expect(resolved).toEqual({ ...report, status: "resolved", resolution: "已上油", resolvedAt: later, resolvedBy: { type: "admin", adminId: 1 } });
+        expect(await store.repairReports.resolve(report.id, { at: later, by: { type: "user", userId }, resolution: "x" })).toBeNull();
+        expect(await store.repairReports.findById(report.id)).toEqual(resolved);
+        expect(await store.repairReports.resolve(report.id + 1000, { at: later, by: { type: "user", userId }, resolution: "" })).toBeNull();
+      });
+
+      it("列表依報修時間由新到舊、同時間依 id 由大到小；可以依狀態和廠區篩選", async () => {
+        const south = (await store.sites.insert({ name: "南廠", status: "active" })).id;
+        const s01 = (await store.lifts.insert({ siteId: south, code: "S-01", name: "南廠車", note: "", status: "available" })).id;
+        const r1 = await store.repairReports.insert({ liftId, siteId, reporterId: userId, description: "1", createdAt: at });
+        const r2 = await store.repairReports.insert({ liftId, siteId, reporterId: userId, description: "2", createdAt: at });
+        const r3 = await store.repairReports.insert({ liftId: s01, siteId: south, reporterId: userId, description: "3", createdAt: later });
+        await store.repairReports.resolve(r1.id, { at: later, by: { type: "user", userId }, resolution: "" });
+
+        expect((await store.repairReports.list()).map((r) => r.id)).toEqual([r3.id, r2.id, r1.id]);
+        expect((await store.repairReports.list({ status: "open" })).map((r) => r.id)).toEqual([r3.id, r2.id]);
+        expect((await store.repairReports.list({ siteId })).map((r) => r.id)).toEqual([r2.id, r1.id]);
+        expect((await store.repairReports.list({ status: "resolved", siteId })).map((r) => r.id)).toEqual([r1.id]);
+        expect(await store.repairReports.list({ status: "resolved", siteId: south })).toEqual([]);
+      });
+
+      it("交易丟出錯誤時，報修的新增和處理都撤回", async () => {
+        const report = await store.repairReports.insert({ liftId, siteId, reporterId: userId, description: "異音", createdAt: at });
+
+        await expect(
+          store.transaction(async (tx) => {
+            await tx.repairReports.insert({ liftId, siteId, reporterId: userId, description: "另一筆", createdAt: at });
+            await tx.repairReports.resolve(report.id, { at: later, by: { type: "user", userId }, resolution: "" });
+            throw new Error("boom");
+          }),
+        ).rejects.toThrow("boom");
+
+        expect(await store.repairReports.list()).toEqual([report]);
+      });
+    });
+
     describe("操作紀錄", () => {
       it("寫入的內容原樣讀回，依時間由新到舊排列", async () => {
         const older = await store.auditLog.append({

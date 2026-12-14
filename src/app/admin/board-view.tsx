@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarOutlined, CarOutlined, EnvironmentOutlined, ToolOutlined } from "@ant-design/icons";
+import { CalendarOutlined, CarOutlined, EnvironmentOutlined, ToolOutlined, WarningOutlined } from "@ant-design/icons";
 import {
   Button,
   Card,
@@ -22,6 +22,9 @@ import { useTransition } from "react";
 import { formatDateLabel, formatMonthDay, weekdayOf } from "@/lib/taipei-time";
 import { LIFT_STATUS_LABEL, liftLabel, type LiftDayState } from "@/reservation/types";
 
+/** 有待處理報修的車，在車況表上的標示 */
+const REPAIR_REPORTED_LABEL = "已有人報修";
+
 type LiftSummary = { id: number; code: string; name: string; siteId: number; siteName: string };
 type SiteSummary = { id: number; name: string };
 type Cell = {
@@ -32,7 +35,8 @@ type Cell = {
   userPhone: string | null;
   userTrade: string | null;
 };
-type Row = { lift: LiftSummary; cells: Cell[] };
+/** openRepairs：這台車的待處理報修件數 */
+type Row = { lift: LiftSummary; openRepairs: number; cells: Cell[] };
 
 export type BoardData = { dates: string[]; rows: Row[] };
 
@@ -229,6 +233,15 @@ export function BoardView({
             <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
               {row.lift.name}
             </Typography.Text>
+            {row.openRepairs > 0 && (
+              <Link href={`/admin/repairs?site=${row.lift.siteId}`} style={{ width: "fit-content" }}>
+                <Tooltip title={`待處理報修 ${row.openRepairs} 件`}>
+                  <Tag icon={<WarningOutlined />} color="red" variant="filled" style={{ marginInlineEnd: 0, marginTop: 2, fontSize: 11 }}>
+                    {REPAIR_REPORTED_LABEL}
+                  </Tag>
+                </Tooltip>
+              </Link>
+            )}
           </Flex>
         ),
     },
@@ -302,6 +315,12 @@ export function BoardView({
           <Flex align="center" gap={6}>
             <span style={{ color: "#cbd5e1" }}>·</span>
             {LIFT_STATUS_LABEL.available}
+          </Flex>
+          <Flex align="center" gap={6}>
+            <Tag icon={<WarningOutlined />} color="red" variant="filled" style={{ marginInlineEnd: 0 }}>
+              {REPAIR_REPORTED_LABEL}
+            </Tag>
+            有待處理報修（仍可預約）
           </Flex>
         </Flex>
         <Table<TableRow>

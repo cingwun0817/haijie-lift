@@ -1,8 +1,9 @@
-import { formatDateLabel } from "@/lib/taipei-time";
+import { formatDateLabel, taipeiDate } from "@/lib/taipei-time";
 import { checkUserReservableDate, missingProfileField, reservationWindow, type ReservationRules } from "@/reservation/rules";
 import { isTrade, liftLabel, TRADE_LABEL, TRADES, type LiftDay, type Notification, type RegistrationDraft, type Site, type Trade, type User } from "@/reservation/types";
 import type { LineClient, LineMessage, PostbackAction } from "./client";
 import type { MessageEvent, PostbackEvent, WebhookBody, WebhookEvent } from "./events";
+import { createMemoryRepairDrafts, type RepairDrafts } from "./repair-drafts";
 import { replies } from "./replies";
 import { verifySignature } from "./signature";
 
@@ -12,10 +13,12 @@ export type LineAdapterDeps = {
   channelSecret: string;
   /** 現在時間；預約規則模組不讀系統時鐘，由這裡傳入 */
   now: () => Date;
+  /** 報修進行到一半的狀態；省略時用這個轉接層自己的記憶體 */
+  repairDrafts?: RepairDrafts;
 };
 
-/** 圖文選單的 postback data（action=reserve、action=my-reservations） */
-export const MENU_ACTIONS = { reserve: "reserve", myReservations: "my-reservations" } as const;
+/** 圖文選單的 postback data（action=reserve、action=my-reservations、action=repair） */
+export const MENU_ACTIONS = { reserve: "reserve", myReservations: "my-reservations", repair: "repair" } as const;
 
 export type MenuAction = (typeof MENU_ACTIONS)[keyof typeof MENU_ACTIONS];
 
@@ -28,6 +31,10 @@ const SITE_ACTION = "site";
 const BOOK_ACTION = "book";
 const CANCEL_ACTION = "cancel";
 const TRADE_ACTION = "trade";
+/** 報修：選廠區、選車、不報修了 */
+const REPAIR_SITE_ACTION = "repair-site";
+const REPAIR_LIFT_ACTION = "repair-lift";
+const REPAIR_CANCEL_ACTION = "repair-cancel";
 
 function tradeActions(): PostbackAction[] {
   return TRADES.map((trade) => ({
@@ -83,6 +90,31 @@ function bookAction(liftId: number, label: string, date: string): PostbackAction
   };
 }
 
+function repairSiteAction(site: Site, label: string): PostbackAction {
+  return {
+    type: "postback",
+    label,
+    data: new URLSearchParams({ action: REPAIR_SITE_ACTION, site: String(site.id) }).toString(),
+    displayText: `報修：${site.name}`,
+  };
+}
+
+function repairLiftAction(liftId: number, label: string): PostbackAction {
+  return {
+    type: "postback",
+    label: "報修這台",
+    data: new URLSearchParams({ action: REPAIR_LIFT_ACTION, lift: String(liftId) }).toString(),
+    displayText: `報修 ${label}`,
+  };
+}
+
+const REPAIR_CANCEL: PostbackAction = {
+  type: "postback",
+  label: "不報修了",
+  data: new URLSearchParams({ action: REPAIR_CANCEL_ACTION }).toString(),
+  displayText: "不報修了",
+};
+
 /** 依廠區分組；保留車況的順序（依廠區名稱、再依編號） */
 function groupBySite(days: LiftDay[]): { site: Site; days: LiftDay[] }[] {
   const groups = new Map<number, { site: Site; days: LiftDay[] }>();
@@ -108,7 +140,13 @@ function notificationMessages(notification: Notification): LineMessage[] {
  * 再把結果轉成回覆訊息；也負責把規則模組產生的通知轉成推播。
  * 使用者自己的操作一律用回覆訊息，只有通知才用推播。
  */
-export function createLineAdapter({ rules, client, channelSecret, now }: LineAdapterDeps) {
+export function createLineAdapter({
+  rules,
+  client,
+  channelSecret,
+  now,
+  repairDrafts = createMemoryRepairDrafts(),
+}: LineAdapterDeps) {
   /** 首次加入還沒填完時，請他填下一項：沒有草稿問名字，沒有電話問電話，否則問工種 */
   function askRegistrationStep(draft: RegistrationDraft | null): LineMessage[] {
     if (!draft) return [replies.askNameAgain()];
@@ -202,7 +240,53 @@ export function createLineAdapter({ rules, client, channelSecret, now }: LineAda
       return trade ? fillProfile(user, { trade }) : askMissingProfile(missing);
     }
     if (user.status === "pending") return [replies.stillPending(user)];
+    // 報修選好車之後，這則文字訊息就是故障描述
+    if (repairDrafts.get(lineUserId, now())) return onRepairDescription(user, lineUserId, text);
     return [replies.useMenu()];
+  }
+
+  /** 「報修」：先選廠區（只列出有未除役自走車的廠區） */
+  async function onRepair(): Promise<LineMessage[]> {
+    const groups = groupBySite(await rules.queries.dayStatus(taipeiDate(now())));
+    if (groups.length === 0) return [replies.noLiftsToRepair()];
+    return [replies.repairPickSite(groups.map(({ site, days }) => ({ site, lifts: days.length })), repairSiteAction)];
+  }
+
+  /** 選好廠區：列出這個廠區每台未除役的自走車，各附一個「報修這台」按鈕 */
+  async function onRepairSite(params: URLSearchParams): Promise<LineMessage[]> {
+    const siteId = idParam(params, "site");
+    const [days, openRepairs] = await Promise.all([
+      siteId === null ? Promise.resolve([]) : rules.queries.dayStatus(taipeiDate(now()), { siteId }),
+      rules.queries.openRepairCounts(),
+    ]);
+    if (days.length === 0) return [replies.noLiftsToRepairAtSite()];
+    return replies.repairPickLift(days, openRepairs, (day) => repairLiftAction(day.lift.id, liftLabel(day.site.name, day.lift.code)));
+  }
+
+  /** 選好車：記下這台車，請他輸入故障描述 */
+  async function onRepairLift(lineUserId: string, params: URLSearchParams): Promise<LineMessage[]> {
+    const liftId = idParam(params, "lift");
+    const lift = liftId === null ? null : await rules.queries.findLift(liftId);
+    if (!lift || lift.status === "retired") return [replies.repairLiftGone()];
+    const site = await rules.queries.findSite(lift.siteId);
+    repairDrafts.set(lineUserId, lift.id, now());
+    return [replies.askRepairDescription(liftLabel(site?.name ?? "", lift.code), REPAIR_CANCEL)];
+  }
+
+  /** 收到故障描述：建立報修並回覆確認；描述不合格時請他重新輸入 */
+  async function onRepairDescription(user: User, lineUserId: string, text: string | null): Promise<LineMessage[]> {
+    const draft = repairDrafts.get(lineUserId, now());
+    if (!draft) return [replies.useMenu()];
+    if (text === null || !text.trim()) return replies.repairDescriptionRequired(REPAIR_CANCEL);
+    const result = await rules.commands.reportRepair(asUser(user), { liftId: draft.liftId, description: text });
+    if (!result.ok) {
+      if (result.error.code === "invalid_input") return replies.repairDescriptionInvalid(result.error.message, REPAIR_CANCEL);
+      repairDrafts.delete(lineUserId);
+      return [replies.repairFailed(result.error.message)];
+    }
+    repairDrafts.delete(lineUserId);
+    const [lift, site] = await Promise.all([rules.queries.findLift(result.value.liftId), rules.queries.findSite(result.value.siteId)]);
+    return lift && site ? [replies.repairReported(lift, site, result.value.description)] : [];
   }
 
   /** 選的日期不能預約時（例如隔天才按舊的日期選擇器）：說明原因，再給一個新的日期選擇器 */
@@ -239,9 +323,18 @@ export function createLineAdapter({ rules, client, channelSecret, now }: LineAda
     const bad = checkDate(date);
     if (bad) return bad;
     const siteId = idParam(params, "site");
-    const days = siteId === null ? [] : await rules.queries.dayStatus(date, { siteId });
+    const [days, openRepairs] = await Promise.all([
+      siteId === null ? Promise.resolve([]) : rules.queries.dayStatus(date, { siteId }),
+      rules.queries.openRepairCounts(),
+    ]);
     if (days.length === 0) return [replies.noLiftsAtSite()];
-    return replies.dayCards(date, days, user.id, (day) => bookAction(day.lift.id, liftLabel(day.site.name, day.lift.code), date));
+    return replies.dayCards(
+      date,
+      days,
+      user.id,
+      (day) => bookAction(day.lift.id, liftLabel(day.site.name, day.lift.code), date),
+      openRepairs,
+    );
   }
 
   /** 以這位使用者為操作者、現在時間的指令情境 */
@@ -298,6 +391,8 @@ export function createLineAdapter({ rules, client, channelSecret, now }: LineAda
     if (action === TRADE_ACTION) return [replies.tradeAlreadySet()];
     // 待啟用的使用者點選單任何功能，都回覆「尚未啟用」
     if (user.status === "pending") return [replies.notActivated()];
+    // 報修選好車之後改點別的功能：放棄這次報修，之後的文字不會被當成故障描述
+    repairDrafts.delete(lineUserId);
     switch (action) {
       case MENU_ACTIONS.reserve:
         return onReserve(event.postback.params?.date);
@@ -309,6 +404,14 @@ export function createLineAdapter({ rules, client, channelSecret, now }: LineAda
         return onMyReservations(user);
       case CANCEL_ACTION:
         return onCancel(user, params);
+      case MENU_ACTIONS.repair:
+        return onRepair();
+      case REPAIR_SITE_ACTION:
+        return onRepairSite(params);
+      case REPAIR_LIFT_ACTION:
+        return onRepairLift(lineUserId, params);
+      case REPAIR_CANCEL_ACTION:
+        return [replies.repairCancelled()];
       default:
         return [replies.comingSoon()];
     }

@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarOutlined, CarOutlined, DownOutlined, EnvironmentOutlined, LogoutOutlined, MenuOutlined, MessageOutlined, TeamOutlined } from "@ant-design/icons";
+import { CalendarOutlined, CarOutlined, DownOutlined, EnvironmentOutlined, LogoutOutlined, MenuOutlined, MessageOutlined, TeamOutlined, ToolOutlined } from "@ant-design/icons";
 import { Avatar, Badge, Button, Drawer, Dropdown, Flex, Grid, Layout, Menu, Tag, Tooltip, Typography, theme } from "antd";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -9,10 +9,26 @@ import { BrandMark } from "../brand-mark";
 import { SiteFooter } from "../site-footer";
 import { logoutAction } from "../session-actions";
 
-function navItems(pendingUsers: number, canManageSites: boolean) {
+function navItems(pendingUsers: number, openRepairs: number, canManageSites: boolean) {
   return [
     { key: "/admin", icon: <CalendarOutlined />, label: <Link href="/admin">車況表</Link> },
     { key: "/admin/lifts", icon: <CarOutlined />, label: <Link href="/admin/lifts">自走車</Link> },
+    {
+      key: "/admin/repairs",
+      icon: <ToolOutlined />,
+      label: (
+        <Link href="/admin/repairs">
+          <Flex align="center" justify="space-between">
+            <span>報修</span>
+            {openRepairs > 0 && (
+              <Tooltip title={`待處理報修 ${openRepairs} 件`} placement="right">
+                <Badge count={openRepairs} color="#dc2626" aria-label={`待處理報修 ${openRepairs} 件`} />
+              </Tooltip>
+            )}
+          </Flex>
+        </Link>
+      ),
+    },
     // 廠區清單只有最高管理者和系統管理員能維護
     ...(canManageSites
       ? [{ key: "/admin/sites", icon: <EnvironmentOutlined />, label: <Link href="/admin/sites">廠區</Link> }]
@@ -58,6 +74,7 @@ export function AdminShell({
   isDev,
   devMode,
   pendingUsers,
+  openRepairs,
   canManageSites,
   children,
 }: {
@@ -69,6 +86,8 @@ export function AdminShell({
   devMode: boolean;
   /** 導覽列顯示的待啟用人數 */
   pendingUsers: number;
+  /** 導覽列顯示的待處理報修件數 */
+  openRepairs: number;
   /** 最高管理者和系統管理員才看得到「廠區」 */
   canManageSites: boolean;
   children: React.ReactNode;
@@ -76,7 +95,7 @@ export function AdminShell({
   const pathname = usePathname();
   const { token } = theme.useToken();
   const [loggingOut, startLogout] = useTransition();
-  const items = navItems(pendingUsers, canManageSites);
+  const items = navItems(pendingUsers, openRepairs, canManageSites);
   // 首頁（/admin）只在完全相同時選取，其他頁面包含子路徑
   const selected = items
     .filter((item) => (item.key === "/admin" ? pathname === item.key : pathname.startsWith(item.key)))
@@ -125,8 +144,8 @@ export function AdminShell({
           <Flex align="center" justify="space-between" style={{ height: "100%" }}>
             <Flex align="center" gap={8}>
               {!isDesktop && (
-                // 導覽列收在抽屜裡時，選單按鈕上也要看得到待啟用人數
-                <Badge count={pendingUsers} size="small" color="#f59e0b" offset={[-4, 4]}>
+                // 導覽列收在抽屜裡時，選單按鈕上也要看得到待啟用人數和待處理報修件數
+                <Badge count={pendingUsers + openRepairs} size="small" color="#f59e0b" offset={[-4, 4]}>
                   <Button type="text" icon={<MenuOutlined />} aria-label="開啟選單" onClick={() => setDrawerOpen(true)} />
                 </Badge>
               )}

@@ -18,15 +18,17 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
   // 不認得的廠區一律當作「全部」
   const site = sites.find((s) => String(s.id) === rawSite);
   const filter = { siteId: site?.id };
-  const [board, available] = await Promise.all([
+  const [board, available, openRepairs] = await Promise.all([
     rules.queries.board(now, filter),
     rules.queries.dayStatus(date, filter).then((days) => days.filter((d) => d.state === "available")),
+    rules.queries.openRepairCounts(),
   ]);
   // 只把畫面用得到的欄位傳給瀏覽器
   const data: BoardData = {
     dates: board.dates,
     rows: board.rows.map(({ lift, site, cells }) => ({
       lift: { id: lift.id, code: lift.code, name: lift.name, siteId: site.id, siteName: site.name },
+      openRepairs: openRepairs[lift.id] ?? 0,
       cells: cells.map((c) => ({
         date: c.date,
         state: c.state,

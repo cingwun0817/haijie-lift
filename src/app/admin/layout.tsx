@@ -9,7 +9,8 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const viewer = await requireManager();
-  const counts = await app().rules.queries.countUsersByStatus();
+  const { rules } = app();
+  const [counts, openRepairs] = await Promise.all([rules.queries.countUsersByStatus(), rules.queries.countOpenRepairs()]);
   return (
     <AdminShell
       username={viewer.displayName}
@@ -17,6 +18,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       isDev={process.env.NODE_ENV !== "production"}
       devMode={devModeEnabled()}
       pendingUsers={counts.pending}
+      openRepairs={openRepairs}
       canManageSites={can(viewer.operator, "sites.manage")}
     >
       {children}
