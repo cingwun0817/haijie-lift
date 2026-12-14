@@ -1,10 +1,11 @@
-import type { Actor, ActorRole, AuditAction, AuditEntry, AuditTarget, Channel, DateRange, Lift, LiftStatus, Reservation, User } from "./types";
+import type { Actor, ActorRole, AuditAction, AuditEntry, AuditTarget, Channel, DateRange, Lift, LiftStatus, RegistrationDraft, Reservation, User } from "./types";
 
 export type NewLift = { code: string; name: string; note: string; status: LiftStatus };
 export type LiftPatch = Partial<Pick<Lift, "name" | "note" | "status">>;
 
-export type NewUser = Omit<User, "id">;
-export type UserPatch = Partial<Pick<User, "name" | "note" | "status" | "role">>;
+/** 電話和工種沒有給時存成 null */
+export type NewUser = Omit<User, "id" | "phone" | "trade"> & Partial<Pick<User, "phone" | "trade">>;
+export type UserPatch = Partial<Pick<User, "name" | "note" | "status" | "role" | "phone" | "trade">>;
 
 export type NewReservation = Omit<Reservation, "id" | "status" | "cancelledAt" | "cancelledBy">;
 
@@ -68,6 +69,15 @@ export interface Store {
     findByLineUserId(lineUserId: string): Promise<User | null>;
     /** 依 id 排序 */
     list(): Promise<User[]>;
+  };
+
+  registrationDrafts: {
+    /** 沒有這個 LINE user ID 的草稿時新增，有時整份覆寫 */
+    save(draft: RegistrationDraft): Promise<RegistrationDraft>;
+    /** 區分大小寫；找不到時回傳 null */
+    findByLineUserId(lineUserId: string): Promise<RegistrationDraft | null>;
+    /** 沒有草稿時不做任何事 */
+    delete(lineUserId: string): Promise<void>;
   };
 
   reservations: {

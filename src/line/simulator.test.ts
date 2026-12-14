@@ -17,6 +17,13 @@ beforeEach(() => {
   sim = createLineSimulator({ adapter: line, client, now: () => now });
 });
 
+/** 首次加入：回覆名字、電話，再按工種按鈕 */
+async function join(lineUserId: string, name: string) {
+  await sim.sendText(lineUserId, name);
+  await sim.sendText(lineUserId, "0912345678");
+  await sim.postback(lineUserId, { data: "action=trade&trade=partition", label: "隔間組裝" });
+}
+
 describe("LINE 模擬器", () => {
   it("新增的模擬使用者有一個 LINE user ID，可以列出", () => {
     const a = sim.addIdentity("測試甲");
@@ -31,13 +38,17 @@ describe("LINE 模擬器", () => {
     const { lineUserId } = sim.addIdentity("測試甲");
 
     await sim.follow(lineUserId);
-    await sim.sendText(lineUserId, "王小明");
+    await join(lineUserId, "王小明");
     await sim.tapMenu(lineUserId, "reserve");
 
     expect(sim.transcript(lineUserId).map((e) => [e.from, e.kind, e.text])).toEqual([
       ["user", "follow", "加入好友"],
       ["bot", "reply", expect.stringContaining("請回覆你的名字")],
       ["user", "text", "王小明"],
+      ["bot", "reply", expect.stringContaining("請回覆你的手機或電話號碼")],
+      ["user", "text", "0912345678"],
+      ["bot", "reply", "請選擇你的工種"],
+      ["user", "postback", "隔間組裝"],
       ["bot", "reply", expect.stringContaining("已送出，等管理者啟用")],
       ["user", "postback", "預約自走車"],
       ["bot", "reply", expect.stringContaining("尚未啟用")],
@@ -47,8 +58,8 @@ describe("LINE 模擬器", () => {
   it("推播出現在收件人的對話中，不會出現在別人的對話", async () => {
     const a = sim.addIdentity("測試甲");
     const b = sim.addIdentity("測試乙");
-    await sim.sendText(a.lineUserId, "王小明");
-    await sim.sendText(b.lineUserId, "李小華");
+    await join(a.lineUserId, "王小明");
+    await join(b.lineUserId, "李小華");
     const user = await rules.queries.findUserByLineUserId(a.lineUserId);
     const result = await rules.commands.activateUser({ actor: { type: "admin", adminId: 1 }, now }, user!.id);
     if (!result.ok) throw new Error("setup failed");
@@ -63,7 +74,7 @@ describe("LINE 模擬器", () => {
 
   it("封鎖會記錄在對話中，重新加好友時接回原本的資料", async () => {
     const { lineUserId } = sim.addIdentity("測試甲");
-    await sim.sendText(lineUserId, "王小明");
+    await join(lineUserId, "王小明");
 
     await sim.unfollow(lineUserId);
     await sim.follow(lineUserId);
@@ -78,7 +89,7 @@ describe("LINE 模擬器", () => {
 
   it("可以按回覆裡的按鈕：用日期選擇器挑一天，再按車況卡片上的「預約」", async () => {
     const { lineUserId } = sim.addIdentity("測試甲");
-    await sim.sendText(lineUserId, "王小明");
+    await join(lineUserId, "王小明");
     const user = await rules.queries.findUserByLineUserId(lineUserId);
     const admin = { actor: { type: "admin" as const, adminId: 1 }, now };
     await rules.commands.activateUser(admin, user!.id);

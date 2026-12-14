@@ -19,7 +19,7 @@ beforeEach(() => {
 
 /** 建立一位已啟用、指定角色的人 */
 async function person(name: string, role: Role = "user", lineUserId = `U-${name}`): Promise<User> {
-  const registered = await rules.commands.registerUser({ now }, { lineUserId, name });
+  const registered = await rules.commands.registerUser({ now }, { lineUserId, name, phone: "0912345678", trade: "partition" });
   if (!registered.ok) throw new Error(registered.error.message);
   const activated = await rules.commands.activateUser(systemAdmin, registered.value.id);
   if (!activated.ok) throw new Error(activated.error.message);
@@ -30,7 +30,7 @@ async function person(name: string, role: Role = "user", lineUserId = `U-${name}
 }
 
 async function pending(name: string): Promise<User> {
-  const registered = await rules.commands.registerUser({ now }, { lineUserId: `U-${name}`, name });
+  const registered = await rules.commands.registerUser({ now }, { lineUserId: `U-${name}`, name, phone: "0912345678", trade: "partition" });
   if (!registered.ok) throw new Error(registered.error.message);
   return registered.value;
 }

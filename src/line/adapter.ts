@@ -1,6 +1,6 @@
 import { formatDateLabel } from "@/lib/taipei-time";
-import { checkUserReservableDate, reservationWindow, type ReservationRules } from "@/reservation/rules";
-import type { Notification, User } from "@/reservation/types";
+import { checkUserReservableDate, missingProfileField, reservationWindow, type ReservationRules } from "@/reservation/rules";
+import { isTrade, TRADE_LABEL, TRADES, type Notification, type RegistrationDraft, type Trade, type User } from "@/reservation/types";
 import type { LineClient, LineMessage, PostbackAction } from "./client";
 import type { MessageEvent, PostbackEvent, WebhookBody, WebhookEvent } from "./events";
 import { replies } from "./replies";
@@ -23,9 +23,30 @@ export function menuPostbackData(action: MenuAction): string {
   return new URLSearchParams({ action }).toString();
 }
 
-/** 車況卡片上「預約」按鈕、我的預約卡片上「取消」按鈕的 postback data */
+/** 車況卡片上「預約」按鈕、我的預約卡片上「取消」按鈕、選工種按鈕的 postback data */
 const BOOK_ACTION = "book";
 const CANCEL_ACTION = "cancel";
+const TRADE_ACTION = "trade";
+
+function tradeActions(): PostbackAction[] {
+  return TRADES.map((trade) => ({
+    type: "postback",
+    label: TRADE_LABEL[trade],
+    data: new URLSearchParams({ action: TRADE_ACTION, trade }).toString(),
+    displayText: TRADE_LABEL[trade],
+  }));
+}
+
+/** 使用者直接打字回覆工種（例如「方管」）時，對應到的工種 */
+function tradeFromText(text: string): Trade | null {
+  const t = text.trim();
+  return TRADES.find((trade) => TRADE_LABEL[trade] === t) ?? null;
+}
+
+/** 純文字訊息的內容；貼圖、圖片等其他訊息是 null */
+function textOf(event: MessageEvent): string | null {
+  return event.message.type === "text" && "text" in event.message ? event.message.text : null;
+}
 
 function cancelAction(reservationId: number, liftCode: string, date: string): PostbackAction {
   return {
@@ -66,32 +87,100 @@ function notificationMessages(notification: Notification): LineMessage[] {
  * 使用者自己的操作一律用回覆訊息，只有通知才用推播。
  */
 export function createLineAdapter({ rules, client, channelSecret, now }: LineAdapterDeps) {
-  function onFollow(user: User | null): LineMessage[] {
+  /** 首次加入還沒填完時，請他填下一項：沒有草稿問名字，沒有電話問電話，否則問工種 */
+  function askRegistrationStep(draft: RegistrationDraft | null): LineMessage[] {
+    if (!draft) return [replies.askNameAgain()];
+    if (!draft.phone) return [replies.askPhone(draft.name)];
+    return [replies.askTrade(tradeActions())];
+  }
+
+  /** 已加入但缺電話或工種的使用者：請他補填缺少的那一項 */
+  function askMissingProfile(field: "phone" | "trade"): LineMessage[] {
+    return field === "phone"
+      ? [replies.profileMissingPhone()]
+      : [replies.profileMissingTrade(), replies.askTrade(tradeActions())];
+  }
+
+  async function onFollow(lineUserId: string, user: User | null): Promise<LineMessage[]> {
+    if (!user) {
+      // 之前填到一半：接著填下一項
+      const draft = await rules.queries.findRegistrationDraft(lineUserId);
+      return draft ? [replies.welcomeBackRegistering(), ...askRegistrationStep(draft)] : [replies.askName()];
+    }
     // 封鎖後重新加好友：依 LINE user ID 接回原本的資料
-    if (!user) return [replies.askName()];
-    if (user.status === "active") return [replies.welcomeBackActive(user)];
     if (user.status === "disabled") return [replies.welcomeBackDisabled(user)];
+    const missing = missingProfileField(user);
+    if (missing) return [replies.welcomeBack(user), ...askMissingProfile(missing)];
+    if (user.status === "active") return [replies.welcomeBackActive(user)];
     return [replies.welcomeBackPending(user)];
   }
 
-  async function onMessage(event: MessageEvent, lineUserId: string, user: User | null): Promise<LineMessage[]> {
-    if (user) {
-      if (user.status === "pending") return [replies.stillPending(user)];
-      if (user.status === "disabled") return [replies.disabled()];
-      return [replies.useMenu()];
-    }
-    // 已經有 LINE user ID 但還沒有名字：這則文字訊息就是名字
-    if (event.message.type !== "text" || !("text" in event.message) || !event.message.text.trim()) {
-      return [replies.askNameAgain()];
-    }
-    const result = await rules.commands.registerUser({ now: now() }, { lineUserId, name: event.message.text });
+  /** 首次加入：依序收集名字 → 電話 → 工種，三項都填完才建立待啟用的使用者 */
+  async function register(lineUserId: string, draft: RegistrationDraft, trade: Trade): Promise<LineMessage[]> {
+    if (!draft.phone) return askRegistrationStep(draft);
+    const result = await rules.commands.registerUser({ now: now() }, { lineUserId, name: draft.name, phone: draft.phone, trade });
     if (result.ok) return [replies.registered(result.value)];
     if (result.error.code === "line_user_taken") {
       // 同時收到兩則訊息時，另一則已經建立了使用者
       const existing = await rules.queries.findUserByLineUserId(lineUserId);
-      return existing ? [replies.stillPending(existing)] : [replies.askNameAgain()];
+      if (existing) return [replies.stillPending(existing)];
     }
-    return [replies.invalidName(result.error.message)];
+    return [replies.text(result.error.message)];
+  }
+
+  async function onRegistrationText(lineUserId: string, text: string | null): Promise<LineMessage[]> {
+    const draft = await rules.queries.findRegistrationDraft(lineUserId);
+    if (text === null || !text.trim()) return askRegistrationStep(draft);
+    if (!draft) {
+      // 第一步：這則文字訊息就是名字
+      const result = await rules.commands.saveRegistrationName({ now: now() }, { lineUserId, name: text });
+      if (result.ok) return [replies.askPhone(result.value.name)];
+      if (result.error.code === "line_user_taken") {
+        const existing = await rules.queries.findUserByLineUserId(lineUserId);
+        if (existing) return [replies.stillPending(existing)];
+      }
+      return [replies.invalidName(result.error.message)];
+    }
+    if (!draft.phone) {
+      const result = await rules.commands.saveRegistrationPhone({ now: now() }, { lineUserId, phone: text });
+      if (result.ok) return [replies.askTrade(tradeActions())];
+      if (result.error.code === "line_user_taken") {
+        const existing = await rules.queries.findUserByLineUserId(lineUserId);
+        if (existing) return [replies.stillPending(existing)];
+      }
+      return [replies.invalidPhone(result.error.message)];
+    }
+    // 工種用按鈕選；直接打出工種名稱也可以
+    const trade = tradeFromText(text);
+    return trade ? register(lineUserId, draft, trade) : [replies.pickTradeWithButtons(), replies.askTrade(tradeActions())];
+  }
+
+  /** 缺資料的使用者補填一項；補完後告訴他還缺什麼，或可以繼續使用了 */
+  async function fillProfile(user: User, input: { phone: string } | { trade: Trade }): Promise<LineMessage[]> {
+    const result = await rules.commands.fillProfile(asUser(user), input);
+    if (!result.ok) {
+      return "phone" in input ? [replies.invalidPhone(result.error.message)] : [replies.text(result.error.message)];
+    }
+    const missing = missingProfileField(result.value);
+    if (missing) return askMissingProfile(missing);
+    return [replies.profileCompleted(result.value)];
+  }
+
+  async function onMessage(event: MessageEvent, lineUserId: string, user: User | null): Promise<LineMessage[]> {
+    const text = textOf(event);
+    if (!user) return onRegistrationText(lineUserId, text);
+    if (user.status === "disabled") return [replies.disabled()];
+    const missing = missingProfileField(user);
+    if (missing === "phone") {
+      // 缺電話的使用者傳來的文字，當作他補填的電話
+      return text?.trim() ? fillProfile(user, { phone: text }) : askMissingProfile(missing);
+    }
+    if (missing === "trade") {
+      const trade = text ? tradeFromText(text) : null;
+      return trade ? fillProfile(user, { trade }) : askMissingProfile(missing);
+    }
+    if (user.status === "pending") return [replies.stillPending(user)];
+    return [replies.useMenu()];
   }
 
   /**
@@ -141,13 +230,26 @@ export function createLineAdapter({ rules, client, channelSecret, now }: LineAda
     return lift ? [replies.cancelled(result.value, lift)] : [];
   }
 
-  async function onPostback(event: PostbackEvent, user: User | null): Promise<LineMessage[]> {
-    if (!user) return [replies.askName()];
+  async function onPostback(event: PostbackEvent, lineUserId: string, user: User | null): Promise<LineMessage[]> {
+    const params = new URLSearchParams(event.postback.data);
+    const action = params.get("action");
+    const pickedTrade = action === TRADE_ACTION ? params.get("trade") : null;
+    if (!user) {
+      const draft = await rules.queries.findRegistrationDraft(lineUserId);
+      if (!draft) return [replies.askName()];
+      // 首次加入的最後一步：按下工種按鈕
+      if (isTrade(pickedTrade)) return register(lineUserId, draft, pickedTrade);
+      return askRegistrationStep(draft);
+    }
+    if (user.status === "disabled") return [replies.disabled()];
+    // 缺電話或工種時，點選單任何功能都先引導補填，補完才能繼續使用
+    const missing = missingProfileField(user);
+    if (missing === "trade" && isTrade(pickedTrade)) return fillProfile(user, { trade: pickedTrade });
+    if (missing) return askMissingProfile(missing);
+    if (action === TRADE_ACTION) return [replies.tradeAlreadySet()];
     // 待啟用的使用者點選單任何功能，都回覆「尚未啟用」
     if (user.status === "pending") return [replies.notActivated()];
-    if (user.status === "disabled") return [replies.disabled()];
-    const params = new URLSearchParams(event.postback.data);
-    switch (params.get("action")) {
+    switch (action) {
       case MENU_ACTIONS.reserve:
         return onReserve(user, event.postback.params?.date);
       case BOOK_ACTION:
@@ -169,11 +271,11 @@ export function createLineAdapter({ rules, client, channelSecret, now }: LineAda
     const user = await rules.queries.findUserByLineUserId(lineUserId);
     switch (event.type) {
       case "follow":
-        return onFollow(user);
+        return onFollow(lineUserId, user);
       case "message":
         return onMessage(event, lineUserId, user);
       case "postback":
-        return onPostback(event, user);
+        return onPostback(event, lineUserId, user);
       default:
         return [];
     }

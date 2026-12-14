@@ -41,7 +41,7 @@ describe("預約規則模組（MariaDB）", () => {
     if (!lift.ok) throw new Error("setup failed");
     const users = [];
     for (const name of ["王小明", "李小華", "陳大文", "林小美"]) {
-      const registered = await rules.commands.registerUser(admin, { lineUserId: `U-${name}`, name });
+      const registered = await rules.commands.registerUser(admin, { lineUserId: `U-${name}`, name, phone: "0912345678", trade: "partition" });
       if (!registered.ok) throw new Error("setup failed");
       await rules.commands.activateUser(admin, registered.value.id);
       users.push(registered.value);
@@ -63,7 +63,7 @@ describe("預約規則模組（MariaDB）", () => {
   it("同一人同時預約同一天的兩台車，只有一筆成功", async () => {
     const a = await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
     const b = await rules.commands.createLift(admin, { code: "B-01", name: "二號車", note: "" });
-    const registered = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "王小明" });
+    const registered = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "王小明", phone: "0912345678", trade: "partition" });
     if (!a.ok || !b.ok || !registered.ok) throw new Error("setup failed");
     await rules.commands.activateUser(admin, registered.value.id);
     const ctx: CommandContext = { actor: { type: "user", userId: registered.value.id }, now: admin.now };
@@ -79,7 +79,7 @@ describe("預約規則模組（MariaDB）", () => {
 
   it("日期以台灣時間的日期存放，讀回不受時區影響", async () => {
     const lift = await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
-    const registered = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "王小明" });
+    const registered = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "王小明", phone: "0912345678", trade: "partition" });
     if (!lift.ok || !registered.ok) throw new Error("setup failed");
     await rules.commands.activateUser(admin, registered.value.id);
     const ctx: CommandContext = { actor: { type: "user", userId: registered.value.id }, now: admin.now };
@@ -92,8 +92,8 @@ describe("預約規則模組（MariaDB）", () => {
 
   it("同時取消同一筆預約兩次，只有一次成功，只寫一筆操作紀錄；取消後別人能預約那台自走車", async () => {
     const lift = await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
-    const ming = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "王小明" });
-    const hua = await rules.commands.registerUser(admin, { lineUserId: "U2", name: "李小華" });
+    const ming = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "王小明", phone: "0912345678", trade: "partition" });
+    const hua = await rules.commands.registerUser(admin, { lineUserId: "U2", name: "李小華", phone: "0912345678", trade: "partition" });
     if (!lift.ok || !ming.ok || !hua.ok) throw new Error("setup failed");
     await rules.commands.activateUser(admin, ming.value.id);
     await rules.commands.activateUser(admin, hua.value.id);
@@ -114,8 +114,8 @@ describe("預約規則模組（MariaDB）", () => {
   });
 
   it("調整角色後立刻生效，操作紀錄的角色與管道寫入資料庫並可讀回", async () => {
-    const boss = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "老闆" });
-    const ming = await rules.commands.registerUser(admin, { lineUserId: "U2", name: "王小明" });
+    const boss = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "老闆", phone: "0912345678", trade: "partition" });
+    const ming = await rules.commands.registerUser(admin, { lineUserId: "U2", name: "王小明", phone: "0912345678", trade: "partition" });
     if (!boss.ok || !ming.ok) throw new Error("setup failed");
     await rules.commands.activateUser(admin, boss.value.id);
     await rules.commands.changeUserRole(admin, boss.value.id, "super_manager");
@@ -136,7 +136,7 @@ describe("預約規則模組（MariaDB）", () => {
     async function activeUsers(names: string[]): Promise<User[]> {
       const users = [];
       for (const name of names) {
-        const registered = await rules.commands.registerUser(admin, { lineUserId: `U-${name}`, name });
+        const registered = await rules.commands.registerUser(admin, { lineUserId: `U-${name}`, name, phone: "0912345678", trade: "partition" });
         if (!registered.ok) throw new Error("setup failed");
         await rules.commands.activateUser(admin, registered.value.id);
         users.push(registered.value);
@@ -248,5 +248,41 @@ describe("預約規則模組（MariaDB）", () => {
       const log = await rules.queries.listAuditLog();
       expect(log.filter((e) => e.action === "reservation.cancelled")).toHaveLength(4);
     });
+  });
+
+  it("首次加入依序存名字、電話，選工種後建立使用者並刪除草稿；電話和工種寫入資料庫", async () => {
+    const ctx = { now: admin.now };
+    await rules.commands.saveRegistrationName(ctx, { lineUserId: "U1", name: "王小明" });
+    await rules.commands.saveRegistrationPhone(ctx, { lineUserId: "U1", phone: "0912-345-678" });
+    const draft = await rules.queries.findRegistrationDraft("U1");
+    expect(draft).toEqual({ lineUserId: "U1", name: "王小明", phone: "0912345678", updatedAt: admin.now });
+
+    const registered = await rules.commands.registerUser(ctx, { lineUserId: "U1", name: draft!.name, phone: draft!.phone!, trade: "grouting" });
+
+    expect(registered.ok).toBe(true);
+    expect(await rules.queries.findRegistrationDraft("U1")).toBeNull();
+    expect(await rules.queries.findUserByLineUserId("U1")).toEqual(
+      expect.objectContaining({ phone: "0912345678", trade: "grouting", status: "pending" }),
+    );
+    expect((await rules.queries.listAuditLog())[0]).toEqual(
+      expect.objectContaining({ action: "user.registered", summary: { name: "王小明", phone: "0912345678", trade: "grouting" } }),
+    );
+  });
+
+  it("既有的使用者沒有電話和工種（NULL），補填後寫入資料庫", async () => {
+    await db.pool.query(
+      "INSERT INTO users (line_user_id, name, status, note, created_at) VALUES ('U-old', '老鳥', 'active', '', ?)",
+      [admin.now],
+    );
+    const legacy = await rules.queries.findUserByLineUserId("U-old");
+    expect(legacy).toEqual(expect.objectContaining({ phone: null, trade: null }));
+    const asLegacy: CommandContext = { actor: { type: "user", userId: legacy!.id }, now: admin.now };
+
+    await rules.commands.fillProfile(asLegacy, { phone: "0223456789" });
+    await rules.commands.fillProfile(asLegacy, { trade: "square_tube" });
+
+    expect(await rules.queries.findUser(legacy!.id)).toEqual(
+      expect.objectContaining({ phone: "0223456789", trade: "square_tube" }),
+    );
   });
 });

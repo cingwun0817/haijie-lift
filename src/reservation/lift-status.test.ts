@@ -26,7 +26,7 @@ async function lift(code: string, name = `${code} 號車`): Promise<Lift> {
 }
 
 async function user(name: string): Promise<User> {
-  const result = await rules.commands.registerUser({ now: before }, { lineUserId: `U-${name}`, name });
+  const result = await rules.commands.registerUser({ now: before }, { lineUserId: `U-${name}`, name, phone: "0912345678", trade: "partition" });
   if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
   const activated = await rules.commands.activateUser(adminAt(before), result.value.id);
   if (!activated.ok) throw new Error(`setup failed: ${activated.error.message}`);

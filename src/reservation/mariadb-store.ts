@@ -9,9 +9,11 @@ import type {
   Channel,
   Lift,
   LiftStatus,
+  RegistrationDraft,
   Reservation,
   ReservationStatus,
   Role,
+  Trade,
   User,
   UserStatus,
 } from "./types";
@@ -23,10 +25,18 @@ type UserRow = RowDataPacket & {
   id: number;
   line_user_id: string;
   name: string;
+  phone: string | null;
+  trade: Trade | null;
   status: UserStatus;
   role: Role;
   note: string;
   created_at: Date;
+};
+type RegistrationDraftRow = RowDataPacket & {
+  line_user_id: string;
+  name: string;
+  phone: string | null;
+  updated_at: Date;
 };
 type ReservationRow = RowDataPacket & {
   id: number;
@@ -56,7 +66,7 @@ type AuditRow = RowDataPacket & {
 };
 
 const LIFT_COLUMNS = "id, code, name, note, status";
-const USER_COLUMNS = "id, line_user_id, name, status, role, note, created_at";
+const USER_COLUMNS = "id, line_user_id, name, phone, trade, status, role, note, created_at";
 // DATE 欄位以字串讀回，不經過 JavaScript 的 Date（會受時區影響）
 const RESERVATION_COLUMNS =
   "id, DATE_FORMAT(date, '%Y-%m-%d') AS date, lift_id, user_id, status, created_at, created_by_type, created_by_id, " +
@@ -67,11 +77,17 @@ function toUser(r: UserRow): User {
     id: r.id,
     lineUserId: r.line_user_id,
     name: r.name,
+    phone: r.phone,
+    trade: r.trade,
     status: r.status,
     role: r.role,
     note: r.note,
     createdAt: r.created_at,
   };
+}
+
+function toRegistrationDraft(r: RegistrationDraftRow): RegistrationDraft {
+  return { lineUserId: r.line_user_id, name: r.name, phone: r.phone, updatedAt: r.updated_at };
 }
 
 function toLift(r: LiftRow): Lift {
@@ -179,18 +195,19 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
 
   const users: Store["users"] = {
     async insert(input) {
+      const user = { ...input, phone: input.phone ?? null, trade: input.trade ?? null };
       const [res] = await rethrowUnique("lineUserId", () =>
         db.query<ResultSetHeader>(
-          "INSERT INTO users (line_user_id, name, status, role, note, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-          [input.lineUserId, input.name, input.status, input.role, input.note, input.createdAt],
+          "INSERT INTO users (line_user_id, name, phone, trade, status, role, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          [user.lineUserId, user.name, user.phone, user.trade, user.status, user.role, user.note, user.createdAt],
         ),
       );
-      return structuredClone({ id: res.insertId, ...input });
+      return structuredClone({ id: res.insertId, ...user });
     },
     async update(id, patch: UserPatch) {
       const entries = Object.entries(patch).filter(([, v]) => v !== undefined);
       if (entries.length > 0) {
-        // 欄位名稱來自 UserPatch 的固定鍵（name、note、status、role），和資料表欄位同名
+        // 欄位名稱來自 UserPatch 的固定鍵（name、note、status、role、phone、trade），和資料表欄位同名
         const sets = entries.map(([k]) => `${k} = ?`).join(", ");
         await db.query(`UPDATE users SET ${sets} WHERE id = ?`, [...entries.map(([, v]) => v), id]);
       }
@@ -209,6 +226,27 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
     async list() {
       const [rows] = await db.query<UserRow[]>(`SELECT ${USER_COLUMNS} FROM users ORDER BY id`);
       return rows.map(toUser);
+    },
+  };
+
+  const registrationDrafts: Store["registrationDrafts"] = {
+    async save(draft) {
+      await db.query(
+        `INSERT INTO registration_drafts (line_user_id, name, phone, updated_at) VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE name = VALUES(name), phone = VALUES(phone), updated_at = VALUES(updated_at)`,
+        [draft.lineUserId, draft.name, draft.phone, draft.updatedAt],
+      );
+      return structuredClone(draft);
+    },
+    async findByLineUserId(lineUserId) {
+      const [rows] = await db.query<RegistrationDraftRow[]>(
+        "SELECT line_user_id, name, phone, updated_at FROM registration_drafts WHERE line_user_id = ?",
+        [lineUserId],
+      );
+      return rows[0] ? toRegistrationDraft(rows[0]) : null;
+    },
+    async delete(lineUserId) {
+      await db.query("DELETE FROM registration_drafts WHERE line_user_id = ?", [lineUserId]);
     },
   };
 
@@ -315,7 +353,7 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
     },
   };
 
-  return { transaction, lifts, users, reservations, auditLog, admins };
+  return { transaction, lifts, users, registrationDrafts, reservations, auditLog, admins };
 }
 
 /** MariaDB 版儲存，正式與開發環境使用。 */

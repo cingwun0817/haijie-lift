@@ -1,5 +1,6 @@
 import { requireManager } from "@/auth/session";
 import { isDateString, taipeiDate } from "@/lib/taipei-time";
+import { TRADE_LABEL } from "@/reservation/types";
 import { app } from "@/server/app";
 import { BoardView, type BoardData } from "./board-view";
 
@@ -19,7 +20,13 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
     dates: board.dates,
     rows: board.rows.map(({ lift, cells }) => ({
       lift: { id: lift.id, code: lift.code, name: lift.name },
-      cells: cells.map((c) => ({ date: c.date, state: c.state, userName: c.reservation?.userName ?? null })),
+      cells: cells.map((c) => ({
+        date: c.date,
+        state: c.state,
+        userName: c.reservation?.userName ?? null,
+        userPhone: c.reservation?.userPhone ?? null,
+        userTrade: c.reservation?.userTrade ? TRADE_LABEL[c.reservation.userTrade] : null,
+      })),
     })),
   };
   return (

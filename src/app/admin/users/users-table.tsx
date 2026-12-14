@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircleOutlined, EditOutlined, LinkOutlined, SearchOutlined } from "@ant-design/icons";
+import { CheckCircleOutlined, EditOutlined, LinkOutlined, PhoneOutlined, SearchOutlined } from "@ant-design/icons";
 import {
   App,
   Button,
@@ -23,7 +23,8 @@ import {
 import { usePathname, useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 import { formatTaipeiDateTime } from "@/lib/taipei-time";
-import { ROLES, USER_NAME_MAX_LENGTH, type Role, type User, type UserStatus } from "@/reservation/types";
+import { normalizePhone, PHONE_EXAMPLE, PHONE_FORMAT_MESSAGE } from "@/reservation/phone";
+import { ROLES, TRADE_LABEL, TRADES, USER_NAME_MAX_LENGTH, type Role, type Trade, type User, type UserStatus } from "@/reservation/types";
 import { USER_ROLE, USER_STATUS, USER_STATUS_ORDER } from "../../user-status";
 import { activateUserAction, changeUserRoleAction, updateUserAction } from "./actions";
 
@@ -34,7 +35,20 @@ const CANNOT_MANAGE_HINT = "管理者只能處理角色為使用者的人";
 
 
 type Filter = UserStatus | "all";
-type UserFormValues = { name: string; note?: string };
+type UserFormValues = { name: string; note?: string; phone?: string; trade?: Trade | null };
+
+const TRADE_OPTIONS = TRADES.map((t) => ({ value: t, label: TRADE_LABEL[t] }));
+
+/** 電話和工種出現之前加入的使用者沒有這兩項，會在點選單時被引導補填 */
+function Missing() {
+  return (
+    <Tooltip title="使用者點選單時會被引導補填">
+      <Tag color="orange" variant="filled" style={{ marginInlineEnd: 0 }}>
+        未填
+      </Tag>
+    </Tooltip>
+  );
+}
 
 
 function shortLineId(id: string): string {
@@ -88,10 +102,17 @@ function EditUserForm({ user, onCancel, onSaved }: { user: User; onCancel: () =>
 
   const submit = (values: UserFormValues) =>
     startSaving(async () => {
-      const result = await updateUserAction(user.id, { name: values.name, note: values.note ?? "" });
+      const result = await updateUserAction(user.id, {
+        name: values.name,
+        note: values.note ?? "",
+        phone: values.phone ?? "",
+        trade: values.trade ?? null,
+      });
       if (!result.ok) {
         if (result.error.code === "invalid_input") {
-          form.setFields([{ name: "name", errors: [result.error.message] }]);
+          // 依錯誤訊息標在對應的欄位上
+          const field = result.error.message.startsWith("電話") ? "phone" : result.error.message.includes("工種") ? "trade" : "name";
+          form.setFields([{ name: field, errors: [result.error.message] }]);
         } else {
           message.error(result.error.message);
         }
@@ -105,7 +126,7 @@ function EditUserForm({ user, onCancel, onSaved }: { user: User; onCancel: () =>
     <Form<UserFormValues>
       form={form}
       layout="vertical"
-      initialValues={{ name: user.name, note: user.note }}
+      initialValues={{ name: user.name, note: user.note, phone: user.phone ?? "", trade: user.trade }}
       onFinish={submit}
       disabled={saving}
       style={{ marginTop: 20 }}
@@ -120,6 +141,24 @@ function EditUserForm({ user, onCancel, onSaved }: { user: User; onCancel: () =>
       >
         <Input maxLength={USER_NAME_MAX_LENGTH} showCount placeholder="例如 王小明" />
       </Form.Item>
+      <Flex gap={12} wrap>
+        <Form.Item
+          name="phone"
+          label="電話"
+          style={{ flex: "1 1 180px" }}
+          rules={[
+            {
+              validator: (_, value?: string) =>
+                !value?.trim() || normalizePhone(value) ? Promise.resolve() : Promise.reject(new Error(PHONE_FORMAT_MESSAGE)),
+            },
+          ]}
+        >
+          <Input prefix={<PhoneOutlined />} inputMode="tel" placeholder={`例如 ${PHONE_EXAMPLE}`} allowClear />
+        </Form.Item>
+        <Form.Item name="trade" label="工種" style={{ flex: "1 1 140px" }}>
+          <Select<Trade> options={TRADE_OPTIONS} placeholder="選擇工種" allowClear />
+        </Form.Item>
+      </Flex>
       <Form.Item name="note" label="備註">
         <Input.TextArea rows={3} placeholder="選填，例如所屬班別" />
       </Form.Item>
@@ -162,7 +201,9 @@ export function UsersTable({
 
   const visible = useMemo(() => {
     const k = keyword.trim().toLowerCase();
-    const matched = k ? users.filter((u) => [u.name, u.note].some((v) => v.toLowerCase().includes(k))) : users;
+    const matched = k
+      ? users.filter((u) => [u.name, u.note, u.phone ?? ""].some((v) => v.toLowerCase().includes(k)))
+      : users;
     // 待啟用的排最前面，同狀態內新加入的在前
     return [...matched].sort(
       (a, b) =>
@@ -242,6 +283,19 @@ export function UsersTable({
       render: (_: Role, user) => (
         <RoleCell user={user} saving={roleSavingId === user.id && savingRole} onChange={(role) => changeRole(user, role)} />
       ),
+    },
+    {
+      title: "電話",
+      dataIndex: "phone",
+      width: 130,
+      render: (phone: string | null) =>
+        phone ? <Typography.Text copyable={{ text: phone }}>{phone}</Typography.Text> : <Missing />,
+    },
+    {
+      title: "工種",
+      dataIndex: "trade",
+      width: 100,
+      render: (trade: Trade | null) => (trade ? TRADE_LABEL[trade] : <Missing />),
     },
     {
       title: "備註",
@@ -329,7 +383,7 @@ export function UsersTable({
           <Input
             allowClear
             prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
-            placeholder="搜尋名字或備註"
+            placeholder="搜尋名字、電話或備註"
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
             style={{ maxWidth: 280 }}
@@ -341,7 +395,7 @@ export function UsersTable({
           dataSource={visible}
           loading={filtering}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
-          scroll={{ x: 1040 }}
+          scroll={{ x: 1270 }}
           locale={{
             emptyText: (
               <Empty

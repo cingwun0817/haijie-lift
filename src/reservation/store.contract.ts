@@ -75,7 +75,8 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
       it("新增後可以用 id 和 LINE user ID 找到", async () => {
         const user = await store.users.insert(base);
 
-        expect(await store.users.findById(user.id)).toEqual({ id: user.id, ...base });
+        // 沒有給電話和工種時是 null（電話和工種出現之前加入的使用者）
+        expect(await store.users.findById(user.id)).toEqual({ id: user.id, ...base, phone: null, trade: null });
         expect(await store.users.findByLineUserId("U0001")).toEqual(user);
         expect(await store.users.findById(user.id + 1000)).toBeNull();
         expect(await store.users.findByLineUserId("U9999")).toBeNull();
@@ -122,6 +123,57 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         const user = await store.users.insert(base);
         expect(await store.users.update(user.id, { role: "manager" })).toEqual({ ...user, role: "manager" });
         expect((await store.users.findById(user.id))?.role).toBe("manager");
+      });
+
+      it("電話和工種原樣存取；可以更新，也可以清成 null；undefined 的欄位維持原樣", async () => {
+        const user = await store.users.insert({ ...base, phone: "0912345678", trade: "grouting" });
+
+        expect(await store.users.findById(user.id)).toEqual({ ...user, phone: "0912345678", trade: "grouting" });
+        expect(await store.users.update(user.id, { phone: "+886223456789", trade: undefined })).toEqual({
+          ...user,
+          phone: "+886223456789",
+        });
+        expect(await store.users.update(user.id, { phone: null, trade: null })).toEqual({ ...user, phone: null, trade: null });
+        expect(await store.users.findByLineUserId("U0001")).toEqual({ ...user, phone: null, trade: null });
+      });
+    });
+
+    describe("首次加入的草稿", () => {
+      const at = new Date("2026-12-13T01:00:00.000Z");
+
+      it("儲存後可以用 LINE user ID 找到；再存一次時整份覆寫", async () => {
+        await store.registrationDrafts.save({ lineUserId: "U1", name: "王小明", phone: null, updatedAt: at });
+        const later = new Date("2026-12-13T01:05:00.000Z");
+        const saved = await store.registrationDrafts.save({ lineUserId: "U1", name: "王小明", phone: "0912345678", updatedAt: later });
+
+        expect(saved).toEqual({ lineUserId: "U1", name: "王小明", phone: "0912345678", updatedAt: later });
+        expect(await store.registrationDrafts.findByLineUserId("U1")).toEqual(saved);
+        expect(await store.registrationDrafts.findByLineUserId("u1")).toBeNull();
+        expect(await store.registrationDrafts.findByLineUserId("U2")).toBeNull();
+      });
+
+      it("刪除後找不到；沒有草稿時刪除不會出錯", async () => {
+        await store.registrationDrafts.save({ lineUserId: "U1", name: "a", phone: null, updatedAt: at });
+        await store.registrationDrafts.save({ lineUserId: "U2", name: "b", phone: null, updatedAt: at });
+
+        await store.registrationDrafts.delete("U1");
+        await store.registrationDrafts.delete("U9");
+
+        expect(await store.registrationDrafts.findByLineUserId("U1")).toBeNull();
+        expect(await store.registrationDrafts.findByLineUserId("U2")).toEqual(expect.objectContaining({ name: "b" }));
+      });
+
+      it("交易失敗時，交易內的草稿刪除一併撤回", async () => {
+        await store.registrationDrafts.save({ lineUserId: "U1", name: "a", phone: null, updatedAt: at });
+
+        await expect(
+          store.transaction(async (tx) => {
+            await tx.registrationDrafts.delete("U1");
+            throw new Error("boom");
+          }),
+        ).rejects.toThrow("boom");
+
+        expect(await store.registrationDrafts.findByLineUserId("U1")).toEqual(expect.objectContaining({ name: "a" }));
       });
     });
 
