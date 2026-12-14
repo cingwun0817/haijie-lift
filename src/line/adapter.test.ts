@@ -520,3 +520,74 @@ describe("我的預約與取消", () => {
     expect(lastReplyText()).toMatch(/^取消失敗：.+/);
   });
 });
+
+describe("維修中與除役", () => {
+  it("車況卡片上，維修中的車顯示「維修中」、沒有預約按鈕；除役的車不出現", async () => {
+    await createLift("A-01", "一號車");
+    const b01 = await createLift("B-01", "二號車");
+    const c01 = await createLift("C-01", "三號車");
+    await activeUser("U1", "王小明");
+    await rules.commands.setLiftStatus(admin, b01.id, "maintenance");
+    await rules.commands.setLiftStatus(admin, c01.id, "retired");
+
+    await send(postback("U1", "action=reserve", "2026-12-14"));
+
+    const cards = bubbles(lastReply());
+    expect(cards).toHaveLength(2);
+    expect(cards[0].texts).toEqual(expect.arrayContaining(["A-01", "可預約"]));
+    expect(cards[1].texts).toEqual(expect.arrayContaining(["B-01", "維修中"]));
+    expect(cards[1].buttons).toEqual([]);
+  });
+
+  it("按下舊卡片上維修中那台車的「預約」，回覆不能預約的原因", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+    await rules.commands.setLiftStatus(admin, a01.id, "maintenance");
+
+    await send(postback("U1", `action=book&lift=${a01.id}&date=2026-12-14`));
+
+    expect(lastReplyText()).toBe("預約失敗：自走車 A-01 維修中，不能預約");
+  });
+
+  it("車被設成維修中時，推播給受影響的使用者，列出被取消的日期", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const ming = await activeUser("U1", "王小明");
+    await activeUser("U2", "李小華");
+    const asMing = { actor: { type: "user" as const, userId: ming.id }, now };
+    await rules.commands.reserve(asMing, { liftId: a01.id, date: "2026-12-16" });
+    await rules.commands.reserve(asMing, { liftId: a01.id, date: "2026-12-14" });
+    const result = await rules.commands.setLiftStatus(admin, a01.id, "maintenance");
+    if (!result.ok) throw new Error("setup failed");
+
+    expect(await line.deliverNotifications(result.notifications)).toEqual({ delivered: 1, failed: 0 });
+
+    expect(client.sent.filter((s) => s.kind === "push")).toEqual([
+      {
+        kind: "push",
+        to: "U1",
+        messages: [
+          {
+            type: "text",
+            text:
+              "你預約的自走車 A-01（一號車）進廠維修，以下預約已被取消：\n・12/14（一）\n・12/16（三）\n" +
+              "請點下方選單的「預約自走車」改訂別台，如有需要請聯絡管理者。",
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("車被除役時，推播說明車已除役", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const ming = await activeUser("U1", "王小明");
+    await rules.commands.reserve({ actor: { type: "user", userId: ming.id }, now }, { liftId: a01.id, date: "2026-12-14" });
+    const result = await rules.commands.setLiftStatus(admin, a01.id, "retired");
+    if (!result.ok) throw new Error("setup failed");
+
+    await line.deliverNotifications(result.notifications);
+
+    expect(client.sent.filter((s) => s.kind === "push")).toEqual([
+      { kind: "push", to: "U1", messages: [{ type: "text", text: expect.stringContaining("A-01（一號車）已除役，以下預約已被取消") }] },
+    ]);
+  });
+});

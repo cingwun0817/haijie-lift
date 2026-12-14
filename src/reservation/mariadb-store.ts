@@ -162,6 +162,11 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
       const [rows] = await db.query<LiftRow[]>(`SELECT ${LIFT_COLUMNS} FROM lifts WHERE id = ?`, [id]);
       return rows[0] ? toLift(rows[0]) : null;
     },
+    async lock(id) {
+      // 鎖定讀取讀的是最新已提交的資料，不會建立交易的讀取快照
+      const [rows] = await db.query<LiftRow[]>(`SELECT ${LIFT_COLUMNS} FROM lifts WHERE id = ? FOR UPDATE`, [id]);
+      return rows[0] ? toLift(rows[0]) : null;
+    },
     async findByCode(code) {
       const [rows] = await db.query<LiftRow[]>(`SELECT ${LIFT_COLUMNS} FROM lifts WHERE code = ?`, [code]);
       return rows[0] ? toLift(rows[0]) : null;
@@ -238,6 +243,14 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
         `SELECT ${RESERVATION_COLUMNS} FROM reservations
          WHERE status = 'active' AND user_id = ? AND date >= ? ORDER BY date, id`,
         [userId, from],
+      );
+      return rows.map(toReservation);
+    },
+    async lockActiveForLift(liftId, from) {
+      const [rows] = await db.query<ReservationRow[]>(
+        `SELECT ${RESERVATION_COLUMNS} FROM reservations
+         WHERE status = 'active' AND lift_id = ? AND date >= ? ORDER BY date, id FOR UPDATE`,
+        [liftId, from],
       );
       return rows.map(toReservation);
     },

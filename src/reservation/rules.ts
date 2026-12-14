@@ -14,6 +14,8 @@ import {
   type Lift,
   type LiftDay,
   type LiftDayState,
+  type LiftStatus,
+  type Notification,
   type MyReservation,
   type Reservation,
   type ReservationView,
@@ -52,6 +54,10 @@ function userNotFound(): RuleError {
 
 function liftNotFound(): RuleError {
   return { code: "lift_not_found", message: "找不到這台自走車" };
+}
+
+function liftUnavailable(lift: Lift): RuleError {
+  return { code: "lift_unavailable", message: `自走車 ${lift.code} ${LIFT_STATUS_LABEL[lift.status]}，不能預約` };
 }
 
 function liftTaken(lift: Lift, date: string, holder: User | null): RuleError {
@@ -135,6 +141,45 @@ function reservationSummary(r: Pick<Reservation, "date" | "liftId" | "userId">, 
 }
 
 export type ReserveInput = { liftId: number; date: string };
+
+/** 日期範圍沒有上限時用的最後一天（MariaDB DATE 的上限） */
+const LAST_DATE = "9999-12-31";
+
+const LIFT_STATUSES: readonly LiftStatus[] = ["available", "maintenance", "retired"];
+
+/** 自走車狀態變更寫入操作紀錄的動作 */
+const LIFT_STATUS_ACTION = {
+  maintenance: "lift.maintenance_started",
+  available: "lift.maintenance_ended",
+  retired: "lift.retired",
+} as const;
+
+/** 設定自走車狀態的結果：變更後的自走車，以及因此被取消的預約（依日期排序，給管理者改派） */
+export type LiftStatusChange = { lift: Lift; cancelled: ReservationView[] };
+
+/**
+ * 自走車被設成維修中或已除役時要推播的通知：每位受影響的使用者一則，
+ * 列出他在這台車上被取消的所有日期。依每位使用者最早的日期排序。
+ */
+export function liftStatusNotifications(
+  lift: Lift,
+  status: Exclude<LiftStatus, "available">,
+  cancelled: Pick<Reservation, "date" | "userId">[],
+): Notification[] {
+  const datesByUser = new Map<number, string[]>();
+  for (const r of [...cancelled].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))) {
+    const dates = datesByUser.get(r.userId) ?? [];
+    dates.push(r.date);
+    datesByUser.set(r.userId, dates);
+  }
+  return [...datesByUser].map(([userId, dates]) => ({
+    userId,
+    kind: "reservation.cancelled_by_lift",
+    lift: { id: lift.id, code: lift.code, name: lift.name },
+    liftStatus: status,
+    dates,
+  }));
+}
 
 export type CreateLiftInput = { code: string; name: string; note: string };
 /** 只能修改名稱和備註；編號建立後不變 */
@@ -230,6 +275,66 @@ export function createReservationRules(store: Store) {
       });
       if (!lift) return fail({ code: "lift_not_found", message: "找不到這台自走車" });
       return { ok: true, value: lift, notifications: [] };
+    },
+
+    /**
+     * 管理者設定自走車狀態：設成維修中、解除維修中（回到可預約）、或除役。
+     * 設成維修中或除役時，在同一個交易中取消這台車台灣時間今天以後的所有有效預約，
+     * 每筆取消都寫入操作紀錄，並對每位受影響的使用者產生一則通知。
+     * 解除維修中時，之前被取消的預約不會恢復。已除役是永久的，不能再變更。
+     */
+    async setLiftStatus(ctx: CommandContext, liftId: number, status: LiftStatus): Promise<CommandResult<LiftStatusChange>> {
+      const op = await authorize(ctx, "platform.manage");
+      if ("code" in op) return fail(op);
+      if (!LIFT_STATUSES.includes(status)) return fail(invalid("自走車狀態不正確"));
+      const today = taipeiDate(ctx.now);
+      const outcome = await store.transaction(async (tx): Promise<LiftStatusChange | RuleError> => {
+        // 先鎖住自走車和它的有效預約，再做任何一般讀取：
+        // 鎖住自走車後，別人不能同時預約這台車；鎖住預約後，使用者不能同時取消它們
+        const before = await tx.lifts.lock(liftId);
+        if (!before) return liftNotFound();
+        if (before.status === "retired") {
+          return { code: "lift_retired", message: `自走車 ${before.code} 已除役，不能再變更狀態` };
+        }
+        if (before.status === status) {
+          return { code: "lift_status_unchanged", message: `自走車 ${before.code} 已經是${LIFT_STATUS_LABEL[status]}` };
+        }
+        const toCancel = status === "available" ? [] : await tx.reservations.lockActiveForLift(liftId, today);
+        const after = await tx.lifts.update(liftId, { status });
+        if (!after) return liftNotFound();
+        const cancelled: ReservationView[] = [];
+        for (const r of toCancel) {
+          const done = await tx.reservations.cancel(r.id, { at: ctx.now, by: ctx.actor });
+          // 已經鎖住，不會被別人取消；萬一發生就整筆撤回，避免只取消一部分
+          if (!done) throw new Error(`預約 ${r.id} 取消失敗`);
+          const user = await tx.users.findById(done.userId);
+          await tx.auditLog.append({
+            occurredAt: ctx.now,
+            ...auditActor(op),
+            action: "reservation.cancelled",
+            target: { type: "reservation", id: done.id },
+            summary: { ...reservationSummary(done, after, user), reason: LIFT_STATUS_ACTION[status] },
+          });
+          cancelled.push({ ...done, userName: user?.name ?? "" });
+        }
+        await tx.auditLog.append({
+          occurredAt: ctx.now,
+          ...auditActor(op),
+          action: LIFT_STATUS_ACTION[status],
+          target: { type: "lift", id: liftId },
+          summary: {
+            code: after.code,
+            before: before.status,
+            after: after.status,
+            cancelledReservationIds: cancelled.map((r) => r.id),
+          },
+        });
+        return { lift: after, cancelled };
+      });
+      if ("code" in outcome) return fail(outcome);
+      const notifications =
+        status === "available" ? [] : liftStatusNotifications(outcome.lift, status, outcome.cancelled);
+      return { ok: true, value: outcome, notifications };
     },
   };
 
@@ -377,17 +482,16 @@ export function createReservationRules(store: Store) {
       }
       const lift = await store.lifts.findById(input.liftId);
       if (!lift) return fail(liftNotFound());
-      if (lift.status !== "available") {
-        return fail({
-          code: "lift_unavailable",
-          message: `自走車 ${lift.code} ${LIFT_STATUS_LABEL[lift.status]}，不能預約`,
-        });
-      }
+      if (lift.status !== "available") return fail(liftUnavailable(lift));
       // 先查一次給出清楚的原因；並發時仍由儲存的唯一性約束把關
       const conflict = await describeConflict(date, lift, userId);
       if (conflict) return fail(conflict);
       try {
-        const reservation = await store.transaction(async (tx) => {
+        const outcome = await store.transaction(async (tx): Promise<Reservation | RuleError> => {
+          // 鎖住自走車再確認一次狀態：管理者可能剛好同時把這台車設成維修中或除役
+          const current = await tx.lifts.lock(lift.id);
+          if (!current) return liftNotFound();
+          if (current.status !== "available") return liftUnavailable(current);
           const reservation = await tx.reservations.insert({
             date,
             liftId: lift.id,
@@ -404,7 +508,8 @@ export function createReservationRules(store: Store) {
           });
           return reservation;
         });
-        return { ok: true, value: reservation, notifications: [] };
+        if ("code" in outcome) return fail(outcome);
+        return { ok: true, value: outcome, notifications: [] };
       } catch (err) {
         if (!(err instanceof UniqueViolationError)) throw err;
         const raced = await describeConflict(date, lift, userId);
@@ -547,6 +652,17 @@ export function createReservationRules(store: Store) {
 
     async listLifts(): Promise<Lift[]> {
       return store.lifts.list();
+    },
+
+    /**
+     * 每台自走車台灣時間今天以後的有效預約筆數（只列出有預約的車）。
+     * 管理者把車設成維修中或除役之前，先知道會取消幾筆。
+     */
+    async upcomingReservationCounts(now: Date): Promise<Record<number, number>> {
+      const reservations = await store.reservations.listActive({ from: taipeiDate(now), to: LAST_DATE });
+      const counts: Record<number, number> = {};
+      for (const r of reservations) counts[r.liftId] = (counts[r.liftId] ?? 0) + 1;
+      return counts;
     },
 
     async findLift(id: number): Promise<Lift | null> {

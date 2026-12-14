@@ -125,6 +125,9 @@ export type Board = {
 export type AuditAction =
   | "lift.created"
   | "lift.updated"
+  | "lift.maintenance_started"
+  | "lift.maintenance_ended"
+  | "lift.retired"
   | "user.registered"
   | "user.activated"
   | "user.updated"
@@ -151,14 +154,23 @@ export type AuditEntry = {
   summary: Record<string, unknown>;
 };
 
-/** 應推播給某位使用者的通知；真正送出由外層負責。 */
-export type Notification = {
-  userId: number;
-  kind: NotificationKind;
-};
+/**
+ * 應推播給某位使用者的通知；真正送出由外層負責。
+ * - user.activated：帳號被管理者啟用。
+ * - reservation.cancelled_by_lift：預約的自走車被設成維修中或已除役，預約因此被取消；
+ *   同一位使用者在這台車上被取消的所有日期合成一則（依日期排序）。
+ */
+export type Notification =
+  | { userId: number; kind: "user.activated" }
+  | {
+      userId: number;
+      kind: "reservation.cancelled_by_lift";
+      lift: Pick<Lift, "id" | "code" | "name">;
+      liftStatus: Exclude<LiftStatus, "available">;
+      dates: string[];
+    };
 
-/** 通知類型。user.activated：帳號被管理者啟用。 */
-export type NotificationKind = "user.activated";
+export type NotificationKind = Notification["kind"];
 
 export type RuleErrorCode =
   | "lift_code_taken"
@@ -168,6 +180,8 @@ export type RuleErrorCode =
   | "user_already_active"
   | "user_not_active"
   | "lift_unavailable"
+  | "lift_retired"
+  | "lift_status_unchanged"
   | "date_out_of_range"
   | "lift_taken"
   | "user_has_reservation"

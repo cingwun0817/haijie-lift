@@ -178,5 +178,12 @@ export const replies = {
   cancelled: (reservation: Reservation, lift: Lift) =>
     text(`已取消預約。\n日期：${formatDateLabel(reservation.date)}\n自走車：${lift.code}（${lift.name}）`),
   cancelFailed: (reason: string) => text(`取消失敗：${reason}`),
+  /** 推播：預約的自走車被設成維修中或已除役，這些日期的預約已被取消 */
+  cancelledByLift: (lift: Pick<Lift, "code" | "name">, status: "maintenance" | "retired", dates: string[]) =>
+    text(
+      `你預約的自走車 ${lift.code}（${lift.name}）${status === "maintenance" ? "進廠維修" : "已除役"}，` +
+        `以下預約已被取消：\n${dates.map((d) => `・${formatDateLabel(d)}`).join("\n")}\n` +
+        "請點下方選單的「預約自走車」改訂別台，如有需要請聯絡管理者。",
+    ),
   activated: () => text("你現在可以預約了！\n點下方選單的「預約自走車」開始預約。"),
 };
