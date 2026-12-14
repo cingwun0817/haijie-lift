@@ -1,8 +1,9 @@
 import { formatDateLabel, taipeiDate } from "@/lib/taipei-time";
-import { checkUserReservableDate, missingProfileField, reservationWindow, type ReservationRules } from "@/reservation/rules";
+import { CANCEL_DEADLINE_MESSAGE, checkUserReservableDate, missingProfileField, reservationWindow, type ReservationRules } from "@/reservation/rules";
 import { isTrade, liftLabel, TRADE_LABEL, TRADES, type LiftDay, type Notification, type RegistrationDraft, type Site, type Trade, type User } from "@/reservation/types";
 import type { LineClient, LineMessage, PostbackAction } from "./client";
 import type { MessageEvent, PostbackEvent, WebhookBody, WebhookEvent } from "./events";
+import { listLiftLabel } from "./flex";
 import { createMemoryRepairDrafts, type RepairDrafts } from "./repair-drafts";
 import { createMemoryReservationNoteDrafts, type ReservationNoteDrafts } from "./reservation-note-drafts";
 import { replies } from "./replies";
@@ -36,7 +37,10 @@ const SITE_ACTION = "site";
 const BOOK_ACTION = "book";
 /** 問「要加備註嗎？」時，「不用備註」按鈕：直接建立預約 */
 const BOOK_WITHOUT_NOTE_ACTION = "book-no-note";
+/** 我的預約卡片上的「取消」：先問「確定取消？」；按「確認」才取消，按「算了」保留 */
 const CANCEL_ACTION = "cancel";
+const CANCEL_CONFIRM_ACTION = "cancel-confirm";
+const CANCEL_KEEP_ACTION = "cancel-keep";
 const TRADE_ACTION = "trade";
 /** 報修：選廠區、選車、不報修了 */
 const REPAIR_SITE_ACTION = "repair-site";
@@ -72,6 +76,30 @@ function cancelAction(reservationId: number, label: string, date: string): Postb
   };
 }
 
+function cancelConfirmAction(reservationId: number): PostbackAction {
+  return {
+    type: "postback",
+    label: "確認",
+    data: new URLSearchParams({ action: CANCEL_CONFIRM_ACTION, reservation: String(reservationId) }).toString(),
+    displayText: "確認取消",
+  };
+}
+
+const CANCEL_KEEP: PostbackAction = {
+  type: "postback",
+  label: "算了",
+  data: new URLSearchParams({ action: CANCEL_KEEP_ACTION }).toString(),
+  displayText: "算了",
+};
+
+/** 預約收據上的「我的預約」按鈕：和圖文選單的「我的預約」相同 */
+const MY_RESERVATIONS: PostbackAction = {
+  type: "postback",
+  label: "我的預約",
+  data: menuPostbackData(MENU_ACTIONS.myReservations),
+  displayText: "我的預約",
+};
+
 /** 選好日期後，選廠區的按鈕；按鈕文字由 replies 決定 */
 function siteAction(site: Site, date: string, label: string): PostbackAction {
   return {
@@ -88,7 +116,8 @@ function idParam(params: URLSearchParams, name: string): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
-function bookAction(liftId: number, label: string, date: string): PostbackAction {
+/** 車況卡片上的「預約」；label 用列表的短稱呼（listLiftLabel），30 列的 displayText 才不會撐大泡泡 */
+export function bookAction(liftId: number, label: string, date: string): PostbackAction {
   return {
     type: "postback",
     label: "預約",
@@ -115,7 +144,8 @@ function repairSiteAction(site: Site, label: string): PostbackAction {
   };
 }
 
-function repairLiftAction(liftId: number, label: string): PostbackAction {
+/** 報修選車列表上的「報修這台」；label 同樣用列表的短稱呼 */
+export function repairLiftAction(liftId: number, label: string): PostbackAction {
   return {
     type: "postback",
     label: "報修這台",
@@ -284,7 +314,7 @@ export function createLineAdapter({
       rules.queries.openRepairCounts(),
     ]);
     if (days.length === 0) return [replies.noLiftsToRepairAtSite()];
-    return replies.repairPickLift(days, openRepairs, (day) => repairLiftAction(day.lift.id, liftLabel(day.site.name, day.lift.code)));
+    return [replies.repairPickLift(days, openRepairs, (day) => repairLiftAction(day.lift.id, listLiftLabel(day.site.name, day.lift.code)))];
   }
 
   /** 選好車：記下這台車，請他輸入故障描述 */
@@ -301,16 +331,18 @@ export function createLineAdapter({
   async function onRepairDescription(user: User, lineUserId: string, text: string | null): Promise<LineMessage[]> {
     const draft = repairDrafts.get(lineUserId, now());
     if (!draft) return [replies.useMenu()];
-    if (text === null || !text.trim()) return replies.repairDescriptionRequired(REPAIR_CANCEL);
+    if (text === null || !text.trim()) return [replies.repairDescriptionRequired(REPAIR_CANCEL)];
     const result = await rules.commands.reportRepair(asUser(user), { liftId: draft.liftId, description: text });
     if (!result.ok) {
-      if (result.error.code === "invalid_input") return replies.repairDescriptionInvalid(result.error.message, REPAIR_CANCEL);
+      if (result.error.code === "invalid_input") return [replies.repairDescriptionInvalid(result.error.message, REPAIR_CANCEL)];
       repairDrafts.delete(lineUserId);
       return [replies.repairFailed(result.error.message)];
     }
     repairDrafts.delete(lineUserId);
     const [lift, site] = await Promise.all([rules.queries.findLift(result.value.liftId), rules.queries.findSite(result.value.siteId)]);
-    return lift && site ? [replies.repairReported(lift, site, result.value.description)] : [];
+    return lift && site
+      ? [replies.repairReported(taipeiDate(result.value.createdAt), lift, site, result.value.description)]
+      : [];
   }
 
   /** 選的日期不能預約時（例如隔天才按舊的日期選擇器）：說明原因，再給一個新的日期選擇器 */
@@ -318,7 +350,7 @@ export function createLineAdapter({
     const at = now();
     const badDate = checkUserReservableDate(at, date);
     if (!badDate) return null;
-    return replies.dateOutOfRange(badDate.message, reservationWindow(at), menuPostbackData(MENU_ACTIONS.reserve));
+    return [replies.dateOutOfRange(badDate.message, reservationWindow(at), menuPostbackData(MENU_ACTIONS.reserve))];
   }
 
   /**
@@ -352,13 +384,15 @@ export function createLineAdapter({
       rules.queries.openRepairCounts(),
     ]);
     if (days.length === 0) return [replies.noLiftsAtSite()];
-    return replies.dayCards(
-      date,
-      days,
-      user.id,
-      (day) => bookAction(day.lift.id, liftLabel(day.site.name, day.lift.code), date),
-      openRepairs,
-    );
+    return [
+      replies.dayCards(
+        date,
+        days,
+        user.id,
+        (day) => bookAction(day.lift.id, listLiftLabel(day.site.name, day.lift.code), date),
+        openRepairs,
+      ),
+    ];
   }
 
   /** 以這位使用者為操作者、現在時間的指令情境 */
@@ -392,9 +426,9 @@ export function createLineAdapter({
     const draft = noteDrafts.get(lineUserId, now());
     if (!draft) return [replies.useMenu()];
     const skip = bookWithoutNoteAction(draft.liftId, draft.date);
-    if (text === null || !text.trim()) return replies.reservationNoteRequired(skip);
+    if (text === null || !text.trim()) return [replies.reservationNoteRequired(skip)];
     const result = await rules.commands.reserve(asUser(user), { liftId: draft.liftId, date: draft.date, note: text });
-    if (!result.ok && result.error.code === "invalid_input") return replies.reservationNoteInvalid(result.error.message, skip);
+    if (!result.ok && result.error.code === "invalid_input") return [replies.reservationNoteInvalid(result.error.message, skip)];
     noteDrafts.delete(lineUserId);
     return reservedReply(result);
   }
@@ -404,7 +438,7 @@ export function createLineAdapter({
     if (!result.ok) return [replies.reserveFailed(result.error.message)];
     const r = result.value;
     const [lift, site] = await Promise.all([rules.queries.findLift(r.liftId), rules.queries.findSite(r.siteId)]);
-    return lift && site ? [replies.reserved(r.date, lift, site, r.note)] : [];
+    return lift && site ? [replies.reserved(r.date, lift, site, r.note, MY_RESERVATIONS)] : [];
   }
 
   async function onMyReservations(user: User): Promise<LineMessage[]> {
@@ -415,6 +449,17 @@ export function createLineAdapter({
     );
   }
 
+  /** 按下「取消」：先問「確定取消？」；已經不在我的預約裡或已過取消期限時，直接說明原因 */
+  async function onCancelAsk(user: User, params: URLSearchParams): Promise<LineMessage[]> {
+    const reservationId = idParam(params, "reservation");
+    const items = reservationId === null ? [] : await rules.queries.myReservations(user.id, now());
+    const item = items.find((i) => i.reservation.id === reservationId);
+    if (!item) return [replies.cancelFailed("找不到這筆預約，可能已經取消了")];
+    if (!item.cancellable) return [replies.cancelFailed(CANCEL_DEADLINE_MESSAGE)];
+    return [replies.confirmCancel(item, cancelConfirmAction(item.reservation.id), CANCEL_KEEP)];
+  }
+
+  /** 按下「確認」：真的取消 */
   async function onCancel(user: User, params: URLSearchParams): Promise<LineMessage[]> {
     const reservationId = idParam(params, "reservation");
     if (reservationId === null) return [replies.cancelFailed("找不到這筆預約")];
@@ -461,7 +506,11 @@ export function createLineAdapter({
       case MENU_ACTIONS.myReservations:
         return onMyReservations(user);
       case CANCEL_ACTION:
+        return onCancelAsk(user, params);
+      case CANCEL_CONFIRM_ACTION:
         return onCancel(user, params);
+      case CANCEL_KEEP_ACTION:
+        return [replies.cancelKept()];
       case MENU_ACTIONS.repair:
         return onRepair();
       case REPAIR_SITE_ACTION:

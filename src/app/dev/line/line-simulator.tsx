@@ -269,6 +269,10 @@ export function LineSimulator({ initial, initialSelected }: { initial: SimSnapsh
 
   const onAction = (action: LineAction) => {
     if (!current) return;
+    if (action.type === "uri") {
+      window.open(action.uri, "_blank", "noopener");
+      return;
+    }
     if (action.type === "datetimepicker") {
       setPicker(action);
       setPickedDate(dayjs(action.initial));
@@ -276,6 +280,10 @@ export function LineSimulator({ initial, initialSelected }: { initial: SimSnapsh
     }
     void run(() => postbackAction(current.lineUserId, action.data, null, action.displayText ?? action.label));
   };
+
+  // 快速回覆只顯示在最後一則訊息上；之後有新的訊息（例如按了按鈕）就收起
+  const lastEntry = snapshot.transcript.at(-1);
+  const quickReplies = lastEntry?.from === "bot" ? (lastEntry.message?.quickReply?.items ?? []) : [];
 
   const send = () => {
     if (!current || !draft.trim()) return;
@@ -390,6 +398,34 @@ export function LineSimulator({ initial, initialSelected }: { initial: SimSnapsh
           </Flex>
         )}
       </div>
+
+      {quickReplies.length > 0 && (
+        <Flex
+          gap={8}
+          aria-label="快速回覆"
+          style={{
+            padding: "8px 12px",
+            overflowX: "auto",
+            borderTop: `1px solid ${token.colorBorderSecondary}`,
+            background: "#f8fafc",
+            scrollbarWidth: "thin",
+          }}
+        >
+          {quickReplies.map((item, i) => (
+            <Button
+              key={i}
+              shape="round"
+              size="small"
+              icon={item.action.type === "datetimepicker" ? <CalendarOutlined /> : undefined}
+              disabled={busy}
+              onClick={() => onAction(item.action)}
+              style={{ flexShrink: 0, borderColor: LINE_GREEN, color: "#047857" }}
+            >
+              {item.action.label}
+            </Button>
+          ))}
+        </Flex>
+      )}
 
       <Flex gap={8} style={{ padding: 12, borderTop: `1px solid ${token.colorBorderSecondary}` }}>
         <Input

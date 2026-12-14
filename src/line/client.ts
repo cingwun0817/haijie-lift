@@ -13,32 +13,68 @@ export type DatePickerAction = {
   min: string;
   max: string;
 };
-export type LineAction = PostbackAction | DatePickerAction;
+/** 開啟網址（例如平台首頁） */
+export type UriAction = { type: "uri"; label: string; uri: string };
+export type LineAction = PostbackAction | DatePickerAction | UriAction;
+
+type Spacing = "none" | "xs" | "sm" | "md" | "lg" | "xl" | "xxl";
 
 export type FlexText = {
   type: "text";
   text: string;
-  size?: "xs" | "sm" | "md" | "lg" | "xl";
+  size?: "xxs" | "xs" | "sm" | "md" | "lg" | "xl" | "xxl";
   weight?: "regular" | "bold";
   color?: string;
   wrap?: boolean;
+  flex?: number;
+  margin?: Spacing;
+  align?: "start" | "end" | "center";
+  gravity?: "top" | "bottom" | "center";
 };
 export type FlexButton = {
   type: "button";
   action: LineAction;
-  style?: "primary" | "secondary";
+  style?: "primary" | "secondary" | "link";
   color?: string;
   height?: "sm" | "md";
+  flex?: number;
+  margin?: Spacing;
+  gravity?: "top" | "bottom" | "center";
 };
-export type FlexSeparator = { type: "separator"; margin?: "sm" | "md" | "lg" };
-export type FlexBox = { type: "box"; layout: "vertical"; contents: FlexComponent[]; spacing?: "xs" | "sm" | "md" | "lg" };
+export type FlexSeparator = { type: "separator"; margin?: Spacing; color?: string };
+export type FlexBox = {
+  type: "box";
+  layout: "vertical" | "horizontal" | "baseline";
+  contents: FlexComponent[];
+  spacing?: Spacing;
+  margin?: Spacing;
+  flex?: number;
+  backgroundColor?: string;
+  cornerRadius?: "none" | "xs" | "sm" | "md" | "lg" | "xl" | "xxl";
+  paddingAll?: Spacing;
+  paddingStart?: Spacing;
+  paddingEnd?: Spacing;
+  width?: string;
+  alignItems?: "flex-start" | "center" | "flex-end";
+};
 export type FlexComponent = FlexBox | FlexText | FlexButton | FlexSeparator;
-export type FlexBubble = { type: "bubble"; size?: "kilo" | "mega"; body?: FlexBox; footer?: FlexBox };
+export type FlexBubble = {
+  type: "bubble";
+  size?: "nano" | "micro" | "deca" | "hecto" | "kilo" | "mega" | "giga";
+  header?: FlexBox;
+  body?: FlexBox;
+  footer?: FlexBox;
+  styles?: { header?: { backgroundColor?: string } };
+};
 export type FlexCarousel = { type: "carousel"; contents: FlexBubble[] };
 
-export type TextMessage = { type: "text"; text: string };
+/** 快速回覆：顯示在聊天室下方的按鈕，按下後就收起；只有一次回覆的最後一則訊息上的會顯示 */
+export type QuickReplyItem = { type: "action"; action: PostbackAction | DatePickerAction };
+export type QuickReply = { items: QuickReplyItem[] };
+
+export type TextMessage = { type: "text"; text: string; quickReply?: QuickReply };
 /** Flex 訊息；altText 顯示在通知和聊天列表 */
-export type FlexMessage = { type: "flex"; altText: string; contents: FlexBubble | FlexCarousel };
+export type FlexMessage = { type: "flex"; altText: string; contents: FlexBubble | FlexCarousel; quickReply?: QuickReply };
 
 export type LineMessage = TextMessage | FlexMessage;
 
