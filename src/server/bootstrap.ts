@@ -4,7 +4,7 @@ import { migrate } from "@/db/migrations";
 import { assertDevModeAllowed, devModeEnabled } from "@/line/dev-mode";
 import { app } from "./app";
 
-/** 伺服器啟動時執行：建立資料表結構，並在第一次啟動時建立管理者帳號。 */
+/** 伺服器啟動時執行：建立資料表結構，並在第一次啟動時建立系統管理員帳號。 */
 export async function bootstrap(): Promise<void> {
   sessionSecret(); // 及早檢查設定
   assertDevModeAllowed();
@@ -16,11 +16,11 @@ export async function bootstrap(): Promise<void> {
   const password = process.env.ADMIN_PASSWORD;
   if (!username || !password) {
     if ((await store.admins.count()) === 0) {
-      throw new Error("尚未建立管理者：請設定 ADMIN_USERNAME 與 ADMIN_PASSWORD");
+      throw new Error("尚未建立系統管理員：請設定 ADMIN_USERNAME 與 ADMIN_PASSWORD");
     }
     return;
   }
   if ((await ensureAdmin(store, username, password)) === "created") {
-    console.log(`[bootstrap] 已建立管理者帳號：${username}`);
+    console.log(`[bootstrap] 已建立系統管理員帳號：${username}`);
   }
 }

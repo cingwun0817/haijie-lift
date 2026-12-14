@@ -43,7 +43,7 @@ export function LoginCard({ isDev }: { isDev: boolean }) {
             <Typography.Title level={3} style={{ margin: 0 }}>
               自走車預約管理
             </Typography.Title>
-            <Typography.Text type="secondary">請登入管理者帳號</Typography.Text>
+            <Typography.Text type="secondary">請登入系統管理員帳號</Typography.Text>
           </Flex>
           {isDev && (
             <Tag color="gold" variant="filled" style={{ marginInlineEnd: 0 }}>

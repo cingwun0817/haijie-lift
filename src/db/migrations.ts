@@ -92,6 +92,26 @@ export const migrations: { id: string; statements: string[] }[] = [
         ADD COLUMN cancelled_by_id INT UNSIGNED NULL AFTER cancelled_by_type`,
     ],
   },
+  {
+    id: "0006_roles",
+    statements: [
+      // 角色是使用者身上的屬性（ADR-0001）；既有的人都是使用者
+      `ALTER TABLE users
+        ADD COLUMN role ENUM('user', 'manager', 'super_manager') NOT NULL DEFAULT 'user' AFTER status`,
+      // 操作紀錄記下操作當時的角色與操作管道。既有紀錄：系統管理員（actor_type = 'admin'）只會在平台操作，
+      // 使用者在這之前只能在聊天室操作，而且都還是使用者
+      `ALTER TABLE audit_log
+        ADD COLUMN actor_role ENUM('user', 'manager', 'super_manager', 'system_admin') NULL AFTER actor_id,
+        ADD COLUMN channel ENUM('chat', 'platform') NULL AFTER actor_role`,
+      `UPDATE audit_log SET
+        actor_role = IF(actor_type = 'admin', 'system_admin', 'user'),
+        channel = IF(actor_type = 'admin', 'platform', 'chat')
+       WHERE actor_role IS NULL OR channel IS NULL`,
+      `ALTER TABLE audit_log
+        MODIFY actor_role ENUM('user', 'manager', 'super_manager', 'system_admin') NOT NULL,
+        MODIFY channel ENUM('chat', 'platform') NOT NULL`,
+    ],
+  },
 ];
 
 /** 套用尚未執行的 migration。可重複呼叫。 */

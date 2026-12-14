@@ -1,16 +1,18 @@
-import type { Actor, AuditAction, AuditEntry, AuditTarget, DateRange, Lift, LiftStatus, Reservation, User } from "./types";
+import type { Actor, ActorRole, AuditAction, AuditEntry, AuditTarget, Channel, DateRange, Lift, LiftStatus, Reservation, User } from "./types";
 
 export type NewLift = { code: string; name: string; note: string; status: LiftStatus };
 export type LiftPatch = Partial<Pick<Lift, "name" | "note" | "status">>;
 
 export type NewUser = Omit<User, "id">;
-export type UserPatch = Partial<Pick<User, "name" | "note" | "status">>;
+export type UserPatch = Partial<Pick<User, "name" | "note" | "status" | "role">>;
 
 export type NewReservation = Omit<Reservation, "id" | "status" | "cancelledAt" | "cancelledBy">;
 
 export type NewAuditEntry = {
   occurredAt: Date;
   actor: Actor;
+  actorRole: ActorRole;
+  channel: Channel;
   action: AuditAction;
   target: AuditTarget;
   summary: Record<string, unknown>;

@@ -12,6 +12,7 @@ import {
   Modal,
   Popconfirm,
   Segmented,
+  Select,
   Space,
   Table,
   Tag,
@@ -22,9 +23,14 @@ import {
 import { usePathname, useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 import { formatTaipeiDateTime } from "@/lib/taipei-time";
-import { USER_NAME_MAX_LENGTH, type User, type UserStatus } from "@/reservation/types";
-import { USER_STATUS, USER_STATUS_ORDER } from "../../user-status";
-import { activateUserAction, updateUserAction } from "./actions";
+import { ROLES, USER_NAME_MAX_LENGTH, type Role, type User, type UserStatus } from "@/reservation/types";
+import { USER_ROLE, USER_STATUS, USER_STATUS_ORDER } from "../../user-status";
+import { activateUserAction, changeUserRoleAction, updateUserAction } from "./actions";
+
+/** 列表的一列：使用者，加上目前的操作者能不能處理他、能不能調整他的角色 */
+export type UserRow = User & { canManage: boolean; canAssignRole: boolean };
+
+const CANNOT_MANAGE_HINT = "管理者只能處理角色為使用者的人";
 
 
 type Filter = UserStatus | "all";
@@ -47,6 +53,31 @@ function LineBinding({ lineUserId }: { lineUserId: string }) {
         </Typography.Text>
       </Space>
     </Tooltip>
+  );
+}
+
+function RoleTag({ role }: { role: Role }) {
+  return (
+    <Tag color={USER_ROLE[role].color} variant="filled" style={{ marginInlineEnd: 0 }}>
+      {USER_ROLE[role].label}
+    </Tag>
+  );
+}
+
+function RoleCell({ user, onChange, saving }: { user: UserRow; onChange: (role: Role) => void; saving: boolean }) {
+  if (!user.canAssignRole) return <RoleTag role={user.role} />;
+  return (
+    <Select<Role>
+      size="small"
+      value={user.role}
+      loading={saving}
+      disabled={saving}
+      onChange={onChange}
+      popupMatchSelectWidth={false}
+      aria-label={`${user.name} 的角色`}
+      style={{ width: 116 }}
+      options={ROLES.map((r) => ({ value: r, label: <RoleTag role={r} /> }))}
+    />
   );
 }
 
@@ -112,13 +143,15 @@ export function UsersTable({
   counts,
   status,
 }: {
-  users: User[];
+  users: UserRow[];
   counts: Record<UserStatus, number>;
   status: Filter;
 }) {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const router = useRouter();
   const pathname = usePathname();
+  const [roleSavingId, setRoleSavingId] = useState<number | null>(null);
+  const [savingRole, startSavingRole] = useTransition();
   // 關閉時保留 editing，讓對話框的關閉動畫期間內容不會消失
   const [editing, setEditing] = useState<User | null>(null);
   const [editOpen, setEditOpen] = useState(false);
@@ -163,7 +196,28 @@ export function UsersTable({
     }
   };
 
-  const columns: TableColumnsType<User> = [
+  const changeRole = (user: UserRow, role: Role) =>
+    modal.confirm({
+      title: `把 ${user.name} 的角色改成「${USER_ROLE[role].label}」？`,
+      content:
+        role === "user"
+          ? "改成使用者後，他在平台上就不能再管理任何資料。"
+          : `改成${USER_ROLE[role].label}後，他在平台上就能${role === "super_manager" ? "處理所有人、調整其他人的角色" : "管理自走車、預約，以及角色為使用者的人"}。`,
+      okText: "確定調整",
+      cancelText: "取消",
+      onOk: () => {
+        setRoleSavingId(user.id);
+        // 送出和之後重新整理列表都在同一個 transition 裡，期間那一列的角色選單顯示讀取中
+        startSavingRole(async () => {
+          const result = await changeUserRoleAction(user.id, role);
+          if (!result.ok) message.error(result.error.message);
+          else message.success(`已把 ${user.name} 改成${USER_ROLE[role].label}`);
+          router.refresh();
+        });
+      },
+    });
+
+  const columns: TableColumnsType<UserRow> = [
     {
       title: "名字",
       dataIndex: "name",
@@ -179,6 +233,14 @@ export function UsersTable({
         <Tag color={USER_STATUS[s].color} variant="filled">
           {USER_STATUS[s].label}
         </Tag>
+      ),
+    },
+    {
+      title: "角色",
+      dataIndex: "role",
+      width: 140,
+      render: (_: Role, user) => (
+        <RoleCell user={user} saving={roleSavingId === user.id && savingRole} onChange={(role) => changeRole(user, role)} />
       ),
     },
     {
@@ -206,32 +268,39 @@ export function UsersTable({
       align: "right",
       // 小螢幕表格要左右捲動；啟用按鈕固定在右邊，不用捲動就按得到
       fixed: "right",
-      render: (_, user) => (
-        <Space size={4}>
-          {user.status !== "active" && (
-            <Popconfirm
-              title={`啟用 ${user.name}？`}
-              description="啟用後他就能預約，系統會推播通知他。"
-              okText="啟用"
-              cancelText="取消"
-              onConfirm={() => activate(user)}
-            >
-              <Button
-                type="primary"
-                ghost
-                size="small"
-                icon={<CheckCircleOutlined />}
-                loading={activatingId === user.id}
+      render: (_, user) =>
+        !user.canManage ? (
+          <Tooltip title={CANNOT_MANAGE_HINT}>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              無法處理
+            </Typography.Text>
+          </Tooltip>
+        ) : (
+          <Space size={4}>
+            {user.status !== "active" && (
+              <Popconfirm
+                title={`啟用 ${user.name}？`}
+                description="啟用後他就能預約，系統會推播通知他。"
+                okText="啟用"
+                cancelText="取消"
+                onConfirm={() => activate(user)}
               >
-                啟用
-              </Button>
-            </Popconfirm>
-          )}
-          <Button type="text" size="small" icon={<EditOutlined />} onClick={() => openEdit(user)}>
-            編輯
-          </Button>
-        </Space>
-      ),
+                <Button
+                  type="primary"
+                  ghost
+                  size="small"
+                  icon={<CheckCircleOutlined />}
+                  loading={activatingId === user.id}
+                >
+                  啟用
+                </Button>
+              </Popconfirm>
+            )}
+            <Button type="text" size="small" icon={<EditOutlined />} onClick={() => openEdit(user)}>
+              編輯
+            </Button>
+          </Space>
+        ),
     },
   ];
 
@@ -266,13 +335,13 @@ export function UsersTable({
             style={{ maxWidth: 280 }}
           />
         </Flex>
-        <Table<User>
+        <Table<UserRow>
           rowKey="id"
           columns={columns}
           dataSource={visible}
           loading={filtering}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
-          scroll={{ x: 900 }}
+          scroll={{ x: 1040 }}
           locale={{
             emptyText: (
               <Empty
