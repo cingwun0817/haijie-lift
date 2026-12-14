@@ -29,6 +29,8 @@ import {
   type Trade,
   type Site,
   type User,
+  type ReservationDayCount,
+  type UserDisableOutcome,
   type UserStatus,
 } from "./types";
 
@@ -211,6 +213,12 @@ export type ReserveInput = { liftId: number; date: string };
 
 /** 日期範圍沒有上限時用的最後一天（MariaDB DATE 的上限） */
 const LAST_DATE = "9999-12-31";
+
+/** 日期範圍沒有下限時用的第一天（MariaDB DATE 的下限） */
+const FIRST_DATE = "1000-01-01";
+
+/** 已停用的使用者被擋下時的說明；預約、補填資料共用 */
+const USER_DISABLED_MESSAGE = "你的帳號已停用，如有需要請聯絡管理者";
 
 const LIFT_STATUSES: readonly LiftStatus[] = ["available", "maintenance", "retired"];
 
@@ -697,7 +705,7 @@ export function createReservationRules(store: Store) {
         const before = await tx.users.findById(userId);
         if (!before) return userNotFound();
         if (before.status === "disabled") {
-          return { code: "user_not_active", message: "你的帳號已停用，如有需要請聯絡管理者" };
+          return { code: "user_not_active", message: USER_DISABLED_MESSAGE };
         }
         if (before[field]) {
           return invalid(`${field === "phone" ? "電話" : "工種"}已經填過了，如需修改請聯絡管理者`);
@@ -719,12 +727,15 @@ export function createReservationRules(store: Store) {
   };
 
   const adminUserCommands = {
-    /** 管理者啟用使用者；產生一則給他本人的通知。 */
+    /**
+     * 管理者啟用使用者（待啟用的人第一次啟用，或已停用的人重新啟用）；產生一則給他本人的通知。
+     * 重新啟用時，停用時被取消的預約不會恢復。
+     */
     async activateUser(ctx: CommandContext, userId: number): Promise<CommandResult<User>> {
       const op = await authorize(ctx, "platform.manage");
       if ("code" in op) return fail(op);
       const outcome = await store.transaction(async (tx): Promise<User | RuleError> => {
-        const before = await tx.users.findById(userId);
+        const before = await tx.users.lock(userId);
         if (!before) return userNotFound();
         const denied = cannotManage(op, before);
         if (denied) return denied;
@@ -742,6 +753,62 @@ export function createReservationRules(store: Store) {
       });
       if ("code" in outcome) return fail(outcome);
       return { ok: true, value: outcome, notifications: [{ userId, kind: "user.activated" }] };
+    },
+
+    /**
+     * 管理者停用使用者（例如離職）。在同一個交易中取消他台灣時間今天以後的所有有效預約，
+     * 每筆取消和停用本身都寫入操作紀錄；不推播通知。不能停用自己。
+     */
+    async disableUser(ctx: CommandContext, userId: number): Promise<CommandResult<UserDisableOutcome>> {
+      const op = await authorize(ctx, "platform.manage");
+      if ("code" in op) return fail(op);
+      if (op.userId === userId) return fail(forbidden("不能停用自己"));
+      const today = taipeiDate(ctx.now);
+      const outcome = await store.transaction(async (tx): Promise<UserDisableOutcome | RuleError> => {
+        // 先鎖住使用者和他的有效預約，再做任何一般讀取：
+        // 鎖住使用者後，他不能同時預約；鎖住預約後，他不能同時取消它們
+        const before = await tx.users.lock(userId);
+        if (!before) return userNotFound();
+        const denied = cannotManage(op, before);
+        if (denied) return denied;
+        if (before.status === "disabled") {
+          return { code: "user_already_disabled", message: `${before.name}已經停用` };
+        }
+        const toCancel = await tx.reservations.lockActiveForUser(userId, today);
+        const after = await tx.users.update(userId, { status: "disabled" });
+        if (!after) return userNotFound();
+        const cancelled: Reservation[] = [];
+        for (const r of toCancel) {
+          const done = await tx.reservations.cancel(r.id, { at: ctx.now, by: ctx.actor });
+          // 已經鎖住，不會被別人取消；萬一發生就整筆撤回，避免只取消一部分
+          if (!done) throw new Error(`預約 ${r.id} 取消失敗`);
+          const [lift, site] = await Promise.all([tx.lifts.findById(done.liftId), tx.sites.findById(done.siteId)]);
+          await tx.auditLog.append({
+            occurredAt: ctx.now,
+            ...auditActor(op),
+            action: "reservation.cancelled",
+            target: { type: "reservation", id: done.id },
+            summary: { ...reservationSummary(done, lift, site, after), reason: "user.disabled" },
+          });
+          cancelled.push(done);
+        }
+        await tx.auditLog.append({
+          occurredAt: ctx.now,
+          ...auditActor(op),
+          action: "user.disabled",
+          target: { type: "user", id: userId },
+          summary: {
+            name: after.name,
+            before: before.status,
+            after: after.status,
+            cancelledReservationIds: cancelled.map((r) => r.id),
+          },
+        });
+        return { user: after, cancelled };
+      });
+      if ("code" in outcome) return fail(outcome);
+      // 停用連帶取消不推播
+      return { ok: true, value: outcome, notifications: [] };
     },
 
     async updateUser(ctx: CommandContext, userId: number, raw: UpdateUserInput): Promise<CommandResult<User>> {
@@ -839,7 +906,7 @@ export function createReservationRules(store: Store) {
         return fail({ code: "user_not_active", message: "尚未啟用，請等管理者啟用後再預約" });
       }
       if (user.status === "disabled") {
-        return fail({ code: "user_not_active", message: "你的帳號已停用，如有需要請聯絡管理者" });
+        return fail({ code: "user_not_active", message: USER_DISABLED_MESSAGE });
       }
       const lift = await store.lifts.findById(input.liftId);
       if (!lift) return fail(liftNotFound());
@@ -854,6 +921,10 @@ export function createReservationRules(store: Store) {
           const current = await tx.lifts.lock(lift.id);
           if (!current) return liftNotFound();
           if (current.status !== "available") return liftUnavailable(current, site);
+          // 鎖住使用者再確認一次狀態：管理者可能剛好同時停用他（停用會連帶取消今天以後的預約）
+          const me = await tx.users.lock(userId);
+          if (!me) return userNotFound();
+          if (me.status !== "active") return { code: "user_not_active", message: USER_DISABLED_MESSAGE };
           // 記下預約當時的廠區（以鎖住後讀到的為準）：之後車子換廠區，這筆預約仍屬於原本的廠區
           const currentSite = current.siteId === lift.siteId ? site : await tx.sites.findById(current.siteId);
           const reservation = await tx.reservations.insert({
@@ -1051,6 +1122,21 @@ export function createReservationRules(store: Store) {
     async countUsersByStatus(): Promise<Record<UserStatus, number>> {
       const counts: Record<UserStatus, number> = { pending: 0, active: 0, disabled: 0 };
       for (const user of await store.users.list()) counts[user.status]++;
+      return counts;
+    },
+
+    /**
+     * 每位使用者的預約天數（只列出有有效預約的人）：本月（台灣時間）和累計，已取消的預約不計入。
+     * 本月是預約日期落在台灣時間本月 1 日到月底的天數，包含本月還沒到的日期。
+     */
+    async reservationDayCounts(now: Date): Promise<Record<number, ReservationDayCount>> {
+      const month = taipeiDate(now).slice(0, 7);
+      const counts: Record<number, ReservationDayCount> = {};
+      for (const r of await store.reservations.listActive({ from: FIRST_DATE, to: LAST_DATE })) {
+        const c = (counts[r.userId] ??= { thisMonth: 0, total: 0 });
+        c.total++;
+        if (r.date.startsWith(month)) c.thisMonth++;
+      }
       return counts;
     },
 

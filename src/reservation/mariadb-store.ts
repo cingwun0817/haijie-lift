@@ -288,6 +288,11 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
       const [rows] = await db.query<UserRow[]>(`SELECT ${USER_COLUMNS} FROM users WHERE id = ?`, [id]);
       return rows[0] ? toUser(rows[0]) : null;
     },
+    async lock(id) {
+      // 鎖定讀取讀的是最新已提交的資料，不會建立交易的讀取快照
+      const [rows] = await db.query<UserRow[]>(`SELECT ${USER_COLUMNS} FROM users WHERE id = ? FOR UPDATE`, [id]);
+      return rows[0] ? toUser(rows[0]) : null;
+    },
     async findByLineUserId(lineUserId) {
       const [rows] = await db.query<UserRow[]>(`SELECT ${USER_COLUMNS} FROM users WHERE line_user_id = ?`, [
         lineUserId,
@@ -360,6 +365,14 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
         `SELECT ${RESERVATION_COLUMNS} FROM reservations
          WHERE status = 'active' AND lift_id = ? AND date >= ? ORDER BY date, id FOR UPDATE`,
         [liftId, from],
+      );
+      return rows.map(toReservation);
+    },
+    async lockActiveForUser(userId, from) {
+      const [rows] = await db.query<ReservationRow[]>(
+        `SELECT ${RESERVATION_COLUMNS} FROM reservations
+         WHERE status = 'active' AND user_id = ? AND date >= ? ORDER BY date, id FOR UPDATE`,
+        [userId, from],
       );
       return rows.map(toReservation);
     },

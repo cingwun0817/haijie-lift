@@ -143,6 +143,9 @@ export function createMemoryStore(): Store {
         const user = state.users.find((u) => u.id === id);
         return user ? structuredClone(user) : null;
       },
+      async lock(id) {
+        return inTx.users.findById(id);
+      },
       async findByLineUserId(lineUserId) {
         const user = state.users.find((u) => u.lineUserId === lineUserId);
         return user ? structuredClone(user) : null;
@@ -197,6 +200,9 @@ export function createMemoryStore(): Store {
           .filter((r) => r.status === "active" && r.userId === userId && r.date >= from)
           .map((r) => structuredClone(r))
           .sort(byDateThenId);
+      },
+      async lockActiveForUser(userId, from) {
+        return inTx.reservations.listActiveForUser(userId, from);
       },
       async lockActiveForLift(liftId, from) {
         return state.reservations

@@ -353,4 +353,87 @@ describe("預約規則模組（MariaDB）", () => {
       await expectNoLiftsInDisabledSites();
     });
   });
+
+  describe("停用使用者", () => {
+    async function activeUser(name: string): Promise<User> {
+      const registered = await rules.commands.registerUser(admin, { lineUserId: `U-${name}`, name, phone: "0912345678", trade: "partition" });
+      if (!registered.ok) throw new Error("setup failed");
+      await rules.commands.activateUser(admin, registered.value.id);
+      return registered.value;
+    }
+    async function lifts(n: number): Promise<number[]> {
+      const ids = [];
+      for (let i = 0; i < n; i++) {
+        const lift = await rules.commands.createLift(admin, { siteId, code: `A-0${i}`, name: "車", note: "" });
+        if (!lift.ok) throw new Error("setup failed");
+        ids.push(lift.value.id);
+      }
+      return ids;
+    }
+    const as = (u: User): CommandContext => ({ actor: { type: "user", userId: u.id }, now: admin.now });
+
+    it("停用後，狀態、連帶取消和操作紀錄都寫入資料庫並可讀回；預約天數只算有效預約", async () => {
+      const [a, b] = await lifts(2);
+      const ming = await activeUser("王小明");
+      const kept = await rules.commands.reserve(as(ming), { liftId: a, date: "2026-12-13" });
+      const later = await rules.commands.reserve(as(ming), { liftId: b, date: "2026-12-14" });
+      if (!kept.ok || !later.ok) throw new Error("setup failed");
+      // 隔天才停用：12/13 的預約已經過去，不會被取消
+      const nextDay: CommandContext = { ...admin, now: new Date("2026-12-14T01:00:00Z") };
+
+      const result = await rules.commands.disableUser(nextDay, ming.id);
+
+      expect(result.ok && result.value.cancelled.map((r) => r.id)).toEqual([later.value.id]);
+      const store = createMariaDbStore(db.pool);
+      expect((await store.users.findById(ming.id))?.status).toBe("disabled");
+      expect((await store.reservations.findById(later.value.id))?.status).toBe("cancelled");
+      expect((await store.reservations.findById(kept.value.id))?.status).toBe("active");
+      expect((await rules.queries.listAuditLog()).slice(0, 2).map((e) => e.action).sort()).toEqual([
+        "reservation.cancelled",
+        "user.disabled",
+      ]);
+      expect(await rules.queries.reservationDayCounts(nextDay.now)).toEqual({ [ming.id]: { thisMonth: 1, total: 1 } });
+    });
+
+    it("同時預約和停用：之後不會留下他今天以後的有效預約", async () => {
+      const liftIds = await lifts(6);
+      for (let round = 0; round < 5; round++) {
+        const ming = await activeUser(`王小明${round}`);
+
+        const [change, ...reserves] = await Promise.all([
+          rules.commands.disableUser(admin, ming.id),
+          ...liftIds.map((liftId, i) => rules.commands.reserve(as(ming), { liftId, date: `2026-12-${14 + i}` })),
+        ]);
+
+        if (!change.ok) throw new Error(change.error.message);
+        const succeeded = reserves.flatMap((r) => (r.ok ? [r.value.id] : []));
+        // 先成立的預約都被連帶取消；晚到的預約被擋下，原因是帳號已停用
+        expect(change.value.cancelled.map((c) => c.id).sort()).toEqual(succeeded.sort());
+        for (const r of reserves) if (!r.ok) expect(r.error.code).toBe("user_not_active");
+        expect(await createMariaDbStore(db.pool).reservations.listActiveForUser(ming.id, "2026-12-13")).toEqual([]);
+      }
+    });
+
+    it("使用者同時取消自己的預約時，每筆預約只被取消一次，不會出錯", async () => {
+      const liftIds = await lifts(4);
+      const ming = await activeUser("王小明");
+      const reservations: Reservation[] = [];
+      for (const [i, liftId] of liftIds.entries()) {
+        const r = await rules.commands.reserve(as(ming), { liftId, date: `2026-12-${14 + i}` });
+        if (!r.ok) throw new Error("setup failed");
+        reservations.push(r.value);
+      }
+
+      const [change, ...cancels] = await Promise.all([
+        rules.commands.disableUser(admin, ming.id),
+        ...reservations.map((r) => rules.commands.cancelReservation(as(ming), r.id)),
+      ]);
+
+      if (!change.ok) throw new Error(change.error.message);
+      expect(change.value.cancelled.length + cancels.filter((c) => c.ok).length).toBe(4);
+      for (const c of cancels) if (!c.ok) expect(c.error.code).toBe("reservation_not_active");
+      const log = await rules.queries.listAuditLog();
+      expect(log.filter((e) => e.action === "reservation.cancelled")).toHaveLength(4);
+    });
+  });
 });

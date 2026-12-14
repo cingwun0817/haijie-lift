@@ -142,6 +142,15 @@ export type RegistrationDraft = {
   updatedAt: Date;
 };
 
+/** 使用者停用的結果：停用後的使用者，以及因此被取消的預約（依日期排序） */
+export type UserDisableOutcome = { user: User; cancelled: Reservation[] };
+
+/**
+ * 每位使用者的預約天數，只計算有效預約。同一天一位使用者只能有一筆有效預約，所以筆數就是天數。
+ * thisMonth 是預約日期落在台灣時間本月（1 日到月底，含之後的日期）的天數；total 是全部的天數。
+ */
+export type ReservationDayCount = { thisMonth: number; total: number };
+
 /** 預約狀態：有效、已取消（取消採軟刪除，紀錄保留）。 */
 export type ReservationStatus = "active" | "cancelled";
 
@@ -199,6 +208,7 @@ export type AuditAction =
   | "lift.moved"
   | "user.registered"
   | "user.activated"
+  | "user.disabled"
   | "user.updated"
   | "user.role_changed"
   | "reservation.created"
@@ -254,6 +264,7 @@ export type RuleErrorCode =
   | "user_not_found"
   | "line_user_taken"
   | "user_already_active"
+  | "user_already_disabled"
   | "user_not_active"
   | "lift_unavailable"
   | "lift_retired"
