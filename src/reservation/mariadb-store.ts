@@ -33,6 +33,9 @@ type ReservationRow = RowDataPacket & {
   created_at: Date;
   created_by_type: Actor["type"];
   created_by_id: number;
+  cancelled_at: Date | null;
+  cancelled_by_type: Actor["type"] | null;
+  cancelled_by_id: number | null;
 };
 type AdminRow = RowDataPacket & { id: number; username: string; password_hash: string };
 type AuditRow = RowDataPacket & {
@@ -50,7 +53,8 @@ const LIFT_COLUMNS = "id, code, name, note, status";
 const USER_COLUMNS = "id, line_user_id, name, status, note, created_at";
 // DATE 欄位以字串讀回，不經過 JavaScript 的 Date（會受時區影響）
 const RESERVATION_COLUMNS =
-  "id, DATE_FORMAT(date, '%Y-%m-%d') AS date, lift_id, user_id, status, created_at, created_by_type, created_by_id";
+  "id, DATE_FORMAT(date, '%Y-%m-%d') AS date, lift_id, user_id, status, created_at, created_by_type, created_by_id, " +
+  "cancelled_at, cancelled_by_type, cancelled_by_id";
 
 function toUser(r: UserRow): User {
   return {
@@ -88,6 +92,9 @@ function toReservation(r: ReservationRow): Reservation {
     status: r.status,
     createdAt: r.created_at,
     createdBy: toActor(r.created_by_type, r.created_by_id),
+    cancelledAt: r.cancelled_at,
+    cancelledBy:
+      r.cancelled_by_type && r.cancelled_by_id !== null ? toActor(r.cancelled_by_type, r.cancelled_by_id) : null,
   };
 }
 
@@ -202,7 +209,28 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
             [input.date, input.liftId, input.userId, input.createdAt, input.createdBy.type, actorId(input.createdBy)],
           ),
       );
-      return structuredClone({ id: res.insertId, ...input, status: "active" as const });
+      return structuredClone({ id: res.insertId, ...input, status: "active" as const, cancelledAt: null, cancelledBy: null });
+    },
+    async findById(id) {
+      const [rows] = await db.query<ReservationRow[]>(`SELECT ${RESERVATION_COLUMNS} FROM reservations WHERE id = ?`, [id]);
+      return rows[0] ? toReservation(rows[0]) : null;
+    },
+    async cancel(id, { at, by }) {
+      // 條件裡帶 status = 'active'：同時取消兩次時，後到的一次影響 0 列
+      const [res] = await db.query<ResultSetHeader>(
+        `UPDATE reservations SET status = 'cancelled', cancelled_at = ?, cancelled_by_type = ?, cancelled_by_id = ?
+         WHERE id = ? AND status = 'active'`,
+        [at, by.type, actorId(by), id],
+      );
+      return res.affectedRows === 0 ? null : reservations.findById(id);
+    },
+    async listActiveForUser(userId, from) {
+      const [rows] = await db.query<ReservationRow[]>(
+        `SELECT ${RESERVATION_COLUMNS} FROM reservations
+         WHERE status = 'active' AND user_id = ? AND date >= ? ORDER BY date, id`,
+        [userId, from],
+      );
+      return rows.map(toReservation);
     },
     async listActive({ from, to }) {
       const [rows] = await db.query<ReservationRow[]>(

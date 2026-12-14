@@ -45,7 +45,7 @@ function Component({ node, onAction, disabled }: { node: FlexComponent; onAction
         fontWeight: 600,
         cursor: disabled ? "not-allowed" : "pointer",
         opacity: disabled ? 0.6 : 1,
-        background: primary ? (node.color ?? "#2563eb") : "transparent",
+        background: primary ? (node.color ?? "#2563eb") : "#f1f5f9",
         color: primary ? "#fff" : (node.color ?? "#2563eb"),
       };
       return (

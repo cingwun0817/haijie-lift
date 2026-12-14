@@ -69,6 +69,9 @@ export type Reservation = {
   createdAt: Date;
   /** 建立預約的操作者：使用者本人，或替他補登的管理者 */
   createdBy: Actor;
+  /** 取消的時間和操作者；有效預約是 null */
+  cancelledAt: Date | null;
+  cancelledBy: Actor | null;
 };
 
 /** 查詢結果裡的預約，附上預約人目前的名字 */
@@ -76,6 +79,9 @@ export type ReservationView = Reservation & { userName: string };
 
 /** 某台自走車在某一天的狀態：可預約、已被預約、維修中 */
 export type LiftDayState = "available" | "reserved" | "maintenance";
+
+/** 「我的預約」的一筆：預約、預約的自走車，以及現在還能不能由使用者自己取消 */
+export type MyReservation = { reservation: Reservation; lift: Lift; cancellable: boolean };
 
 /** 某台自走車在某一天的車況 */
 export type LiftDay = { lift: Lift; state: LiftDayState; reservation: ReservationView | null };
@@ -92,7 +98,8 @@ export type AuditAction =
   | "user.registered"
   | "user.activated"
   | "user.updated"
-  | "reservation.created";
+  | "reservation.created"
+  | "reservation.cancelled";
 
 export type AuditTarget =
   | { type: "lift"; id: number }
@@ -130,6 +137,9 @@ export type RuleErrorCode =
   | "date_out_of_range"
   | "lift_taken"
   | "user_has_reservation"
+  | "reservation_not_found"
+  | "reservation_not_active"
+  | "cancel_deadline_passed"
   | "forbidden"
   | "invalid_input";
 

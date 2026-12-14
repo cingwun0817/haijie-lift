@@ -129,7 +129,15 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
       it("新增後是有效預約，原樣讀回", async () => {
         const r = await store.reservations.insert(base(lift1, user2, "2026-12-14"));
 
-        expect(r).toEqual({ id: r.id, status: "active", ...base(lift1, user2, "2026-12-14") });
+        expect(r).toEqual({
+          id: r.id,
+          status: "active",
+          cancelledAt: null,
+          cancelledBy: null,
+          ...base(lift1, user2, "2026-12-14"),
+        });
+        expect(await store.reservations.findById(r.id)).toEqual(r);
+        expect(await store.reservations.findById(r.id + 1000)).toBeNull();
         expect(await store.reservations.listActive({ from: "2026-12-14", to: "2026-12-14" })).toEqual([r]);
       });
 
@@ -167,6 +175,51 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         });
 
         expect(await store.reservations.listActive({ from: "2026-12-14", to: "2026-12-14" })).toEqual([r]);
+      });
+
+      it("取消後標示為已取消，記下時間和操作者；不再出現在有效預約中，但仍然找得到", async () => {
+        const r = await store.reservations.insert(base(lift1, user1, "2026-12-14"));
+        const at = new Date("2026-12-13T05:00:00.000Z");
+
+        const cancelled = await store.reservations.cancel(r.id, { at, by: { type: "admin", adminId: 3 } });
+
+        expect(cancelled).toEqual({ ...r, status: "cancelled", cancelledAt: at, cancelledBy: { type: "admin", adminId: 3 } });
+        expect(await store.reservations.findById(r.id)).toEqual(cancelled);
+        expect(await store.reservations.listActive({ from: "2026-12-14", to: "2026-12-14" })).toEqual([]);
+      });
+
+      it("取消找不到或已經取消的預約時回傳 null，不做任何修改", async () => {
+        const r = await store.reservations.insert(base(lift1, user1, "2026-12-14"));
+        const first = await store.reservations.cancel(r.id, { at: createdAt, by: { type: "user", userId: user1 } });
+
+        expect(
+          await store.reservations.cancel(r.id, { at: new Date("2026-12-13T09:00:00Z"), by: { type: "admin", adminId: 1 } }),
+        ).toBeNull();
+        expect(await store.reservations.findById(r.id)).toEqual(first);
+        expect(await store.reservations.cancel(r.id + 1000, { at: createdAt, by: { type: "admin", adminId: 1 } })).toBeNull();
+      });
+
+      it("已取消的預約不參與唯一性約束：同一天同一台自走車、同一位使用者可以再預約，取消多次也不衝突", async () => {
+        const by = { type: "user" as const, userId: user1 };
+        const first = await store.reservations.insert(base(lift1, user1, "2026-12-14"));
+        await store.reservations.cancel(first.id, { at: createdAt, by });
+        const second = await store.reservations.insert(base(lift1, user1, "2026-12-14"));
+        await store.reservations.cancel(second.id, { at: createdAt, by });
+
+        const third = await store.reservations.insert(base(lift1, user2, "2026-12-14"));
+
+        expect(await store.reservations.listActive({ from: "2026-12-14", to: "2026-12-14" })).toEqual([third]);
+      });
+
+      it("列出某位使用者某天以後的有效預約，依日期排序", async () => {
+        const d16 = await store.reservations.insert(base(lift1, user1, "2026-12-16"));
+        const d14 = await store.reservations.insert(base(lift2, user1, "2026-12-14"));
+        await store.reservations.insert(base(lift1, user1, "2026-12-12"));
+        await store.reservations.insert(base(lift2, user2, "2026-12-15"));
+        const cancelled = await store.reservations.insert(base(lift1, user1, "2026-12-15"));
+        await store.reservations.cancel(cancelled.id, { at: createdAt, by: { type: "user", userId: user1 } });
+
+        expect(await store.reservations.listActiveForUser(user1, "2026-12-13")).toEqual([d14, d16]);
       });
 
       it("交易撤回時，預約也一起撤回", async () => {

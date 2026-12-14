@@ -1,12 +1,29 @@
 import { formatDateLabel } from "@/lib/taipei-time";
-import { LIFT_STATUS_LABEL, type DateRange, type Lift, type LiftDay, type User } from "@/reservation/types";
+import { CANCEL_DEADLINE_MESSAGE } from "@/reservation/rules";
+import {
+  LIFT_STATUS_LABEL,
+  type DateRange,
+  type Lift,
+  type LiftDay,
+  type MyReservation,
+  type Reservation,
+  type User,
+} from "@/reservation/types";
 import type { FlexBubble, FlexComponent, FlexMessage, LineMessage, PostbackAction } from "./client";
 
 // 官方帳號回覆和推播的文字。集中在這裡，方便之後統一調整語氣。
 
 const text = (t: string): LineMessage => ({ type: "text", text: t });
 
-const COLOR = { primary: "#2563eb", text: "#0f172a", muted: "#64748b", ok: "#16a34a", taken: "#64748b", warn: "#d97706" };
+const COLOR = {
+  primary: "#2563eb",
+  text: "#0f172a",
+  muted: "#64748b",
+  ok: "#16a34a",
+  taken: "#64748b",
+  warn: "#d97706",
+  danger: "#dc2626",
+};
 
 /** LINE 的一組卡片（carousel）最多 12 張；一次回覆最多 5 則訊息 */
 const CAROUSEL_MAX = 12;
@@ -41,6 +58,46 @@ function datePicker(range: DateRange, data: string, prompt: string): FlexMessage
         ],
       },
     },
+  };
+}
+
+/** 把卡片分成幾組 carousel；超過一次回覆的上限時，只回覆前面的 */
+function carousels(altText: string, bubbles: FlexBubble[]): LineMessage[] {
+  const messages: LineMessage[] = [];
+  for (let i = 0; i < bubbles.length && messages.length < REPLY_MAX; i += CAROUSEL_MAX) {
+    messages.push({ type: "flex", altText, contents: { type: "carousel", contents: bubbles.slice(i, i + CAROUSEL_MAX) } });
+  }
+  return messages;
+}
+
+function myReservationCard(item: MyReservation, cancel: (r: Reservation, lift: Lift) => PostbackAction): FlexBubble {
+  const { reservation, lift, cancellable } = item;
+  const body: FlexComponent[] = [
+    { type: "text", text: formatDateLabel(reservation.date), weight: "bold", size: "md", color: COLOR.primary },
+    { type: "text", text: lift.code, weight: "bold", size: "xl", color: COLOR.text, wrap: true },
+    { type: "text", text: lift.name, size: "sm", color: COLOR.muted, wrap: true },
+  ];
+  if (!cancellable) {
+    body.push(
+      { type: "separator", margin: "md" },
+      { type: "text", text: CANCEL_DEADLINE_MESSAGE, size: "xs", color: COLOR.muted, wrap: true },
+    );
+  }
+  return {
+    type: "bubble",
+    size: "kilo",
+    body: { type: "box", layout: "vertical", spacing: "sm", contents: body },
+    ...(cancellable
+      ? {
+          footer: {
+            type: "box",
+            layout: "vertical",
+            contents: [
+              { type: "button", style: "secondary", color: COLOR.danger, height: "sm", action: cancel(reservation, lift) },
+            ],
+          },
+        }
+      : {}),
   };
 }
 
@@ -103,21 +160,23 @@ export const replies = {
 
   /** 某一天的車況卡片：每台未除役的自走車一張，空車附「預約」按鈕 */
   dayCards(date: string, days: LiftDay[], viewerId: number, book: (lift: Lift) => PostbackAction): LineMessage[] {
-    const bubbles = days.map((d) => liftCard(date, d, viewerId, book));
-    const messages: LineMessage[] = [];
-    for (let i = 0; i < bubbles.length && messages.length < REPLY_MAX; i += CAROUSEL_MAX) {
-      const free = days.filter((d) => d.state === "available").length;
-      messages.push({
-        type: "flex",
-        altText: `${formatDateLabel(date)}的自走車車況：${free} 台可預約`,
-        contents: { type: "carousel", contents: bubbles.slice(i, i + CAROUSEL_MAX) },
-      });
-    }
-    return messages;
+    const free = days.filter((d) => d.state === "available").length;
+    return carousels(
+      `${formatDateLabel(date)}的自走車車況：${free} 台可預約`,
+      days.map((d) => liftCard(date, d, viewerId, book)),
+    );
   },
 
   reserved: (date: string, lift: Lift) =>
     text(`預約成功！\n日期：${formatDateLabel(date)}\n自走車：${lift.code}（${lift.name}）`),
   reserveFailed: (reason: string) => text(`預約失敗：${reason}`),
+
+  noReservations: () => text("你目前沒有預約。\n點下方選單的「預約自走車」開始預約。"),
+  /** 我的預約：每筆一張卡片；期限前的附「取消」按鈕 */
+  myReservations: (items: MyReservation[], cancel: (r: Reservation, lift: Lift) => PostbackAction): LineMessage[] =>
+    carousels(`我的預約：共 ${items.length} 筆`, items.map((item) => myReservationCard(item, cancel))),
+  cancelled: (reservation: Reservation, lift: Lift) =>
+    text(`已取消預約。\n日期：${formatDateLabel(reservation.date)}\n自走車：${lift.code}（${lift.name}）`),
+  cancelFailed: (reason: string) => text(`取消失敗：${reason}`),
   activated: () => text("你現在可以預約了！\n點下方選單的「預約自走車」開始預約。"),
 };

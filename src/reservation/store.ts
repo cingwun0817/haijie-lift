@@ -6,7 +6,7 @@ export type LiftPatch = Partial<Pick<Lift, "name" | "note" | "status">>;
 export type NewUser = Omit<User, "id">;
 export type UserPatch = Partial<Pick<User, "name" | "note" | "status">>;
 
-export type NewReservation = Omit<Reservation, "id" | "status">;
+export type NewReservation = Omit<Reservation, "id" | "status" | "cancelledAt" | "cancelledBy">;
 
 export type NewAuditEntry = {
   occurredAt: Date;
@@ -69,8 +69,17 @@ export interface Store {
      * 同一天已有同一位使用者的有效預約時丟出 UniqueViolationError("userDate")。
      */
     insert(reservation: NewReservation): Promise<Reservation>;
+    /** 找不到時回傳 null；已取消的預約也找得到 */
+    findById(id: number): Promise<Reservation | null>;
+    /**
+     * 把有效預約標示為已取消（軟刪除，紀錄保留）。
+     * 回傳取消後的預約；找不到或已經取消時回傳 null，不做任何修改。
+     */
+    cancel(id: number, cancellation: { at: Date; by: Actor }): Promise<Reservation | null>;
     /** from 到 to（含）之間的有效預約，依日期、再依 id 排序 */
     listActive(range: DateRange): Promise<Reservation[]>;
+    /** 某位使用者 from（含）以後的有效預約，依日期、再依 id 排序 */
+    listActiveForUser(userId: number, from: string): Promise<Reservation[]>;
   };
 
   auditLog: {

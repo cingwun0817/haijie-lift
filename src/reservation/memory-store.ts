@@ -10,6 +10,11 @@ type State = {
   nextId: { lift: number; user: number; reservation: number; audit: number; admin: number };
 };
 
+/** 依日期、再依 id 排序 */
+function byDateThenId(a: Reservation, b: Reservation): number {
+  return a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id;
+}
+
 function cloneState(s: State): State {
   return structuredClone(s);
 }
@@ -101,15 +106,37 @@ export function createMemoryStore(): Store {
         const sameDay = state.reservations.filter((r) => r.status === "active" && r.date === input.date);
         if (sameDay.some((r) => r.liftId === input.liftId)) throw new UniqueViolationError("liftDate");
         if (sameDay.some((r) => r.userId === input.userId)) throw new UniqueViolationError("userDate");
-        const reservation: Reservation = structuredClone({ id: state.nextId.reservation++, ...input, status: "active" });
+        const reservation: Reservation = structuredClone({
+          id: state.nextId.reservation++,
+          ...input,
+          status: "active",
+          cancelledAt: null,
+          cancelledBy: null,
+        });
         state.reservations.push(reservation);
         return structuredClone(reservation);
+      },
+      async findById(id) {
+        const r = state.reservations.find((x) => x.id === id);
+        return r ? structuredClone(r) : null;
+      },
+      async cancel(id, { at, by }) {
+        const r = state.reservations.find((x) => x.id === id && x.status === "active");
+        if (!r) return null;
+        Object.assign(r, structuredClone({ status: "cancelled", cancelledAt: at, cancelledBy: by }));
+        return structuredClone(r);
+      },
+      async listActiveForUser(userId, from) {
+        return state.reservations
+          .filter((r) => r.status === "active" && r.userId === userId && r.date >= from)
+          .map((r) => structuredClone(r))
+          .sort(byDateThenId);
       },
       async listActive({ from, to }) {
         return state.reservations
           .filter((r) => r.status === "active" && r.date >= from && r.date <= to)
           .map((r) => structuredClone(r))
-          .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id));
+          .sort(byDateThenId);
       },
     },
 

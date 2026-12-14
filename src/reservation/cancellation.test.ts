@@ -1,0 +1,226 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { createMemoryStore } from "./memory-store";
+import { createReservationRules, type ReservationRules } from "./rules";
+import type { CommandContext, Lift, Reservation, User } from "./types";
+
+// 台灣時間 2026-12-13（日）早上 9 點
+const now = new Date("2026-12-13T09:00:00+08:00");
+const admin: CommandContext = { actor: { type: "admin", adminId: 1 }, now };
+
+let rules: ReservationRules;
+
+beforeEach(() => {
+  rules = createReservationRules(createMemoryStore());
+});
+
+async function lift(code: string, name = `${code} 名稱`): Promise<Lift> {
+  const result = await rules.commands.createLift(admin, { code, name, note: "" });
+  if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
+  return result.value;
+}
+
+async function user(name: string): Promise<User> {
+  const result = await rules.commands.registerUser({ now }, { lineUserId: `U-${name}`, name });
+  if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
+  const activated = await rules.commands.activateUser(admin, result.value.id);
+  if (!activated.ok) throw new Error(`setup failed: ${activated.error.message}`);
+  return activated.value;
+}
+
+const as = (u: User, at: Date = now): CommandContext => ({ actor: { type: "user", userId: u.id }, now: at });
+
+async function reserve(u: User, l: Lift, date: string): Promise<Reservation> {
+  const result = await rules.commands.reserve(as(u), { liftId: l.id, date });
+  if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
+  return result.value;
+}
+
+describe("使用者取消自己的預約", () => {
+  it("取消後預約仍然保留，標示為已取消，記下取消的時間和人", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+    const r = await reserve(ming, a01, "2026-12-14");
+
+    const result = await rules.commands.cancelReservation(as(ming), r.id);
+
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        ...r,
+        status: "cancelled",
+        cancelledAt: now,
+        cancelledBy: { type: "user", userId: ming.id },
+      },
+      notifications: [],
+    });
+  });
+
+  it("取消會寫入操作紀錄", async () => {
+    const a01 = await lift("A-01", "一號車");
+    const ming = await user("王小明");
+    const r = await reserve(ming, a01, "2026-12-14");
+
+    await rules.commands.cancelReservation(as(ming), r.id);
+
+    expect((await rules.queries.listAuditLog())[0]).toEqual(
+      expect.objectContaining({
+        occurredAt: now,
+        actor: { type: "user", userId: ming.id },
+        action: "reservation.cancelled",
+        target: { type: "reservation", id: r.id },
+        summary: { date: "2026-12-14", liftId: a01.id, liftCode: "A-01", userId: ming.id, userName: "王小明" },
+      }),
+    );
+  });
+
+  it("取消後，那台自走車那一天又能被預約，取消的人也能再預約同一天", async () => {
+    const a01 = await lift("A-01");
+    const b01 = await lift("B-01");
+    const ming = await user("王小明");
+    const hua = await user("李小華");
+    const r = await reserve(ming, a01, "2026-12-14");
+
+    await rules.commands.cancelReservation(as(ming), r.id);
+
+    expect((await rules.commands.reserve(as(hua), { liftId: a01.id, date: "2026-12-14" })).ok).toBe(true);
+    expect((await rules.commands.reserve(as(ming), { liftId: b01.id, date: "2026-12-14" })).ok).toBe(true);
+    expect((await rules.queries.dayStatus("2026-12-14"))[0].reservation?.userName).toBe("李小華");
+  });
+});
+
+describe("取消期限：預約日前一天 23:59（Asia/Taipei）", () => {
+  const deadlinePassed = {
+    code: "cancel_deadline_passed",
+    message: "預約當天不能取消，如需更改請聯絡管理者",
+  };
+
+  it("前一天 23:59:59.999 還可以取消", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+    const r = await reserve(ming, a01, "2026-12-14");
+    const lastMoment = new Date("2026-12-13T23:59:59.999+08:00");
+
+    expect((await rules.commands.cancelReservation(as(ming, lastMoment), r.id)).ok).toBe(true);
+  });
+
+  it("當天 00:00 以後被拒絕，預約維持有效", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+    const r = await reserve(ming, a01, "2026-12-14");
+    const midnight = new Date("2026-12-13T16:00:00.000Z"); // 台灣 12/14 00:00
+
+    expect(await rules.commands.cancelReservation(as(ming, midnight), r.id)).toEqual({
+      ok: false,
+      error: deadlinePassed,
+    });
+    expect((await rules.queries.dayStatus("2026-12-14"))[0].state).toBe("reserved");
+    expect(await rules.queries.listAuditLog()).not.toContainEqual(
+      expect.objectContaining({ action: "reservation.cancelled" }),
+    );
+  });
+
+  it("今天的預約不能取消", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+    const r = await reserve(ming, a01, "2026-12-13");
+
+    expect(await rules.commands.cancelReservation(as(ming), r.id)).toEqual({ ok: false, error: deadlinePassed });
+  });
+});
+
+describe("誰能取消", () => {
+  it("不能取消別人的預約", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+    const hua = await user("李小華");
+    const r = await reserve(ming, a01, "2026-12-14");
+
+    expect(await rules.commands.cancelReservation(as(hua), r.id)).toEqual({
+      ok: false,
+      error: { code: "forbidden", message: "不能取消別人的預約" },
+    });
+    expect((await rules.queries.dayStatus("2026-12-14"))[0].reservation?.userName).toBe("王小明");
+  });
+
+  it("找不到的預約", async () => {
+    const ming = await user("王小明");
+
+    expect(await rules.commands.cancelReservation(as(ming), 999)).toEqual({
+      ok: false,
+      error: { code: "reservation_not_found", message: "找不到這筆預約" },
+    });
+  });
+
+  it("已經取消的預約不能再取消，也不會重複寫入操作紀錄", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+    const r = await reserve(ming, a01, "2026-12-14");
+    await rules.commands.cancelReservation(as(ming), r.id);
+
+    expect(await rules.commands.cancelReservation(as(ming), r.id)).toEqual({
+      ok: false,
+      error: { code: "reservation_not_active", message: "這筆預約已經取消了" },
+    });
+    expect((await rules.queries.listAuditLog()).filter((e) => e.action === "reservation.cancelled")).toHaveLength(1);
+  });
+
+  it("同時送出兩次取消，只有一次成功", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+    const r = await reserve(ming, a01, "2026-12-14");
+
+    const results = await Promise.all([
+      rules.commands.cancelReservation(as(ming), r.id),
+      rules.commands.cancelReservation(as(ming), r.id),
+    ]);
+
+    expect(results.filter((x) => x.ok)).toHaveLength(1);
+    expect((await rules.queries.listAuditLog()).filter((e) => e.action === "reservation.cancelled")).toHaveLength(1);
+  });
+});
+
+describe("我的預約", () => {
+  it("只列出自己今天以後的有效預約，依日期排序，附上自走車和能不能取消", async () => {
+    const a01 = await lift("A-01", "一號車");
+    const b01 = await lift("B-01", "二號車");
+    const ming = await user("王小明");
+    const hua = await user("李小華");
+    const yesterday = await rules.commands.reserve(as(ming, new Date("2026-12-12T09:00:00+08:00")), {
+      liftId: a01.id,
+      date: "2026-12-12",
+    });
+    if (!yesterday.ok) throw new Error("setup failed");
+    const today = await reserve(ming, b01, "2026-12-13");
+    const later = await reserve(ming, a01, "2026-12-20");
+    const tomorrow = await reserve(ming, a01, "2026-12-14");
+    await reserve(hua, b01, "2026-12-14");
+    const cancelled = await reserve(ming, a01, "2026-12-15");
+    await rules.commands.cancelReservation(as(ming), cancelled.id);
+
+    const mine = await rules.queries.myReservations(ming.id, now);
+
+    expect(mine.map((m) => [m.reservation.id, m.reservation.date, m.lift.code, m.cancellable])).toEqual([
+      [today.id, "2026-12-13", "B-01", false],
+      [tomorrow.id, "2026-12-14", "A-01", true],
+      [later.id, "2026-12-20", "A-01", true],
+    ]);
+  });
+
+  it("今天以後以台灣時間計算；過了午夜，明天的預約就不能取消", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+    await reserve(ming, a01, "2026-12-13");
+    await reserve(ming, a01, "2026-12-14");
+    const midnight = new Date("2026-12-13T16:00:00.000Z"); // 台灣 12/14 00:00
+
+    const mine = await rules.queries.myReservations(ming.id, midnight);
+
+    expect(mine.map((m) => [m.reservation.date, m.cancellable])).toEqual([["2026-12-14", false]]);
+  });
+
+  it("沒有預約時是空的", async () => {
+    const ming = await user("王小明");
+
+    expect(await rules.queries.myReservations(ming.id, now)).toEqual([]);
+  });
+});
