@@ -1,5 +1,5 @@
 import { UniqueViolationError, type Admin, type Store } from "./store";
-import type { AuditEntry, Lift, RegistrationDraft, RepairReport, Reservation, Site, User } from "./types";
+import type { AuditEntry, AuditFilter, Lift, RegistrationDraft, RepairReport, Reservation, Site, User } from "./types";
 
 type State = {
   sites: Site[];
@@ -257,10 +257,12 @@ export function createMemoryStore(): Store {
         state.auditLog.push(entry);
         return structuredClone(entry);
       },
-      async list() {
-        return state.auditLog
+      async list(filter = {}) {
+        const entries = state.auditLog
+          .filter((e) => auditEntryMatches(e, filter))
           .map((e) => structuredClone(e))
           .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime() || b.id - a.id);
+        return filter.limit === undefined ? entries : entries.slice(0, filter.limit);
       },
     },
 
@@ -309,4 +311,40 @@ export function createMemoryStore(): Store {
     auditLog: locked(inTx.auditLog),
     admins: locked(inTx.admins),
   };
+}
+
+/** 從操作紀錄的內容摘要讀出一個 id 欄位，例如 summary.siteId 或 summary.before.siteId */
+function summaryId(summary: Record<string, unknown>, path: string[]): unknown {
+  let value: unknown = summary;
+  for (const key of path) {
+    if (typeof value !== "object" || value === null) return undefined;
+    value = (value as Record<string, unknown>)[key];
+  }
+  return value;
+}
+
+/** 記憶體版的操作紀錄篩選；條件的意思見 AuditFilter，MariaDB 版用 SQL 做同樣的事 */
+function auditEntryMatches(e: AuditEntry, f: AuditFilter): boolean {
+  if (f.since !== undefined && e.occurredAt < f.since) return false;
+  if (f.until !== undefined && e.occurredAt >= f.until) return false;
+  if (f.action !== undefined && e.action !== f.action) return false;
+  if (f.actorRole !== undefined && e.actorRole !== f.actorRole) return false;
+  if (f.channel !== undefined && e.channel !== f.channel) return false;
+  if (f.userId !== undefined) {
+    const isActor = e.actor.type === "user" && e.actor.userId === f.userId;
+    const isTarget = e.target.type === "user" && e.target.id === f.userId;
+    if (!isActor && !isTarget && summaryId(e.summary, ["userId"]) !== f.userId) return false;
+  }
+  if (f.liftId !== undefined) {
+    const isTarget = e.target.type === "lift" && e.target.id === f.liftId;
+    if (!isTarget && summaryId(e.summary, ["liftId"]) !== f.liftId) return false;
+  }
+  if (f.siteId !== undefined) {
+    const isTarget = e.target.type === "site" && e.target.id === f.siteId;
+    const inSummary = [["siteId"], ["before", "siteId"], ["after", "siteId"]].some(
+      (path) => summaryId(e.summary, path) === f.siteId,
+    );
+    if (!isTarget && !inSummary) return false;
+  }
+  return true;
 }

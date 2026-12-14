@@ -596,6 +596,145 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
 
         expect((await store.auditLog.list()).map((e) => e.id)).toEqual([second.id, first.id]);
       });
+
+      it("只能新增和查詢：沒有修改或刪除操作紀錄的方法", () => {
+        expect(Object.keys(store.auditLog).sort()).toEqual(["append", "list"]);
+      });
+
+      describe("篩選", () => {
+        const at = (iso: string) => new Date(iso);
+        let ids: Record<string, number>;
+
+        beforeEach(async () => {
+          const add = async (key: string, entry: Parameters<Store["auditLog"]["append"]>[0]) => {
+            ids[key] = (await store.auditLog.append(entry)).id;
+          };
+          ids = {};
+          // 系統管理員在平台新增北廠（site 1）的自走車 7
+          await add("liftCreated", {
+            occurredAt: at("2026-12-10T01:00:00.000Z"),
+            actor: { type: "admin", adminId: 1 },
+            actorRole: "system_admin",
+            channel: "platform",
+            action: "lift.created",
+            target: { type: "lift", id: 7 },
+            summary: { siteId: 1, siteName: "北廠", code: "A-01", name: "一號車", note: "" },
+          });
+          // 使用者 3 在聊天室預約自走車 7（北廠）
+          await add("reserved", {
+            occurredAt: at("2026-12-11T01:00:00.000Z"),
+            actor: { type: "user", userId: 3 },
+            actorRole: "user",
+            channel: "chat",
+            action: "reservation.created",
+            target: { type: "reservation", id: 20 },
+            summary: { date: "2026-12-14", liftId: 7, liftCode: "A-01", siteId: 1, siteName: "北廠", userId: 3, userName: "王小明" },
+          });
+          // 管理者 4 在平台替使用者 3 取消預約
+          await add("cancelled", {
+            occurredAt: at("2026-12-12T01:00:00.000Z"),
+            actor: { type: "user", userId: 4 },
+            actorRole: "manager",
+            channel: "platform",
+            action: "reservation.cancelled",
+            target: { type: "reservation", id: 20 },
+            summary: { date: "2026-12-14", liftId: 7, liftCode: "A-01", siteId: 1, siteName: "北廠", userId: 3, userName: "王小明" },
+          });
+          // 管理者 4 停用使用者 3（使用者相關的動作不屬於任何廠區）
+          await add("userDisabled", {
+            occurredAt: at("2026-12-12T02:00:00.000Z"),
+            actor: { type: "user", userId: 4 },
+            actorRole: "manager",
+            channel: "platform",
+            action: "user.disabled",
+            target: { type: "user", id: 3 },
+            summary: { name: "王小明", before: "active", after: "disabled", cancelledReservationIds: [] },
+          });
+          // 最高管理者 5 把自走車 8 從北廠（1）換到南廠（2）
+          await add("moved", {
+            occurredAt: at("2026-12-13T01:00:00.000Z"),
+            actor: { type: "user", userId: 5 },
+            actorRole: "super_manager",
+            channel: "platform",
+            action: "lift.moved",
+            target: { type: "lift", id: 8 },
+            summary: { code: "B-01", before: { siteId: 1, siteName: "北廠" }, after: { siteId: 2, siteName: "南廠" } },
+          });
+          // 系統管理員改了南廠（2）的名稱
+          await add("siteUpdated", {
+            occurredAt: at("2026-12-14T01:00:00.000Z"),
+            actor: { type: "admin", adminId: 1 },
+            actorRole: "system_admin",
+            channel: "platform",
+            action: "site.updated",
+            target: { type: "site", id: 2 },
+            summary: { before: { name: "南廠" }, after: { name: "南區廠" } },
+          });
+          // 使用者 6 在聊天室報修南廠（2）的自走車 8
+          await add("repair", {
+            occurredAt: at("2026-12-15T01:00:00.000Z"),
+            actor: { type: "user", userId: 6 },
+            actorRole: "user",
+            channel: "chat",
+            action: "repair.reported",
+            target: { type: "repair", id: 30 },
+            summary: { liftId: 8, liftCode: "B-01", siteId: 2, siteName: "南廠", userId: 6, userName: "李大華", description: "異音" },
+          });
+        });
+
+        const listed = async (filter: Parameters<Store["auditLog"]["list"]>[0]) =>
+          (await store.auditLog.list(filter)).map((e) => Object.keys(ids).find((k) => ids[k] === e.id));
+
+        it("沒有條件時列出全部，由新到舊", async () => {
+          expect(await listed({})).toEqual(["repair", "siteUpdated", "moved", "userDisabled", "cancelled", "reserved", "liftCreated"]);
+        });
+
+        it("依發生時間範圍：起點含、終點不含", async () => {
+          expect(await listed({ since: at("2026-12-12T01:00:00.000Z"), until: at("2026-12-13T01:00:00.000Z") })).toEqual([
+            "userDisabled",
+            "cancelled",
+          ]);
+          expect(await listed({ since: at("2026-12-14T01:00:00.000Z") })).toEqual(["repair", "siteUpdated"]);
+          expect(await listed({ until: at("2026-12-11T01:00:00.000Z") })).toEqual(["liftCreated"]);
+        });
+
+        it("依使用者：他是操作者，或操作對象是他的帳號或他的預約", async () => {
+          expect(await listed({ userId: 3 })).toEqual(["userDisabled", "cancelled", "reserved"]);
+          expect(await listed({ userId: 4 })).toEqual(["userDisabled", "cancelled"]);
+          expect(await listed({ userId: 6 })).toEqual(["repair"]);
+          expect(await listed({ userId: 99 })).toEqual([]);
+        });
+
+        it("依自走車：對這台車的操作，以及這台車的預約和報修", async () => {
+          expect(await listed({ liftId: 7 })).toEqual(["cancelled", "reserved", "liftCreated"]);
+          expect(await listed({ liftId: 8 })).toEqual(["repair", "moved"]);
+        });
+
+        it("依廠區：對這個廠區的操作，以及這個廠區的自走車、預約和報修；換廠區同時屬於原本和新的廠區", async () => {
+          expect(await listed({ siteId: 1 })).toEqual(["moved", "cancelled", "reserved", "liftCreated"]);
+          expect(await listed({ siteId: 2 })).toEqual(["repair", "siteUpdated", "moved"]);
+          expect(await listed({ siteId: 3 })).toEqual([]);
+        });
+
+        it("依動作類型、當時的角色、操作管道", async () => {
+          expect(await listed({ action: "reservation.cancelled" })).toEqual(["cancelled"]);
+          expect(await listed({ actorRole: "system_admin" })).toEqual(["siteUpdated", "liftCreated"]);
+          expect(await listed({ actorRole: "manager" })).toEqual(["userDisabled", "cancelled"]);
+          expect(await listed({ channel: "chat" })).toEqual(["repair", "reserved"]);
+          expect(await listed({ channel: "platform" })).toEqual(["siteUpdated", "moved", "userDisabled", "cancelled", "liftCreated"]);
+        });
+
+        it("多個條件要全部符合", async () => {
+          expect(await listed({ siteId: 1, channel: "platform", since: at("2026-12-12T00:00:00.000Z") })).toEqual(["moved", "cancelled"]);
+          expect(await listed({ userId: 3, action: "reservation.created" })).toEqual(["reserved"]);
+          expect(await listed({ liftId: 7, actorRole: "super_manager" })).toEqual([]);
+        });
+
+        it("limit 只取最新的幾筆", async () => {
+          expect(await listed({ limit: 2 })).toEqual(["repair", "siteUpdated"]);
+          expect(await listed({ siteId: 1, limit: 1 })).toEqual(["moved"]);
+        });
+      });
     });
 
     describe("管理者", () => {

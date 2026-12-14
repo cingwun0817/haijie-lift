@@ -3,6 +3,7 @@ import type {
   ActorRole,
   AuditAction,
   AuditEntry,
+  AuditFilter,
   AuditTarget,
   Channel,
   DateRange,
@@ -169,10 +170,11 @@ export interface Store {
     list(filter?: RepairFilter): Promise<RepairReport[]>;
   };
 
+  /** 操作紀錄只能新增和查詢，沒有修改或刪除的方法 */
   auditLog: {
     append(entry: NewAuditEntry): Promise<AuditEntry>;
-    /** 依發生時間由新到舊；同時間依 id 由大到小 */
-    list(): Promise<AuditEntry[]>;
+    /** 依篩選條件（見 AuditFilter）查詢；依發生時間由新到舊，同時間依 id 由大到小 */
+    list(filter?: AuditFilter): Promise<AuditEntry[]>;
   };
 
   admins: {

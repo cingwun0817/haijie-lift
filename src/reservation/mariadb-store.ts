@@ -487,11 +487,56 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
       );
       return structuredClone({ id: Number(res.insertId), ...input });
     },
-    async list() {
-      const [rows] = await db.query<AuditRow[]>(
-        `SELECT id, occurred_at, actor_type, actor_id, actor_role, channel, action, target_type, target_id, summary
-         FROM audit_log ORDER BY occurred_at DESC, id DESC`,
-      );
+    async list(filter = {}) {
+      const where: string[] = [];
+      const params: unknown[] = [];
+      if (filter.since !== undefined) {
+        where.push("occurred_at >= ?");
+        params.push(filter.since);
+      }
+      if (filter.until !== undefined) {
+        where.push("occurred_at < ?");
+        params.push(filter.until);
+      }
+      if (filter.action !== undefined) {
+        where.push("action = ?");
+        params.push(filter.action);
+      }
+      if (filter.actorRole !== undefined) {
+        where.push("actor_role = ?");
+        params.push(filter.actorRole);
+      }
+      if (filter.channel !== undefined) {
+        where.push("channel = ?");
+        params.push(filter.channel);
+      }
+      // 內容摘要裡的 id 是 JSON 數字；JSON_VALUE 回傳字串，所以和字串比較
+      if (filter.userId !== undefined) {
+        where.push(
+          `((actor_type = 'user' AND actor_id = ?) OR (target_type = 'user' AND target_id = ?)
+            OR JSON_VALUE(summary, '$.userId') = ?)`,
+        );
+        params.push(filter.userId, filter.userId, String(filter.userId));
+      }
+      if (filter.liftId !== undefined) {
+        where.push("((target_type = 'lift' AND target_id = ?) OR JSON_VALUE(summary, '$.liftId') = ?)");
+        params.push(filter.liftId, String(filter.liftId));
+      }
+      if (filter.siteId !== undefined) {
+        where.push(
+          `((target_type = 'site' AND target_id = ?) OR JSON_VALUE(summary, '$.siteId') = ?
+            OR JSON_VALUE(summary, '$.before.siteId') = ? OR JSON_VALUE(summary, '$.after.siteId') = ?)`,
+        );
+        const id = String(filter.siteId);
+        params.push(filter.siteId, id, id, id);
+      }
+      let sql = `SELECT id, occurred_at, actor_type, actor_id, actor_role, channel, action, target_type, target_id, summary
+         FROM audit_log${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY occurred_at DESC, id DESC`;
+      if (filter.limit !== undefined) {
+        sql += " LIMIT ?";
+        params.push(filter.limit);
+      }
+      const [rows] = await db.query<AuditRow[]>(sql, params);
       return rows.map(toAuditEntry);
     },
   };
