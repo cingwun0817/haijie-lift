@@ -177,6 +177,33 @@ export type Reservation = {
   cancelledBy: Actor | null;
 };
 
+/**
+ * 預約管理頁的篩選條件；沒有給的條件不篩選，給了多個條件時要全部符合。已取消的預約也包含在內。
+ * - from／to：預約日期的範圍（台灣時間的 YYYY-MM-DD，含頭尾）。
+ * - siteId：預約當時的廠區。
+ * - limit：最多回傳幾筆（依日期、再依 id 排序，從最前面開始）。
+ */
+export type ReservationFilter = {
+  from?: string;
+  to?: string;
+  liftId?: number;
+  userId?: number;
+  siteId?: number;
+  limit?: number;
+};
+
+/** 預約管理頁的一筆：預約、自走車、預約當時的廠區、預約人目前的名字，以及建立和取消的人 */
+export type ReservationListItem = {
+  reservation: Reservation;
+  lift: Lift;
+  site: Site;
+  userName: string;
+  /** 建立預約的人目前的名字；系統管理員顯示「系統管理員」 */
+  createdByName: string;
+  /** 取消預約的人目前的名字；有效預約是 null */
+  cancelledByName: string | null;
+};
+
 /** 預約備註的長度上限（以字元計） */
 export const RESERVATION_NOTE_MAX_LENGTH = 200;
 
@@ -266,6 +293,7 @@ export type AuditAction =
   | "user.role_changed"
   | "reservation.created"
   | "reservation.cancelled"
+  | "reservation.reassigned"
   | "repair.reported"
   | "repair.resolved";
 
@@ -273,6 +301,7 @@ export type AuditAction =
 export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   "reservation.created": "預約",
   "reservation.cancelled": "取消預約",
+  "reservation.reassigned": "改派預約",
   "lift.created": "新增自走車",
   "lift.updated": "修改自走車",
   "lift.maintenance_started": "設定維修中",
@@ -355,14 +384,20 @@ export type AuditFilter = {
  * - user.activated：帳號被管理者啟用。
  * - reservation.cancelled_by_lift：預約的自走車被設成維修中或已除役，預約因此被取消；
  *   同一位使用者在這台車上被取消的所有日期合成一則（依日期排序）。
+ * - reservation.cancelled_by_manager：管理者在平台上取消了他的預約。
+ * - reservation.reassigned：管理者在平台上把他的預約改派到同一天的另一台自走車；to 是新的車。
  */
+export type NotifiedLift = Pick<Lift, "id" | "code" | "name"> & { siteName: string };
+
 export type Notification =
   | { userId: number; kind: "user.activated" }
+  | { userId: number; kind: "reservation.cancelled_by_manager"; date: string; lift: NotifiedLift }
+  | { userId: number; kind: "reservation.reassigned"; date: string; from: NotifiedLift; to: NotifiedLift }
   | {
       userId: number;
       kind: "reservation.cancelled_by_lift";
       /** siteName 是車子所在的廠區，訊息裡以「廠區＋編號」稱呼 */
-      lift: Pick<Lift, "id" | "code" | "name"> & { siteName: string };
+      lift: NotifiedLift;
       liftStatus: Exclude<LiftStatus, "available">;
       dates: string[];
     };
@@ -387,6 +422,7 @@ export type RuleErrorCode =
   | "lift_status_unchanged"
   | "date_out_of_range"
   | "lift_taken"
+  | "reassign_same_lift"
   | "user_has_reservation"
   | "reservation_not_found"
   | "reservation_not_active"

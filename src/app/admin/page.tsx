@@ -6,7 +6,10 @@ import { BoardView, type BoardData } from "./board-view";
 
 export const dynamic = "force-dynamic";
 
-/** 後台首頁：車況表（自走車 × 今天起 14 天，依廠區分組）與某一天可預約的自走車；可以篩選廠區 */
+/**
+ * 後台首頁：車況表（自走車 × 今天起 14 天，依廠區分組）與某一天可預約的自走車；可以篩選廠區。
+ * 點空格子可以補登，點有預約的格子可以取消或改派。
+ */
 export default async function BoardPage({ searchParams }: { searchParams: Promise<{ date?: string; site?: string }> }) {
   await requireManager();
   const now = new Date();
@@ -18,10 +21,11 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
   // 不認得的廠區一律當作「全部」
   const site = sites.find((s) => String(s.id) === rawSite);
   const filter = { siteId: site?.id };
-  const [board, available, openRepairs] = await Promise.all([
+  const [board, available, openRepairs, activeUsers] = await Promise.all([
     rules.queries.board(now, filter),
     rules.queries.dayStatus(date, filter).then((days) => days.filter((d) => d.state === "available")),
     rules.queries.openRepairCounts(),
+    rules.queries.listUsers({ status: "active" }),
   ]);
   // 只把畫面用得到的欄位傳給瀏覽器
   const data: BoardData = {
@@ -32,6 +36,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
       cells: cells.map((c) => ({
         date: c.date,
         state: c.state,
+        reservationId: c.reservation?.id ?? null,
         userName: c.reservation?.userName ?? null,
         userPhone: c.reservation?.userPhone ?? null,
         userTrade: c.reservation?.userTrade ? TRADE_LABEL[c.reservation.userTrade] : null,
@@ -47,6 +52,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
       site={site?.id ?? null}
       // 停用的廠區不會有未除役的車，篩選只列出使用中的廠區
       sites={sites.filter((s) => s.status === "active").map((s) => ({ id: s.id, name: s.name }))}
+      users={activeUsers.map((u) => ({ id: u.id, name: u.name }))}
       available={available.map(({ lift, site }) => ({
         id: lift.id,
         code: lift.code,

@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarOutlined, CarOutlined, DownOutlined, EnvironmentOutlined, HistoryOutlined, LogoutOutlined, MenuOutlined, MessageOutlined, TeamOutlined, ToolOutlined } from "@ant-design/icons";
+import { CalendarOutlined, CarOutlined, DownOutlined, EnvironmentOutlined, HistoryOutlined, LogoutOutlined, MenuOutlined, MessageOutlined, ScheduleOutlined, TeamOutlined, ToolOutlined } from "@ant-design/icons";
 import { Avatar, Badge, Button, Drawer, Dropdown, Flex, Grid, Layout, Menu, Tag, Tooltip, Typography, theme } from "antd";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -12,6 +12,7 @@ import { logoutAction } from "../session-actions";
 function navItems(pendingUsers: number, openRepairs: number, canManageSites: boolean) {
   return [
     { key: "/admin", icon: <CalendarOutlined />, label: <Link href="/admin">車況表</Link> },
+    { key: "/admin/reservations", icon: <ScheduleOutlined />, label: <Link href="/admin/reservations">預約</Link> },
     { key: "/admin/lifts", icon: <CarOutlined />, label: <Link href="/admin/lifts">自走車</Link> },
     {
       key: "/admin/repairs",

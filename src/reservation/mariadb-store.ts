@@ -403,6 +403,48 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
       );
       return res.affectedRows === 0 ? null : reservations.findById(id);
     },
+    async reassign(id, to) {
+      // 條件裡帶 status = 'active'：已經取消的預約影響 0 列
+      const [res] = await rethrowUnique("liftDate", () =>
+        db.query<ResultSetHeader>("UPDATE reservations SET lift_id = ?, site_id = ? WHERE id = ? AND status = 'active'", [
+          to.liftId,
+          to.siteId,
+          id,
+        ]),
+      );
+      return res.affectedRows === 0 ? null : reservations.findById(id);
+    },
+    async list(filter = {}) {
+      const where: string[] = [];
+      const params: unknown[] = [];
+      if (filter.from !== undefined) {
+        where.push("date >= ?");
+        params.push(filter.from);
+      }
+      if (filter.to !== undefined) {
+        where.push("date <= ?");
+        params.push(filter.to);
+      }
+      if (filter.liftId !== undefined) {
+        where.push("lift_id = ?");
+        params.push(filter.liftId);
+      }
+      if (filter.userId !== undefined) {
+        where.push("user_id = ?");
+        params.push(filter.userId);
+      }
+      if (filter.siteId !== undefined) {
+        where.push("site_id = ?");
+        params.push(filter.siteId);
+      }
+      let sql = `SELECT ${RESERVATION_COLUMNS} FROM reservations${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY date, id`;
+      if (filter.limit !== undefined) {
+        sql += " LIMIT ?";
+        params.push(filter.limit);
+      }
+      const [rows] = await db.query<ReservationRow[]>(sql, params);
+      return rows.map(toReservation);
+    },
     async listActiveForUser(userId, from) {
       const [rows] = await db.query<ReservationRow[]>(
         `SELECT ${RESERVATION_COLUMNS} FROM reservations
@@ -537,8 +579,12 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
         params.push(filter.userId, filter.userId, String(filter.userId));
       }
       if (filter.liftId !== undefined) {
-        where.push("((target_type = 'lift' AND target_id = ?) OR JSON_VALUE(summary, '$.liftId') = ?)");
-        params.push(filter.liftId, String(filter.liftId));
+        where.push(
+          `((target_type = 'lift' AND target_id = ?) OR JSON_VALUE(summary, '$.liftId') = ?
+            OR JSON_VALUE(summary, '$.before.liftId') = ? OR JSON_VALUE(summary, '$.after.liftId') = ?)`,
+        );
+        const id = String(filter.liftId);
+        params.push(filter.liftId, id, id, id);
       }
       if (filter.siteId !== undefined) {
         where.push(

@@ -14,6 +14,7 @@ import {
   DatePicker,
   Empty,
   Flex,
+  Modal,
   Select,
   Table,
   Tag,
@@ -25,9 +26,10 @@ import {
 import dayjs from "dayjs";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import { formatDateLabel, formatMonthDay, weekdayOf } from "@/lib/taipei-time";
 import { LIFT_STATUS_LABEL, liftLabel, type LiftDayState } from "@/reservation/types";
+import { ManageReservation, ReserveForm, type UserOption } from "./reservations/reservation-dialogs";
 
 /** 有待處理報修的車，在車況表上的標示 */
 const REPAIR_REPORTED_LABEL = "已有人報修";
@@ -37,6 +39,8 @@ type SiteSummary = { id: number; name: string };
 type Cell = {
   date: string;
   state: LiftDayState;
+  /** 有預約時是預約的 id */
+  reservationId: number | null;
   userName: string | null;
   /** 預約人目前的電話和工種（顯示用的文字）；沒有填時是 null */
   userPhone: string | null;
@@ -81,6 +85,24 @@ function useFilterNavigation() {
     startTransition(() => router.push(query ? `${pathname}?${query}` : pathname, { scroll: false }));
   };
   return { go, pending };
+}
+
+/** 點格子開啟的對話框：空格子補登，有預約的格子取消或改派 */
+type CellDialog = { kind: "reserve"; lift: LiftSummary; date: string } | { kind: "manage"; lift: LiftSummary; cell: Cell };
+
+/** 格子包成按鈕：可預約的格子補登，有預約的格子管理；維修中的格子不能點 */
+function CellButton({ cell, label, onClick }: { cell: Cell; label: string; onClick: () => void }) {
+  if (cell.state === "maintenance") return <CellView cell={cell} />;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      style={{ all: "unset", cursor: "pointer", display: "inline-block", minWidth: 32, minHeight: 22, textAlign: "center" }}
+    >
+      <CellView cell={cell} />
+    </button>
+  );
 }
 
 function CellView({ cell }: { cell: Cell }) {
@@ -203,6 +225,7 @@ export function BoardView({
   date,
   site,
   sites,
+  users,
   available,
 }: {
   board: BoardData;
@@ -214,9 +237,24 @@ export function BoardView({
   site: number | null;
   /** 可以篩選的廠區 */
   sites: SiteSummary[];
+  /** 補登時可以選的使用者：已啟用的人 */
+  users: UserOption[];
   available: LiftSummary[];
 }) {
   const { token } = theme.useToken();
+  const router = useRouter();
+  const [dialog, setDialog] = useState<CellDialog | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [openCount, setOpenCount] = useState(0);
+  const open = (next: CellDialog) => {
+    setDialog(next);
+    setDialogOpen(true);
+    setOpenCount((n) => n + 1);
+  };
+  const done = () => {
+    setDialogOpen(false);
+    router.refresh();
+  };
   const reservedToday = board.rows.filter((r) => r.cells[0]?.state === "reserved").length;
   const rows = withSiteHeaders(board.rows);
   const groupStyle = { background: token.colorFillQuaternary, paddingBlock: 6 };
@@ -278,7 +316,20 @@ export function BoardView({
         onCell: (row: TableRow) => ({
           style: row.kind === "site" ? groupStyle : isToday ? { background: "#f5f8ff" } : {},
         }),
-        render: (_: unknown, row: TableRow) => (row.kind === "lift" ? <CellView cell={row.cells[i]} /> : null),
+        render: (_: unknown, row: TableRow) => {
+          if (row.kind !== "lift") return null;
+          const cell = row.cells[i];
+          const label = liftLabel(row.lift.siteName, row.lift.code);
+          return (
+            <CellButton
+              cell={cell}
+              label={cell.state === "reserved" ? `管理 ${formatDateLabel(d)} ${label} 的預約` : `補登 ${formatDateLabel(d)} ${label}`}
+              onClick={() =>
+                open(cell.state === "reserved" ? { kind: "manage", lift: row.lift, cell } : { kind: "reserve", lift: row.lift, date: d })
+              }
+            />
+          );
+        },
       };
     }),
   ];
@@ -334,6 +385,7 @@ export function BoardView({
             </Tag>
             有待處理報修（仍可預約）
           </Flex>
+          <span>點空格子補登，點預約取消或改派</span>
         </Flex>
         <Table<TableRow>
           rowKey="key"
@@ -357,6 +409,46 @@ export function BoardView({
           }}
         />
       </Card>
+
+      <Modal
+        title={
+          dialog &&
+          (dialog.kind === "reserve"
+            ? `補登：${formatDateLabel(dialog.date)} ${liftLabel(dialog.lift.siteName, dialog.lift.code)}`
+            : `預約：${formatDateLabel(dialog.cell.date)} ${liftLabel(dialog.lift.siteName, dialog.lift.code)}`)
+        }
+        open={dialogOpen}
+        onCancel={() => setDialogOpen(false)}
+        footer={null}
+        destroyOnHidden
+      >
+        {dialog?.kind === "reserve" && (
+          <ReserveForm
+            key={openCount}
+            initial={{ date: dialog.date, siteId: dialog.lift.siteId, liftId: dialog.lift.id }}
+            fixed={{ liftLabel: `${liftLabel(dialog.lift.siteName, dialog.lift.code)}（${dialog.lift.name}）` }}
+            users={users}
+            sites={sites}
+            onCancel={() => setDialogOpen(false)}
+            onDone={done}
+          />
+        )}
+        {dialog?.kind === "manage" && dialog.cell.reservationId !== null && (
+          <ManageReservation
+            key={openCount}
+            reservation={{
+              id: dialog.cell.reservationId,
+              date: dialog.cell.date,
+              liftId: dialog.lift.id,
+              liftLabel: `${liftLabel(dialog.lift.siteName, dialog.lift.code)}（${dialog.lift.name}）`,
+              userName: dialog.cell.userName ?? "",
+              note: dialog.cell.note,
+            }}
+            onClose={() => setDialogOpen(false)}
+            onDone={done}
+          />
+        )}
+      </Modal>
     </Flex>
   );
 }

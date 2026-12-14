@@ -374,6 +374,23 @@ export const replies = {
         `以下預約已被取消：\n${dates.map((d) => `・${formatDateLabel(d)}`).join("\n")}\n` +
         "請點下方選單的「預約自走車」改訂別台，如有需要請聯絡管理者。",
     ),
+  /** 管理者取消了他的預約 */
+  cancelledByManager: (date: string, lift: Pick<Lift, "code" | "name"> & { siteName: string }) =>
+    text(
+      `管理者已取消你 ${formatDateLabel(date)}預約的自走車 ${liftLabel(lift.siteName, lift.code)}（${lift.name}）。\n` +
+        "如有疑問請聯絡管理者。",
+    ),
+  /** 管理者把他的預約改派到同一天的另一台車；寫出新的車號 */
+  reassigned: (
+    date: string,
+    from: Pick<Lift, "code" | "name"> & { siteName: string },
+    to: Pick<Lift, "code" | "name"> & { siteName: string },
+  ) =>
+    text(
+      `管理者已改派你 ${formatDateLabel(date)}的預約：\n` +
+        `${liftLabel(from.siteName, from.code)} → ${liftLabel(to.siteName, to.code)}（${to.name}）\n` +
+        "當天請使用新的自走車，如有疑問請聯絡管理者。",
+    ),
   /** 報修的第一步：選廠區；每個有未除役自走車的廠區一個按鈕 */
   repairPickSite(sites: { site: Site; lifts: number }[], action: (site: Site, label: string) => PostbackAction): FlexMessage {
     return {

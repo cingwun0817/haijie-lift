@@ -1,0 +1,322 @@
+"use client";
+
+import { EnvironmentOutlined, FileTextOutlined, PlusOutlined } from "@ant-design/icons";
+import { Alert, Button, Card, DatePicker, Empty, Flex, Modal, Select, Table, Tag, Typography, type TableColumnsType } from "antd";
+import dayjs from "dayjs";
+import { usePathname, useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
+import { formatDateLabel } from "@/lib/taipei-time";
+import type { DateRange, ReservationStatus } from "@/reservation/types";
+import { ManageReservation, ReserveForm, type ManagedReservation, type SiteOption, type UserOption } from "./reservation-dialogs";
+
+/** 列表的一列：只放畫面用得到的欄位 */
+export type ReservationRow = {
+  id: number;
+  date: string;
+  liftId: number;
+  /** 「預約當時的廠區＋編號」 */
+  liftLabel: string;
+  liftName: string;
+  siteId: number;
+  userName: string;
+  note: string;
+  status: ReservationStatus;
+  createdByName: string;
+  cancelledByName: string | null;
+};
+
+/** 目前的篩選條件；null 是不篩選。日期是台灣時間的 YYYY-MM-DD */
+export type ReservationFilterValues = {
+  from: string | null;
+  to: string | null;
+  site: number | null;
+  lift: number | null;
+  user: number | null;
+};
+
+type Option<T> = { value: T; label: string };
+
+/**
+ * 篩選條件寫在網址上，重新整理或分享連結時保留。
+ * 日期和預設範圍相同時從網址拿掉；不限日期時寫成空字串（沒有參數表示預設範圍）。
+ */
+function useFilterNavigation(filter: ReservationFilterValues, defaultRange: DateRange) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const [pending, startTransition] = useTransition();
+  const go = (patch: Partial<ReservationFilterValues>) => {
+    const next = { ...filter, ...patch };
+    const params = new URLSearchParams();
+    if (next.from !== defaultRange.from) params.set("from", next.from ?? "");
+    if (next.to !== defaultRange.to) params.set("to", next.to ?? "");
+    for (const key of ["site", "lift", "user"] as const) if (next[key] !== null) params.set(key, String(next[key]));
+    const query = params.toString();
+    startTransition(() => router.push(query ? `${pathname}?${query}` : pathname, { scroll: false }));
+  };
+  return { go, pending };
+}
+
+type Dialog = { kind: "reserve" } | { kind: "manage"; reservation: ManagedReservation };
+
+export function ReservationsTable({
+  rows,
+  truncated,
+  limit,
+  filter,
+  defaultRange,
+  today,
+  options,
+  reserveUsers,
+  reserveSites,
+}: {
+  rows: ReservationRow[];
+  /** 符合條件的預約超過一次能列出的筆數 */
+  truncated: boolean;
+  limit: number;
+  filter: ReservationFilterValues;
+  /** 預設的日期範圍：今天到 14 天後 */
+  defaultRange: DateRange;
+  /** 台灣時間的今天，補登的預設日期 */
+  today: string;
+  options: {
+    users: Option<number>[];
+    lifts: (Option<number> & { siteId: number })[];
+    sites: Option<number>[];
+  };
+  /** 補登時可以選的使用者（已啟用）和廠區（使用中） */
+  reserveUsers: UserOption[];
+  reserveSites: SiteOption[];
+}) {
+  const router = useRouter();
+  const { go, pending } = useFilterNavigation(filter, defaultRange);
+  const filtered =
+    filter.from !== defaultRange.from ||
+    filter.to !== defaultRange.to ||
+    filter.site !== null ||
+    filter.lift !== null ||
+    filter.user !== null;
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [openCount, setOpenCount] = useState(0);
+  const open = (next: Dialog) => {
+    setDialog(next);
+    setDialogOpen(true);
+    setOpenCount((n) => n + 1);
+  };
+  const done = () => {
+    setDialogOpen(false);
+    router.refresh();
+  };
+  // 選了廠區時，自走車選單只列出那個廠區的車
+  const liftOptions = filter.site === null ? options.lifts : options.lifts.filter((l) => l.siteId === filter.site);
+
+  const columns: TableColumnsType<ReservationRow> = [
+    {
+      title: "日期",
+      dataIndex: "date",
+      width: 120,
+      render: (d: string) => <span style={{ whiteSpace: "nowrap" }}>{formatDateLabel(d)}</span>,
+    },
+    {
+      title: "自走車",
+      key: "lift",
+      width: 180,
+      render: (_, r) => (
+        <Flex vertical style={{ lineHeight: 1.3, minWidth: 0 }}>
+          <Typography.Text strong ellipsis>
+            {r.liftLabel}
+          </Typography.Text>
+          <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
+            {r.liftName}
+          </Typography.Text>
+        </Flex>
+      ),
+    },
+    { title: "預約人", dataIndex: "userName", width: 120 },
+    {
+      title: "備註",
+      dataIndex: "note",
+      render: (n: string) =>
+        n ? (
+          <Flex gap={6} align="baseline">
+            <FileTextOutlined style={{ color: "#94a3b8" }} />
+            <span style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{n}</span>
+          </Flex>
+        ) : (
+          <Typography.Text type="secondary">—</Typography.Text>
+        ),
+    },
+    {
+      title: "狀態",
+      key: "status",
+      width: 170,
+      render: (_, r) =>
+        r.status === "cancelled" ? (
+          <Flex vertical gap={2}>
+            <Tag color="default" style={{ marginInlineEnd: 0, width: "fit-content" }}>
+              已取消
+            </Tag>
+            {r.cancelledByName && (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                由 {r.cancelledByName} 取消
+              </Typography.Text>
+            )}
+          </Flex>
+        ) : (
+          <Flex vertical gap={2}>
+            <Tag color="blue" style={{ marginInlineEnd: 0, width: "fit-content" }}>
+              有效
+            </Tag>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              由 {r.createdByName} 建立
+            </Typography.Text>
+          </Flex>
+        ),
+    },
+    {
+      title: "操作",
+      key: "actions",
+      width: 120,
+      render: (_, r) =>
+        r.status === "active" ? (
+          <Button
+            size="small"
+            onClick={() =>
+              open({
+                kind: "manage",
+                reservation: {
+                  id: r.id,
+                  date: r.date,
+                  liftId: r.liftId,
+                  liftLabel: `${r.liftLabel}（${r.liftName}）`,
+                  userName: r.userName,
+                  note: r.note,
+                },
+              })
+            }
+          >
+            取消／改派
+          </Button>
+        ) : null,
+    },
+  ];
+
+  return (
+    <Flex vertical gap={20}>
+      <Flex align="flex-end" justify="space-between" wrap gap={16}>
+        <div>
+          <Typography.Title level={3} style={{ margin: 0 }}>
+            預約管理
+          </Typography.Title>
+          <Typography.Text type="secondary">所有預約，包含已取消的；可以補登任何日期，也可以取消或改派</Typography.Text>
+        </div>
+        <Button type="primary" icon={<PlusOutlined />} onClick={() => open({ kind: "reserve" })}>
+          補登預約
+        </Button>
+      </Flex>
+
+      <Flex gap={8} wrap>
+        <DatePicker.RangePicker
+          aria-label="篩選日期範圍"
+          allowEmpty={[true, true]}
+          value={[filter.from ? dayjs(filter.from) : null, filter.to ? dayjs(filter.to) : null]}
+          onChange={(range) =>
+            go({ from: range?.[0]?.format("YYYY-MM-DD") ?? null, to: range?.[1]?.format("YYYY-MM-DD") ?? null })
+          }
+          placeholder={["不限", "不限"]}
+          style={{ width: 260 }}
+        />
+        <Select<number>
+          aria-label="篩選廠區"
+          placeholder="全部廠區"
+          allowClear
+          prefix={<EnvironmentOutlined style={{ color: "#94a3b8" }} />}
+          value={filter.site ?? undefined}
+          onChange={(v) => {
+            const site = v ?? null;
+            // 換廠區時，不屬於新廠區的自走車條件一併拿掉
+            const keepLift = site === null || options.lifts.some((l) => l.value === filter.lift && l.siteId === site);
+            go({ site, lift: keepLift ? filter.lift : null });
+          }}
+          options={options.sites}
+          style={{ width: 160 }}
+        />
+        <Select<number>
+          aria-label="篩選自走車"
+          placeholder="全部自走車"
+          allowClear
+          showSearch={{ optionFilterProp: "label" }}
+          value={filter.lift ?? undefined}
+          onChange={(v) => go({ lift: v ?? null })}
+          options={liftOptions}
+          style={{ width: 170 }}
+        />
+        <Select<number>
+          aria-label="篩選使用者"
+          placeholder="全部使用者"
+          allowClear
+          showSearch={{ optionFilterProp: "label" }}
+          value={filter.user ?? undefined}
+          onChange={(v) => go({ user: v ?? null })}
+          options={options.users}
+          style={{ width: 160 }}
+        />
+        {filtered && (
+          <Button onClick={() => go({ from: defaultRange.from, to: defaultRange.to, site: null, lift: null, user: null })}>
+            清除篩選
+          </Button>
+        )}
+      </Flex>
+
+      {truncated && (
+        <Alert
+          type="info"
+          showIcon
+          title={`符合條件的預約超過 ${limit} 筆，只列出日期最早的 ${limit} 筆；請縮小日期範圍或加上其他條件。`}
+        />
+      )}
+
+      <Card variant="borderless" styles={{ body: { padding: 0 } }}>
+        <div style={{ opacity: pending ? 0.5 : 1, transition: "opacity .15s" }}>
+          <Table<ReservationRow>
+            rowKey="id"
+            columns={columns}
+            dataSource={rows}
+            pagination={{ pageSize: 50, hideOnSinglePage: true, showSizeChanger: false }}
+            scroll={{ x: 900 }}
+            // 已取消的預約淡一點，一眼分得出來
+            onRow={(r) => (r.status === "cancelled" ? { style: { opacity: 0.6 } } : {})}
+            locale={{
+              emptyText: (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={filtered ? "沒有符合條件的預約" : "這段期間還沒有預約"} />
+              ),
+            }}
+          />
+        </div>
+      </Card>
+
+      <Modal
+        title={dialog?.kind === "manage" ? `預約：${formatDateLabel(dialog.reservation.date)} ${dialog.reservation.liftLabel}` : "補登預約"}
+        open={dialogOpen}
+        onCancel={() => setDialogOpen(false)}
+        footer={null}
+        destroyOnHidden
+      >
+        {dialog?.kind === "reserve" && (
+          <ReserveForm
+            key={openCount}
+            // 正在篩選某個廠區時，預設那個廠區
+            initial={{ date: today, siteId: filter.site !== null && reserveSites.some((s) => s.id === filter.site) ? filter.site : undefined }}
+            users={reserveUsers}
+            sites={reserveSites}
+            onCancel={() => setDialogOpen(false)}
+            onDone={done}
+          />
+        )}
+        {dialog?.kind === "manage" && (
+          <ManageReservation key={openCount} reservation={dialog.reservation} onClose={() => setDialogOpen(false)} onDone={done} />
+        )}
+      </Modal>
+    </Flex>
+  );
+}

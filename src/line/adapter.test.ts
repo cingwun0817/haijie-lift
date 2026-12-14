@@ -1004,6 +1004,55 @@ describe("維修中與除役", () => {
   });
 });
 
+describe("管理者取消與改派的推播", () => {
+  it("管理者取消預約時，推播給預約的使用者本人，寫出日期和自走車", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const ming = await activeUser("U1", "王小明");
+    await activeUser("U2", "李小華");
+    const reserved = await rules.commands.reserve({ actor: { type: "user", userId: ming.id }, now }, { liftId: a01.id, date: "2026-12-14" });
+    if (!reserved.ok) throw new Error("setup failed");
+    const result = await rules.commands.adminCancelReservation(admin, reserved.value.id);
+    if (!result.ok) throw new Error("setup failed");
+
+    expect(await line.deliverNotifications(result.notifications)).toEqual({ delivered: 1, failed: 0 });
+
+    expect(client.sent.filter((s) => s.kind === "push")).toEqual([
+      {
+        kind: "push",
+        to: "U1",
+        messages: [{ type: "text", text: "管理者已取消你 12/14（一）預約的自走車 北廠 A-01（一號車）。\n如有疑問請聯絡管理者。" }],
+      },
+    ]);
+  });
+
+  it("管理者改派預約時，推播給預約的使用者本人，寫出新的車號", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const b02 = await createLift("B-02", "南廠二號", "南廠");
+    const ming = await activeUser("U1", "王小明");
+    const reserved = await rules.commands.reserve({ actor: { type: "user", userId: ming.id }, now }, { liftId: a01.id, date: "2026-12-14" });
+    if (!reserved.ok) throw new Error("setup failed");
+    const result = await rules.commands.reassignReservation(admin, reserved.value.id, b02.id);
+    if (!result.ok) throw new Error("setup failed");
+
+    await line.deliverNotifications(result.notifications);
+
+    expect(client.sent.filter((s) => s.kind === "push")).toEqual([
+      {
+        kind: "push",
+        to: "U1",
+        messages: [
+          {
+            type: "text",
+            text:
+              "管理者已改派你 12/14（一）的預約：\n北廠 A-01 → 南廠 B-02（南廠二號）\n" +
+              "當天請使用新的自走車，如有疑問請聯絡管理者。",
+          },
+        ],
+      },
+    ]);
+  });
+});
+
 describe("報修", () => {
   /** 依序點「報修」→ 選廠區 → 選車，回傳選車時的回覆 */
   async function pickRepairLift(lineUserId: string, code: string, siteName = "北廠") {

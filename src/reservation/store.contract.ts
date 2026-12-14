@@ -412,6 +412,58 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         expect(locked).toEqual([d14, d16]);
       });
 
+      it("改派到另一台車：改成那台車和廠區，其他欄位不變", async () => {
+        const south = (await store.sites.insert({ name: "南廠", status: "active" })).id;
+        const lift3 = (await store.lifts.insert({ siteId: south, code: "C-01", name: "c", note: "", status: "available" })).id;
+        const r = await store.reservations.insert({ ...base(lift1, user1, "2026-12-14"), note: "備註" });
+
+        const moved = await store.reservations.reassign(r.id, { liftId: lift3, siteId: south });
+
+        expect(moved).toEqual({ ...r, liftId: lift3, siteId: south });
+        expect(await store.reservations.findById(r.id)).toEqual(moved);
+      });
+
+      it("改派到那天已有有效預約的車時丟出唯一性錯誤，不做任何修改；已取消的預約不擋", async () => {
+        const r = await store.reservations.insert(base(lift1, user1, "2026-12-14"));
+        const other = await store.reservations.insert(base(lift2, user2, "2026-12-14"));
+
+        await expect(store.reservations.reassign(r.id, { liftId: lift2, siteId: site })).rejects.toMatchObject({ field: "liftDate" });
+        expect(await store.reservations.findById(r.id)).toEqual(r);
+
+        await store.reservations.cancel(other.id, { at: createdAt, by: { type: "admin", adminId: 1 } });
+        expect((await store.reservations.reassign(r.id, { liftId: lift2, siteId: site }))?.liftId).toBe(lift2);
+      });
+
+      it("改派找不到或已經取消的預約時回傳 null，不做任何修改", async () => {
+        const r = await store.reservations.insert(base(lift1, user1, "2026-12-14"));
+        const cancelled = await store.reservations.cancel(r.id, { at: createdAt, by: { type: "admin", adminId: 1 } });
+
+        expect(await store.reservations.reassign(r.id, { liftId: lift2, siteId: site })).toBeNull();
+        expect(await store.reservations.findById(r.id)).toEqual(cancelled);
+        expect(await store.reservations.reassign(r.id + 1000, { liftId: lift2, siteId: site })).toBeNull();
+      });
+
+      it("依條件列出預約（含已取消），依日期再依 id 排序；可以限制筆數", async () => {
+        const south = (await store.sites.insert({ name: "南廠", status: "active" })).id;
+        const d16 = await store.reservations.insert(base(lift1, user1, "2026-12-16"));
+        const d14 = await store.reservations.insert(base(lift2, user2, "2026-12-14"));
+        const southDay = await store.reservations.insert({ ...base(lift2, user1, "2026-12-15"), siteId: south });
+        const cancelled = await store.reservations.insert(base(lift1, user2, "2026-12-15"));
+        const c = await store.reservations.cancel(cancelled.id, { at: createdAt, by: { type: "user", userId: user2 } });
+        const ids = async (filter: Parameters<Store["reservations"]["list"]>[0]) =>
+          (await store.reservations.list(filter)).map((r) => r.id);
+
+        expect(await store.reservations.list()).toEqual([d14, southDay, c, d16]);
+        expect(await ids({ from: "2026-12-15", to: "2026-12-15" })).toEqual([southDay.id, cancelled.id]);
+        expect(await ids({ from: "2026-12-16" })).toEqual([d16.id]);
+        expect(await ids({ to: "2026-12-14" })).toEqual([d14.id]);
+        expect(await ids({ liftId: lift1 })).toEqual([cancelled.id, d16.id]);
+        expect(await ids({ userId: user1 })).toEqual([southDay.id, d16.id]);
+        expect(await ids({ siteId: south })).toEqual([southDay.id]);
+        expect(await ids({ siteId: site, userId: user2 })).toEqual([d14.id, cancelled.id]);
+        expect(await ids({ limit: 2 })).toEqual([d14.id, southDay.id]);
+      });
+
       it("預約記下的廠區不隨自走車換廠區而改變", async () => {
         const r = await store.reservations.insert(base(lift1, user1, "2026-12-14"));
         const south = (await store.sites.insert({ name: "南廠", status: "active" })).id;
@@ -719,6 +771,30 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         it("依自走車：對這台車的操作，以及這台車的預約和報修", async () => {
           expect(await listed({ liftId: 7 })).toEqual(["cancelled", "reserved", "liftCreated"]);
           expect(await listed({ liftId: 8 })).toEqual(["repair", "moved"]);
+        });
+
+        it("依自走車：改派同時屬於原本和新的自走車", async () => {
+          await store.auditLog.append({
+            occurredAt: at("2026-12-16T01:00:00.000Z"),
+            actor: { type: "user", userId: 4 },
+            actorRole: "manager",
+            channel: "platform",
+            action: "reservation.reassigned",
+            target: { type: "reservation", id: 21 },
+            summary: {
+              date: "2026-12-20",
+              liftId: 9,
+              siteId: 2,
+              userId: 3,
+              before: { liftId: 7, liftCode: "A-01", siteId: 1, siteName: "北廠" },
+              after: { liftId: 9, liftCode: "C-01", siteId: 2, siteName: "南廠" },
+            },
+          });
+          const actionsOf = async (liftId: number) => (await store.auditLog.list({ liftId })).map((e) => e.action);
+
+          expect(await actionsOf(7)).toEqual(["reservation.reassigned", "reservation.cancelled", "reservation.created", "lift.created"]);
+          expect(await actionsOf(9)).toEqual(["reservation.reassigned"]);
+          expect(await actionsOf(8)).toEqual(["repair.reported", "lift.moved"]);
         });
 
         it("依廠區：對這個廠區的操作，以及這個廠區的自走車、預約和報修；換廠區同時屬於原本和新的廠區", async () => {
