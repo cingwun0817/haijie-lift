@@ -23,6 +23,14 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         expect(await store.sites.findByName("南廠")).toBeNull();
       });
 
+      it("在交易中鎖住並讀取一個廠區；找不到時回傳 null", async () => {
+        const site = await store.sites.insert({ name: "北廠", status: "disabled" });
+
+        const locked = await store.transaction(async (tx) => [await tx.sites.lock(site.id), await tx.sites.lock(site.id + 1000)]);
+
+        expect(locked).toEqual([site, null]);
+      });
+
       it("名稱重複時丟出唯一性錯誤；改名成別的廠區的名稱也一樣", async () => {
         await store.sites.insert({ name: "北廠", status: "active" });
         const south = await store.sites.insert({ name: "南廠", status: "active" });

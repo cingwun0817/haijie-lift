@@ -307,4 +307,50 @@ describe("預約規則模組（MariaDB）", () => {
     expect((await rules.queries.listLifts()).filter((l) => l.siteId === south.value.id)).toHaveLength(1);
     expect((await rules.queries.listAuditLog()).filter((e) => e.action === "lift.moved")).toHaveLength(1);
   });
+
+  describe("停用廠區和把車放進廠區同時發生", () => {
+    /** 停用的廠區裡不能有未除役的自走車 */
+    async function expectNoLiftsInDisabledSites() {
+      const sites = await rules.queries.listSites();
+      const disabled = new Set(sites.filter((s) => s.status === "disabled").map((s) => s.id));
+      const stranded = (await rules.queries.listLifts()).filter((l) => disabled.has(l.siteId) && l.status !== "retired");
+      expect(stranded).toEqual([]);
+    }
+
+    it("同時停用廠區和新增自走車到那個廠區：只有一個成功，另一個說明原因，停用的廠區裡不會有車", async () => {
+      for (let round = 0; round < 20; round++) {
+        const site = await rules.commands.createSite(admin, { name: `廠區 ${round}` });
+        if (!site.ok) throw new Error("setup failed");
+
+        const [disabled, created] = await Promise.all([
+          rules.commands.disableSite(admin, site.value.id),
+          rules.commands.createLift(admin, { siteId: site.value.id, code: "A-01", name: "車", note: "" }),
+        ]);
+
+        // 先停用就不能新增；先新增就不能停用
+        expect([disabled.ok, created.ok].sort()).toEqual([false, true]);
+        if (!disabled.ok) expect(disabled.error.code).toBe("site_has_lifts");
+        if (!created.ok) expect(created.error.code).toBe("site_disabled");
+      }
+      await expectNoLiftsInDisabledSites();
+    });
+
+    it("同時停用廠區和把車換到那個廠區：只有一個成功，另一個說明原因，不會丟出資料庫錯誤", async () => {
+      for (let round = 0; round < 20; round++) {
+        const site = await rules.commands.createSite(admin, { name: `廠區 ${round}` });
+        const lift = await rules.commands.createLift(admin, { siteId, code: `M-${round}`, name: "車", note: "" });
+        if (!site.ok || !lift.ok) throw new Error("setup failed");
+
+        const [disabled, moved] = await Promise.all([
+          rules.commands.disableSite(admin, site.value.id),
+          rules.commands.moveLift(admin, lift.value.id, site.value.id),
+        ]);
+
+        expect([disabled.ok, moved.ok].sort()).toEqual([false, true]);
+        if (!disabled.ok) expect(disabled.error.code).toBe("site_has_lifts");
+        if (!moved.ok) expect(moved.error.code).toBe("site_disabled");
+      }
+      await expectNoLiftsInDisabledSites();
+    });
+  });
 });

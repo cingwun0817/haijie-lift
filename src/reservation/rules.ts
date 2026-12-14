@@ -325,7 +325,8 @@ export function createReservationRules(store: Store) {
       if (existing && existing.id !== siteId) return fail(siteNameTaken(name.name));
       try {
         const outcome = await store.transaction(async (tx): Promise<Site | RuleError> => {
-          const before = await tx.sites.findById(siteId);
+          // 先鎖住廠區再做其他讀取：和停用、啟用同一個廠區不會交錯
+          const before = await tx.sites.lock(siteId);
           if (!before) return siteNotFound();
           const after = await tx.sites.update(siteId, { name: name.name });
           if (!after) return siteNotFound();
@@ -354,7 +355,9 @@ export function createReservationRules(store: Store) {
       const op = await authorize(ctx, "sites.manage");
       if ("code" in op) return fail(op);
       const outcome = await store.transaction(async (tx): Promise<Site | RuleError> => {
-        const before = await tx.sites.findById(siteId);
+        // 先鎖住廠區，再做任何一般讀取：新增自走車、換廠區也會先鎖住目的廠區，
+        // 所以停用時讀到的車一定包含已經放進來的車，之後也不會再有車放進來
+        const before = await tx.sites.lock(siteId);
         if (!before) return siteNotFound();
         if (before.status === "disabled") return { code: "site_disabled", message: `廠區「${before.name}」已經停用` };
         const remaining = (await tx.lifts.list()).filter((l) => l.siteId === siteId && l.status !== "retired");
@@ -385,7 +388,7 @@ export function createReservationRules(store: Store) {
       const op = await authorize(ctx, "sites.manage");
       if ("code" in op) return fail(op);
       const outcome = await store.transaction(async (tx): Promise<Site | RuleError> => {
-        const before = await tx.sites.findById(siteId);
+        const before = await tx.sites.lock(siteId);
         if (!before) return siteNotFound();
         if (before.status === "active") return invalid(`廠區「${before.name}」已經在使用中`);
         const after = await tx.sites.update(siteId, { status: "active" });
@@ -412,13 +415,14 @@ export function createReservationRules(store: Store) {
       const input = { code: raw.code.trim(), name: raw.name.trim(), note: raw.note.trim() };
       if (!input.code) return fail(invalid("自走車編號不能空白"));
       if (!input.name) return fail(invalid("自走車名稱不能空白"));
-      const site = await store.sites.findById(raw.siteId);
-      if (!site) return fail(siteNotFound());
-      if (site.status !== "active") return fail(siteDisabled(site));
-      // 先查一次給出清楚的原因；並發時仍由儲存的唯一性約束把關
-      if (await store.lifts.findByCode(site.id, input.code)) return fail(liftCodeTaken(site, input.code));
       try {
-        const lift = await store.transaction(async (tx) => {
+        const outcome = await store.transaction(async (tx): Promise<Lift | RuleError> => {
+          // 先鎖住廠區，再確認狀態：管理者可能剛好同時停用這個廠區。
+          // 同一個廠區的新增也因此排隊，第二筆會看到第一筆的編號
+          const site = await tx.sites.lock(raw.siteId);
+          if (!site) return siteNotFound();
+          if (site.status !== "active") return siteDisabled(site);
+          if (await tx.lifts.findByCode(site.id, input.code)) return liftCodeTaken(site, input.code);
           const lift = await tx.lifts.insert({ ...input, siteId: site.id, status: "available" });
           await tx.auditLog.append({
             occurredAt: ctx.now,
@@ -429,10 +433,13 @@ export function createReservationRules(store: Store) {
           });
           return lift;
         });
-        return { ok: true, value: lift, notifications: [] };
+        if ("message" in outcome) return fail(outcome);
+        return { ok: true, value: outcome, notifications: [] };
       } catch (err) {
-        if (err instanceof UniqueViolationError) return fail(liftCodeTaken(site, input.code));
-        throw err;
+        // 有廠區鎖時不會發生；保留給沒有鎖定的儲存實作
+        if (!(err instanceof UniqueViolationError)) throw err;
+        const site = await store.sites.findById(raw.siteId);
+        return fail(liftCodeTaken(site ?? { id: raw.siteId, name: "", status: "active" }, input.code));
       }
     },
 
@@ -451,8 +458,10 @@ export function createReservationRules(store: Store) {
           const before = await tx.lifts.lock(liftId);
           if (!before) return liftNotFound();
           const upcoming = await tx.reservations.lockActiveForLift(liftId, today);
-          const [from, to] = await Promise.all([tx.sites.findById(before.siteId), tx.sites.findById(siteId)]);
+          // 也鎖住新廠區再確認狀態：和停用新廠區、把別的車放進新廠區不會交錯
+          const to = await tx.sites.lock(siteId);
           if (!to) return siteNotFound();
+          const from = before.siteId === to.id ? to : await tx.sites.findById(before.siteId);
           if (before.siteId === to.id) return invalid(`自走車 ${labelOf(before, from)} 已經在${to.name}`);
           if (to.status !== "active") return siteDisabled(to);
           if (upcoming.length > 0) {

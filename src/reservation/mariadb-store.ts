@@ -201,6 +201,11 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
       const [rows] = await db.query<SiteRow[]>(`SELECT ${SITE_COLUMNS} FROM sites WHERE id = ?`, [id]);
       return rows[0] ? toSite(rows[0]) : null;
     },
+    async lock(id) {
+      // 鎖定讀取讀的是最新已提交的資料，不會建立交易的讀取快照
+      const [rows] = await db.query<SiteRow[]>(`SELECT ${SITE_COLUMNS} FROM sites WHERE id = ? FOR UPDATE`, [id]);
+      return rows[0] ? toSite(rows[0]) : null;
+    },
     async findByName(name) {
       const [rows] = await db.query<SiteRow[]>(`SELECT ${SITE_COLUMNS} FROM sites WHERE name = ?`, [name]);
       return rows[0] ? toSite(rows[0]) : null;

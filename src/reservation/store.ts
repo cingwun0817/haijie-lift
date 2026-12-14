@@ -67,6 +67,11 @@ export interface Store {
     /** 找不到時回傳 null；名稱重複時丟出 UniqueViolationError("siteName") */
     update(id: number, patch: SitePatch): Promise<Site | null>;
     findById(id: number): Promise<Site | null>;
+    /**
+     * 在交易中讀取並鎖住這個廠區，直到交易結束；其他交易要鎖同一個廠區時會等待。
+     * 用來讓「停用廠區」和「把車放進這個廠區」（新增、換廠區）不會交錯。找不到時回傳 null。
+     */
+    lock(id: number): Promise<Site | null>;
     findByName(name: string): Promise<Site | null>;
     /** 依名稱排序 */
     list(): Promise<Site[]>;

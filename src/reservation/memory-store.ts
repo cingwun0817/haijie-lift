@@ -72,6 +72,11 @@ export function createMemoryStore(): Store {
         const site = state.sites.find((s) => s.id === id);
         return site ? { ...site } : null;
       },
+      // 交易本來就排隊執行，鎖住和一般讀取相同
+      async lock(id) {
+        const site = state.sites.find((s) => s.id === id);
+        return site ? { ...site } : null;
+      },
       async findByName(name) {
         const site = state.sites.find((s) => s.name === name);
         return site ? { ...site } : null;
