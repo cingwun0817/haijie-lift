@@ -2,13 +2,16 @@ import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql
 import { UniqueViolationError, type Admin, type LiftPatch, type Store, type UniqueField, type UserPatch } from "./store";
 import type {
   Actor,
+  ActorRole,
   AuditAction,
   AuditEntry,
   AuditTarget,
+  Channel,
   Lift,
   LiftStatus,
   Reservation,
   ReservationStatus,
+  Role,
   User,
   UserStatus,
 } from "./types";
@@ -21,6 +24,7 @@ type UserRow = RowDataPacket & {
   line_user_id: string;
   name: string;
   status: UserStatus;
+  role: Role;
   note: string;
   created_at: Date;
 };
@@ -43,6 +47,8 @@ type AuditRow = RowDataPacket & {
   occurred_at: Date;
   actor_type: Actor["type"];
   actor_id: number;
+  actor_role: ActorRole;
+  channel: Channel;
   action: AuditAction;
   target_type: AuditTarget["type"];
   target_id: number;
@@ -50,7 +56,7 @@ type AuditRow = RowDataPacket & {
 };
 
 const LIFT_COLUMNS = "id, code, name, note, status";
-const USER_COLUMNS = "id, line_user_id, name, status, note, created_at";
+const USER_COLUMNS = "id, line_user_id, name, status, role, note, created_at";
 // DATE 欄位以字串讀回，不經過 JavaScript 的 Date（會受時區影響）
 const RESERVATION_COLUMNS =
   "id, DATE_FORMAT(date, '%Y-%m-%d') AS date, lift_id, user_id, status, created_at, created_by_type, created_by_id, " +
@@ -62,6 +68,7 @@ function toUser(r: UserRow): User {
     lineUserId: r.line_user_id,
     name: r.name,
     status: r.status,
+    role: r.role,
     note: r.note,
     createdAt: r.created_at,
   };
@@ -103,6 +110,8 @@ function toAuditEntry(r: AuditRow): AuditEntry {
     id: Number(r.id),
     occurredAt: r.occurred_at,
     actor: toActor(r.actor_type, r.actor_id),
+    actorRole: r.actor_role,
+    channel: r.channel,
     action: r.action,
     target: { type: r.target_type, id: r.target_id } as AuditTarget,
     // MariaDB 的 JSON 是 LONGTEXT 的別名，讀回來是字串
@@ -167,8 +176,8 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
     async insert(input) {
       const [res] = await rethrowUnique("lineUserId", () =>
         db.query<ResultSetHeader>(
-          "INSERT INTO users (line_user_id, name, status, note, created_at) VALUES (?, ?, ?, ?, ?)",
-          [input.lineUserId, input.name, input.status, input.note, input.createdAt],
+          "INSERT INTO users (line_user_id, name, status, role, note, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+          [input.lineUserId, input.name, input.status, input.role, input.note, input.createdAt],
         ),
       );
       return structuredClone({ id: res.insertId, ...input });
@@ -176,7 +185,7 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
     async update(id, patch: UserPatch) {
       const entries = Object.entries(patch).filter(([, v]) => v !== undefined);
       if (entries.length > 0) {
-        // 欄位名稱來自 UserPatch 的固定鍵（name、note、status），和資料表欄位同名
+        // 欄位名稱來自 UserPatch 的固定鍵（name、note、status、role），和資料表欄位同名
         const sets = entries.map(([k]) => `${k} = ?`).join(", ");
         await db.query(`UPDATE users SET ${sets} WHERE id = ?`, [...entries.map(([, v]) => v), id]);
       }
@@ -245,12 +254,14 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
   const auditLog: Store["auditLog"] = {
     async append(input) {
       const [res] = await db.query<ResultSetHeader>(
-        `INSERT INTO audit_log (occurred_at, actor_type, actor_id, action, target_type, target_id, summary)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO audit_log (occurred_at, actor_type, actor_id, actor_role, channel, action, target_type, target_id, summary)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           input.occurredAt,
           input.actor.type,
           actorId(input.actor),
+          input.actorRole,
+          input.channel,
           input.action,
           input.target.type,
           input.target.id,
@@ -261,7 +272,7 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
     },
     async list() {
       const [rows] = await db.query<AuditRow[]>(
-        `SELECT id, occurred_at, actor_type, actor_id, action, target_type, target_id, summary
+        `SELECT id, occurred_at, actor_type, actor_id, actor_role, channel, action, target_type, target_id, summary
          FROM audit_log ORDER BY occurred_at DESC, id DESC`,
       );
       return rows.map(toAuditEntry);

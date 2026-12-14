@@ -1,8 +1,11 @@
 import { addDaysToDate, formatDateLabel, isDateString, taipeiDate } from "@/lib/taipei-time";
-import { UniqueViolationError, type Store } from "./store";
+import { can, canAssignRole, canManageUser, isRole, type Operator, type Permission } from "./permissions";
+import { UniqueViolationError, type NewAuditEntry, type Store } from "./store";
 import {
+  ACTOR_ROLE_LABEL,
   LIFT_STATUS_LABEL,
   USER_NAME_MAX_LENGTH,
+  type Actor,
   type AuditEntry,
   type Board,
   type CommandContext,
@@ -14,6 +17,7 @@ import {
   type MyReservation,
   type Reservation,
   type ReservationView,
+  type Role,
   type RuleError,
   type User,
   type UserStatus,
@@ -66,11 +70,29 @@ function reservationNotActive(): RuleError {
   return { code: "reservation_not_active", message: "這筆預約已經取消了" };
 }
 
-function adminOnly(ctx: CommandContext): RuleError | null {
-  return ctx.actor.type === "admin" ? null : { code: "forbidden", message: "只有管理者可以執行這個動作" };
+/** 規則模組內部使用的操作者：權限判斷的對象，加上原本的 Actor */
+export type ResolvedOperator = Operator & { actor: Actor };
+
+/** 操作紀錄裡和操作者有關的欄位：操作者、當時的角色、操作管道 */
+function auditActor(op: ResolvedOperator): Pick<NewAuditEntry, "actor" | "actorRole" | "channel"> {
+  return { actor: op.actor, actorRole: op.role, channel: op.channel };
+}
+
+const FORBIDDEN_MESSAGE: Record<Permission, string> = {
+  "platform.view": "你的帳號目前不能使用平台",
+  "platform.manage": "只有管理者可以執行這個動作",
+  "sites.manage": "只有最高管理者可以維護廠區",
+  "roles.assign": "只有最高管理者可以調整角色",
+};
+
+function forbidden(message: string): RuleError {
+  return { code: "forbidden", message };
 }
 
 export type RegisterUserInput = { lineUserId: string; name: string };
+
+/** 調整角色的錯誤訊息 */
+const CANNOT_CHANGE_OWN_ROLE = "不能調整自己的角色";
 /** 管理者只能修改名字和備註；LINE 綁定不能修改 */
 export type UpdateUserInput = { name: string; note: string };
 
@@ -123,8 +145,38 @@ export type UpdateLiftInput = { name: string; note: string };
  * 指令都帶上 CommandContext（操作者與現在時間），並在同一個交易中寫入操作紀錄。
  */
 export function createReservationRules(store: Store) {
+  /**
+   * 讀出操作者「目前」的角色和狀態。每個指令都重新讀，所以角色或狀態改變後，下一個請求就立刻生效。
+   * channel 省略時：系統管理員視為平台，使用者視為聊天室。
+   */
+  async function resolveOperator(ctx: CommandContext): Promise<ResolvedOperator | RuleError> {
+    if (ctx.actor.type === "admin") {
+      return { actor: ctx.actor, role: "system_admin", channel: ctx.channel ?? "platform", status: null, userId: null };
+    }
+    const user = await store.users.findById(ctx.actor.userId);
+    if (!user) return userNotFound();
+    return { actor: ctx.actor, role: user.role, channel: ctx.channel ?? "chat", status: user.status, userId: user.id };
+  }
+
+  /** 操作者有這個權限時回傳操作者，否則回傳 forbidden */
+  async function authorize(ctx: CommandContext, permission: Permission): Promise<ResolvedOperator | RuleError> {
+    const op = await resolveOperator(ctx);
+    if ("code" in op) return op.code === "user_not_found" ? forbidden(FORBIDDEN_MESSAGE["platform.view"]) : op;
+    // 聊天室裡一律是使用者規則，回覆「需要什麼角色」；平台上帳號未啟用時，回覆不能使用平台
+    if (op.channel === "platform" && !can(op, "platform.view")) return forbidden(FORBIDDEN_MESSAGE["platform.view"]);
+    return can(op, permission) ? op : forbidden(FORBIDDEN_MESSAGE[permission]);
+  }
+
+  /** 管理者只能處理角色為使用者的人；最高管理者和系統管理員可以處理所有人 */
+  function cannotManage(op: ResolvedOperator, target: User): RuleError | null {
+    if (canManageUser(op, target)) return null;
+    return forbidden(`${ACTOR_ROLE_LABEL[op.role]}只能處理角色為使用者的人，${target.name}是${ACTOR_ROLE_LABEL[target.role]}`);
+  }
+
   const commands = {
     async createLift(ctx: CommandContext, raw: CreateLiftInput): Promise<CommandResult<Lift>> {
+      const op = await authorize(ctx, "platform.manage");
+      if ("code" in op) return fail(op);
       const input = { code: raw.code.trim(), name: raw.name.trim(), note: raw.note.trim() };
       if (!input.code) return fail(invalid("自走車編號不能空白"));
       if (!input.name) return fail(invalid("自走車名稱不能空白"));
@@ -135,7 +187,7 @@ export function createReservationRules(store: Store) {
           const lift = await tx.lifts.insert({ ...input, status: "available" });
           await tx.auditLog.append({
             occurredAt: ctx.now,
-            actor: ctx.actor,
+            ...auditActor(op),
             action: "lift.created",
             target: { type: "lift", id: lift.id },
             summary: { code: lift.code, name: lift.name, note: lift.note },
@@ -154,6 +206,8 @@ export function createReservationRules(store: Store) {
       liftId: number,
       raw: UpdateLiftInput,
     ): Promise<CommandResult<Lift>> {
+      const op = await authorize(ctx, "platform.manage");
+      if ("code" in op) return fail(op);
       const input = { name: raw.name.trim(), note: raw.note.trim() };
       if (!input.name) return fail(invalid("自走車名稱不能空白"));
       const lift = await store.transaction(async (tx) => {
@@ -163,7 +217,7 @@ export function createReservationRules(store: Store) {
         if (!after) return null;
         await tx.auditLog.append({
           occurredAt: ctx.now,
-          actor: ctx.actor,
+          ...auditActor(op),
           action: "lift.updated",
           target: { type: "lift", id: liftId },
           summary: {
@@ -196,12 +250,15 @@ export function createReservationRules(store: Store) {
             lineUserId,
             name: name.name,
             status: "pending",
+            role: "user",
             note: "",
             createdAt: ctx.now,
           });
           await tx.auditLog.append({
             occurredAt: ctx.now,
             actor: { type: "user", userId: user.id },
+            actorRole: user.role,
+            channel: "chat",
             action: "user.registered",
             target: { type: "user", id: user.id },
             summary: { name: user.name },
@@ -219,17 +276,19 @@ export function createReservationRules(store: Store) {
   const adminUserCommands = {
     /** 管理者啟用使用者；產生一則給他本人的通知。 */
     async activateUser(ctx: CommandContext, userId: number): Promise<CommandResult<User>> {
-      const denied = adminOnly(ctx);
-      if (denied) return fail(denied);
+      const op = await authorize(ctx, "platform.manage");
+      if ("code" in op) return fail(op);
       const outcome = await store.transaction(async (tx): Promise<User | RuleError> => {
         const before = await tx.users.findById(userId);
         if (!before) return userNotFound();
+        const denied = cannotManage(op, before);
+        if (denied) return denied;
         if (before.status === "active") return { code: "user_already_active", message: "這位使用者已經啟用" };
         const after = await tx.users.update(userId, { status: "active" });
         if (!after) return userNotFound();
         await tx.auditLog.append({
           occurredAt: ctx.now,
-          actor: ctx.actor,
+          ...auditActor(op),
           action: "user.activated",
           target: { type: "user", id: userId },
           summary: { name: after.name, before: before.status, after: after.status },
@@ -241,19 +300,21 @@ export function createReservationRules(store: Store) {
     },
 
     async updateUser(ctx: CommandContext, userId: number, raw: UpdateUserInput): Promise<CommandResult<User>> {
-      const denied = adminOnly(ctx);
-      if (denied) return fail(denied);
+      const op = await authorize(ctx, "platform.manage");
+      if ("code" in op) return fail(op);
       const name = validateUserName(raw.name);
       if (!name.ok) return name;
       const note = raw.note.trim();
-      const user = await store.transaction(async (tx) => {
+      const outcome = await store.transaction(async (tx): Promise<User | RuleError> => {
         const before = await tx.users.findById(userId);
-        if (!before) return null;
+        if (!before) return userNotFound();
+        const denied = cannotManage(op, before);
+        if (denied) return denied;
         const after = await tx.users.update(userId, { name: name.name, note });
-        if (!after) return null;
+        if (!after) return userNotFound();
         await tx.auditLog.append({
           occurredAt: ctx.now,
-          actor: ctx.actor,
+          ...auditActor(op),
           action: "user.updated",
           target: { type: "user", id: userId },
           summary: {
@@ -263,8 +324,36 @@ export function createReservationRules(store: Store) {
         });
         return after;
       });
-      if (!user) return fail(userNotFound());
-      return { ok: true, value: user, notifications: [] };
+      if ("code" in outcome) return fail(outcome);
+      return { ok: true, value: outcome, notifications: [] };
+    },
+
+    /**
+     * 調整角色：只有最高管理者和系統管理員可以，而且不能改自己的角色。
+     * 角色沒有改變時不寫操作紀錄。
+     */
+    async changeUserRole(ctx: CommandContext, userId: number, role: Role): Promise<CommandResult<User>> {
+      const op = await authorize(ctx, "roles.assign");
+      if ("code" in op) return fail(op);
+      if (!isRole(role)) return fail(invalid("角色不正確"));
+      if (!canAssignRole(op, { id: userId })) return fail(forbidden(CANNOT_CHANGE_OWN_ROLE));
+      const outcome = await store.transaction(async (tx): Promise<User | RuleError> => {
+        const before = await tx.users.findById(userId);
+        if (!before) return userNotFound();
+        if (before.role === role) return before;
+        const after = await tx.users.update(userId, { role });
+        if (!after) return userNotFound();
+        await tx.auditLog.append({
+          occurredAt: ctx.now,
+          ...auditActor(op),
+          action: "user.role_changed",
+          target: { type: "user", id: userId },
+          summary: { name: after.name, before: before.role, after: after.role },
+        });
+        return after;
+      });
+      if ("code" in outcome) return fail(outcome);
+      return { ok: true, value: outcome, notifications: [] };
     },
   };
 
@@ -276,6 +365,8 @@ export function createReservationRules(store: Store) {
       const { date } = input;
       const badDate = checkUserReservableDate(ctx.now, date);
       if (badDate) return fail(badDate);
+      const op = await resolveOperator(ctx);
+      if ("code" in op) return fail(op);
       const user = await store.users.findById(userId);
       if (!user) return fail(userNotFound());
       if (user.status === "pending") {
@@ -306,7 +397,7 @@ export function createReservationRules(store: Store) {
           });
           await tx.auditLog.append({
             occurredAt: ctx.now,
-            actor: ctx.actor,
+            ...auditActor(op),
             action: "reservation.created",
             target: { type: "reservation", id: reservation.id },
             summary: reservationSummary(reservation, lift, user),
@@ -338,6 +429,8 @@ export function createReservationRules(store: Store) {
       if (!userCanCancel(ctx.now, before.date)) {
         return fail({ code: "cancel_deadline_passed", message: CANCEL_DEADLINE_MESSAGE });
       }
+      const op = await resolveOperator(ctx);
+      if ("code" in op) return fail(op);
       const [lift, user] = await Promise.all([store.lifts.findById(before.liftId), store.users.findById(before.userId)]);
       const cancelled = await store.transaction(async (tx) => {
         // 只有仍然有效時才會改成已取消；同時取消兩次時，後到的拿到 null
@@ -345,7 +438,7 @@ export function createReservationRules(store: Store) {
         if (!after) return null;
         await tx.auditLog.append({
           occurredAt: ctx.now,
-          actor,
+          ...auditActor(op),
           action: "reservation.cancelled",
           target: { type: "reservation", id: after.id },
           summary: reservationSummary(after, lift, user),
@@ -462,6 +555,17 @@ export function createReservationRules(store: Store) {
 
     async listAuditLog(): Promise<AuditEntry[]> {
       return store.auditLog.list();
+    },
+
+    /**
+     * 操作者目前的角色、狀態與操作管道，給平台決定要顯示哪些功能（權限判斷用 permissions.ts）。
+     * 找不到使用者時回傳 null。
+     */
+    async operator(ctx: Pick<CommandContext, "actor" | "channel">): Promise<Operator | null> {
+      const op = await resolveOperator({ ...ctx, now: new Date(0) });
+      if ("code" in op) return null;
+      const { actor: _actor, ...rest } = op;
+      return rest;
     },
   };
 

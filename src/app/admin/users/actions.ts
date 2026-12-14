@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import type { UpdateUserInput } from "@/reservation/rules";
-import type { RuleError } from "@/reservation/types";
+import type { Role, RuleError } from "@/reservation/types";
 import { app } from "@/server/app";
 import { adminContext, asString } from "../admin-context";
 
@@ -26,6 +26,15 @@ export async function updateUserAction(userId: number, input: UpdateUserInput): 
     name: asString(input?.name),
     note: asString(input?.note),
   });
+  if (!result.ok) return result;
+  revalidatePath("/admin/users");
+  return { ok: true };
+}
+
+export async function changeUserRoleAction(userId: number, role: Role): Promise<UserActionResult> {
+  const ctx = await adminContext();
+  // 角色值來自瀏覽器，交給規則模組檢查
+  const result = await app().rules.commands.changeUserRole(ctx, Number(userId), asString(role) as Role);
   if (!result.ok) return result;
   revalidatePath("/admin/users");
   return { ok: true };

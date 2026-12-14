@@ -111,7 +111,7 @@ export function createLineAdapter({ rules, client, channelSecret, now }: LineAda
 
   /** 以這位使用者為操作者、現在時間的指令情境 */
   function asUser(user: User) {
-    return { actor: { type: "user" as const, userId: user.id }, now: now() };
+    return { actor: { type: "user" as const, userId: user.id }, channel: "chat" as const, now: now() };
   }
 
   async function onBook(user: User, params: URLSearchParams): Promise<LineMessage[]> {

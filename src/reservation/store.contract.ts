@@ -59,6 +59,7 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         lineUserId: "U0001",
         name: "王小明",
         status: "pending",
+        role: "user",
         note: "",
         createdAt: new Date("2026-12-13T01:00:00.000Z"),
       } as const;
@@ -105,6 +106,15 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         });
         expect(await store.users.update(user.id + 1000, { note: "z" })).toBeNull();
       });
+
+      it("角色原樣讀回，可以更新", async () => {
+        const boss = await store.users.insert({ ...base, lineUserId: "U2", role: "super_manager" });
+        expect(await store.users.findById(boss.id)).toEqual({ ...boss, role: "super_manager" });
+
+        const user = await store.users.insert(base);
+        expect(await store.users.update(user.id, { role: "manager" })).toEqual({ ...user, role: "manager" });
+        expect((await store.users.findById(user.id))?.role).toBe("manager");
+      });
     });
 
     describe("預約", () => {
@@ -121,7 +131,7 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
       beforeEach(async () => {
         lift1 = (await store.lifts.insert({ code: "A-01", name: "a", note: "", status: "available" })).id;
         lift2 = (await store.lifts.insert({ code: "B-01", name: "b", note: "", status: "available" })).id;
-        const u = { name: "u", status: "active", note: "", createdAt } as const;
+        const u = { name: "u", status: "active", role: "user", note: "", createdAt } as const;
         user1 = (await store.users.insert({ ...u, lineUserId: "U1" })).id;
         user2 = (await store.users.insert({ ...u, lineUserId: "U2" })).id;
       });
@@ -252,6 +262,8 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
             await tx.auditLog.append({
               occurredAt: new Date("2026-12-13T01:00:00Z"),
               actor: { type: "admin", adminId: 1 },
+              actorRole: "system_admin",
+              channel: "platform",
               action: "lift.created",
               target: { type: "lift", id: lift.id },
               summary: {},
@@ -290,6 +302,8 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         const older = await store.auditLog.append({
           occurredAt: new Date("2026-12-13T01:00:00.000Z"),
           actor: { type: "admin", adminId: 1 },
+          actorRole: "system_admin",
+          channel: "platform",
           action: "lift.created",
           target: { type: "lift", id: 7 },
           summary: { code: "A-01", nested: { n: 1 } },
@@ -297,6 +311,8 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         const newer = await store.auditLog.append({
           occurredAt: new Date("2026-12-13T02:00:00.000Z"),
           actor: { type: "user", userId: 3 },
+          actorRole: "manager",
+          channel: "chat",
           action: "lift.updated",
           target: { type: "lift", id: 7 },
           summary: {},
@@ -307,15 +323,18 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
           id: older.id,
           occurredAt: new Date("2026-12-13T01:00:00.000Z"),
           actor: { type: "admin", adminId: 1 },
+          actorRole: "system_admin",
+          channel: "platform",
           action: "lift.created",
           target: { type: "lift", id: 7 },
           summary: { code: "A-01", nested: { n: 1 } },
         });
+        expect(newer).toMatchObject({ actorRole: "manager", channel: "chat" });
       });
 
       it("同一時間的紀錄，後寫入的排在前面", async () => {
         const at = new Date("2026-12-13T01:00:00.000Z");
-        const base = { occurredAt: at, actor: { type: "admin", adminId: 1 } as const, target: { type: "lift", id: 1 } as const, summary: {} };
+        const base = { occurredAt: at, actor: { type: "admin", adminId: 1 } as const, actorRole: "system_admin" as const, channel: "platform" as const, target: { type: "lift", id: 1 } as const, summary: {} };
         const first = await store.auditLog.append({ ...base, action: "lift.created" });
         const second = await store.auditLog.append({ ...base, action: "lift.updated" });
 

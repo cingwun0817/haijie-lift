@@ -1,15 +1,43 @@
 // 預約規則模組的領域型別。名詞以 GLOSSARY.md 為準。
 
-/** 執行指令的操作者：某位使用者或管理者。 */
+/**
+ * 執行指令的操作者：某位使用者，或系統管理員。
+ * type "admin" 是系統管理員（env 帳號密碼登入、不綁 LINE 的唯一帳號，見 ADR-0001），
+ * 不是角色為管理者的使用者；管理者和最高管理者都是 type "user"，權限看他身上的角色。
+ */
 export type Actor =
   | { type: "admin"; adminId: number }
   | { type: "user"; userId: number };
 
-/** 每個指令都帶上操作者與「現在時間」（由外部傳入，模組內不讀系統時鐘）。 */
+/** 操作管道：LINE 官方帳號的聊天室，或平台（網頁）。 */
+export type Channel = "chat" | "platform";
+
+/**
+ * 每個指令都帶上操作者、操作管道與「現在時間」（由外部傳入，模組內不讀系統時鐘）。
+ * channel 省略時：系統管理員視為平台，使用者視為聊天室（聊天室一律套用使用者規則，不會因為漏帶而拿到管理權限）。
+ */
 export type CommandContext = {
   actor: Actor;
   now: Date;
+  channel?: Channel;
 };
+
+/** 使用者的角色：使用者、管理者、最高管理者。新加入的人預設是使用者。 */
+export type Role = "user" | "manager" | "super_manager";
+
+export const ROLES: readonly Role[] = ["user", "manager", "super_manager"];
+
+/** 操作紀錄裡「當時的角色」：使用者的角色，或系統管理員 */
+export type ActorRole = Role | "system_admin";
+
+export const ACTOR_ROLE_LABEL: Record<ActorRole, string> = {
+  user: "使用者",
+  manager: "管理者",
+  super_manager: "最高管理者",
+  system_admin: "系統管理員",
+};
+
+export const CHANNEL_LABEL: Record<Channel, string> = { chat: "聊天室", platform: "平台" };
 
 /** 自走車狀態：可預約、維修中、已除役。 */
 export type LiftStatus = "available" | "maintenance" | "retired";
@@ -48,6 +76,8 @@ export type User = {
   lineUserId: string;
   name: string;
   status: UserStatus;
+  /** 角色；只有最高管理者（和系統管理員）能調整 */
+  role: Role;
   note: string;
   createdAt: Date;
 };
@@ -98,6 +128,7 @@ export type AuditAction =
   | "user.registered"
   | "user.activated"
   | "user.updated"
+  | "user.role_changed"
   | "reservation.created"
   | "reservation.cancelled";
 
@@ -106,11 +137,14 @@ export type AuditTarget =
   | { type: "user"; id: number }
   | { type: "reservation"; id: number };
 
-/** 操作紀錄：誰、何時、對哪個目標、做了什麼。只能新增。 */
+/** 操作紀錄：誰、以什麼角色、透過哪個管道、何時、對哪個目標、做了什麼。只能新增。 */
 export type AuditEntry = {
   id: number;
   occurredAt: Date;
   actor: Actor;
+  /** 操作當時的角色 */
+  actorRole: ActorRole;
+  channel: Channel;
   action: AuditAction;
   target: AuditTarget;
   /** 內容摘要，例如變更前後的欄位 */

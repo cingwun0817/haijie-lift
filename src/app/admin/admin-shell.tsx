@@ -50,12 +50,15 @@ function Brand() {
 
 export function AdminShell({
   username,
+  roleLabel,
   isDev,
   devMode,
   pendingUsers,
   children,
 }: {
   username: string;
+  /** 目前登入者的角色名稱，例如「系統管理員」 */
+  roleLabel: string;
   isDev: boolean;
   /** 開發模式開啟時，頂端列多一個 LINE 模擬器的連結 */
   devMode: boolean;
@@ -153,7 +156,14 @@ export function AdminShell({
                 <Avatar size={28} style={{ background: token.colorPrimary }}>
                   {username.slice(0, 1).toUpperCase()}
                 </Avatar>
-                <Typography.Text>{username}</Typography.Text>
+                <Flex vertical style={{ lineHeight: 1.2 }}>
+                  <Typography.Text>{username}</Typography.Text>
+                  {isDesktop && (
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {roleLabel}
+                    </Typography.Text>
+                  )}
+                </Flex>
                 <DownOutlined style={{ fontSize: 10, color: token.colorTextTertiary }} />
               </Flex>
             </Dropdown>

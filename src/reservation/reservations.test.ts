@@ -146,7 +146,7 @@ describe("誰能預約", () => {
     rules = createReservationRules(store);
     const a01 = await lift("A-01");
     // 停用的指令還沒有實作，直接把狀態寫進儲存
-    const disabled = await store.users.insert({ lineUserId: "U-x", name: "離職的人", status: "disabled", note: "", createdAt: now });
+    const disabled = await store.users.insert({ lineUserId: "U-x", name: "離職的人", status: "disabled", role: "user", note: "", createdAt: now });
 
     expect(await rules.commands.reserve(as(disabled), { liftId: a01.id, date: "2026-12-14" })).toEqual({
       ok: false,

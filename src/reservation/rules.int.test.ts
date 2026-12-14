@@ -111,4 +111,23 @@ describe("預約規則模組（MariaDB）", () => {
     const asHua: CommandContext = { actor: { type: "user", userId: hua.value.id }, now: admin.now };
     expect((await rules.commands.reserve(asHua, { liftId: lift.value.id, date: "2026-12-14" })).ok).toBe(true);
   });
+
+  it("調整角色後立刻生效，操作紀錄的角色與管道寫入資料庫並可讀回", async () => {
+    const boss = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "老闆" });
+    const ming = await rules.commands.registerUser(admin, { lineUserId: "U2", name: "王小明" });
+    if (!boss.ok || !ming.ok) throw new Error("setup failed");
+    await rules.commands.activateUser(admin, boss.value.id);
+    await rules.commands.changeUserRole(admin, boss.value.id, "super_manager");
+    const asBoss: CommandContext = { actor: { type: "user", userId: boss.value.id }, channel: "platform", now: admin.now };
+
+    const changed = await rules.commands.changeUserRole(asBoss, ming.value.id, "manager");
+
+    expect(changed.ok && changed.value.role).toBe("manager");
+    expect((await rules.queries.findUser(ming.value.id))?.role).toBe("manager");
+    expect((await rules.queries.listAuditLog()).slice(0, 2)).toEqual([
+      expect.objectContaining({ action: "user.role_changed", actor: asBoss.actor, actorRole: "super_manager", channel: "platform" }),
+      expect.objectContaining({ action: "user.role_changed", actor: admin.actor, actorRole: "system_admin", channel: "platform" }),
+    ]);
+    expect((await rules.commands.changeUserRole(asBoss, boss.value.id, "user")).ok).toBe(false);
+  });
 });
