@@ -163,6 +163,32 @@ export const migrations: { id: string; statements: string[] }[] = [
         ADD CONSTRAINT fk_reservations_site FOREIGN KEY IF NOT EXISTS (site_id) REFERENCES sites (id)`,
     ],
   },
+  {
+    id: "0009_repair_reports",
+    statements: [
+      // 報修：已啟用的使用者對某台自走車的故障回報，狀態為待處理或已處理。
+      // site_id 是報修當時自走車所在的廠區；處理人可能是系統管理員（admins），所以不加外鍵
+      `CREATE TABLE IF NOT EXISTS repair_reports (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        lift_id INT UNSIGNED NOT NULL,
+        site_id INT UNSIGNED NOT NULL,
+        reporter_id INT UNSIGNED NOT NULL,
+        description TEXT NOT NULL,
+        status ENUM('open', 'resolved') NOT NULL DEFAULT 'open',
+        created_at DATETIME(3) NOT NULL,
+        resolution TEXT NOT NULL,
+        resolved_at DATETIME(3) NULL,
+        resolved_by_type ENUM('admin', 'user') NULL,
+        resolved_by_id INT UNSIGNED NULL,
+        updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+        KEY idx_repair_reports_status_site (status, site_id),
+        KEY idx_repair_reports_lift (lift_id),
+        CONSTRAINT fk_repair_reports_lift FOREIGN KEY (lift_id) REFERENCES lifts (id),
+        CONSTRAINT fk_repair_reports_site FOREIGN KEY (site_id) REFERENCES sites (id),
+        CONSTRAINT fk_repair_reports_reporter FOREIGN KEY (reporter_id) REFERENCES users (id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    ],
+  },
 ];
 
 /** 套用尚未執行的 migration。可重複呼叫。 */

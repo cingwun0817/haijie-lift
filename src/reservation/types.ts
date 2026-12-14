@@ -195,6 +195,54 @@ export type Board = {
   rows: { lift: Lift; site: Site; cells: { date: string; state: LiftDayState; reservation: ReservationView | null }[] }[];
 };
 
+/** 報修狀態：待處理、已處理。 */
+export type RepairStatus = "open" | "resolved";
+
+export const REPAIR_STATUSES: readonly RepairStatus[] = ["open", "resolved"];
+
+export const REPAIR_STATUS_LABEL: Record<RepairStatus, string> = {
+  open: "待處理",
+  resolved: "已處理",
+};
+
+export function isRepairStatus(value: unknown): value is RepairStatus {
+  return value === "open" || value === "resolved";
+}
+
+/** 故障描述和處理說明的長度上限（以字元計） */
+export const REPAIR_TEXT_MAX_LENGTH = 500;
+
+/**
+ * 報修：已啟用的使用者對某台自走車提出的故障回報。
+ * 報修不會改變自走車的狀態；要不要設成維修中，由管理者判斷。
+ */
+export type RepairReport = {
+  id: number;
+  liftId: number;
+  /** 報修當時自走車所在的廠區 */
+  siteId: number;
+  /** 報修的使用者 */
+  reporterId: number;
+  /** 故障描述（必填） */
+  description: string;
+  status: RepairStatus;
+  createdAt: Date;
+  /** 處理說明（選填）；待處理時是空字串 */
+  resolution: string;
+  /** 標記為已處理的時間和操作者；待處理時是 null */
+  resolvedAt: Date | null;
+  resolvedBy: Actor | null;
+};
+
+/** 報修清單的一筆：附上自走車、報修當時的廠區、報修人和處理人目前的名字 */
+export type RepairReportView = RepairReport & {
+  lift: Lift;
+  site: Site;
+  reporterName: string;
+  /** 處理人的名字；系統管理員顯示「系統管理員」；待處理時是 null */
+  resolverName: string | null;
+};
+
 export type AuditAction =
   | "site.created"
   | "site.updated"
@@ -212,13 +260,16 @@ export type AuditAction =
   | "user.updated"
   | "user.role_changed"
   | "reservation.created"
-  | "reservation.cancelled";
+  | "reservation.cancelled"
+  | "repair.reported"
+  | "repair.resolved";
 
 export type AuditTarget =
   | { type: "site"; id: number }
   | { type: "lift"; id: number }
   | { type: "user"; id: number }
-  | { type: "reservation"; id: number };
+  | { type: "reservation"; id: number }
+  | { type: "repair"; id: number };
 
 /** 操作紀錄：誰、以什麼角色、透過哪個管道、何時、對哪個目標、做了什麼。只能新增。 */
 export type AuditEntry = {
@@ -275,6 +326,8 @@ export type RuleErrorCode =
   | "reservation_not_found"
   | "reservation_not_active"
   | "cancel_deadline_passed"
+  | "repair_not_found"
+  | "repair_already_resolved"
   | "forbidden"
   | "invalid_input";
 

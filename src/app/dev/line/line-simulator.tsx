@@ -5,6 +5,7 @@ import {
   DisconnectOutlined,
   PlusOutlined,
   SendOutlined,
+  ToolOutlined,
   UnorderedListOutlined,
   UserAddOutlined,
 } from "@ant-design/icons";
@@ -411,8 +412,8 @@ export function LineSimulator({ initial, initialSelected }: { initial: SimSnapsh
         </Button>
       </Flex>
 
-      {/* 圖文選單：兩個按鈕 */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", borderTop: `1px solid ${token.colorBorderSecondary}` }}>
+      {/* 圖文選單：三個按鈕 */}
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", borderTop: `1px solid ${token.colorBorderSecondary}` }}>
         {[
           {
             key: "reserve",
@@ -425,6 +426,12 @@ export function LineSimulator({ initial, initialSelected }: { initial: SimSnapsh
             icon: <UnorderedListOutlined />,
             label: "我的預約",
             onClick: () => run(() => tapMenuAction(current.lineUserId, "my-reservations")),
+          },
+          {
+            key: "repair",
+            icon: <ToolOutlined />,
+            label: "報修",
+            onClick: () => run(() => tapMenuAction(current.lineUserId, "repair")),
           },
         ].map((item, i) => (
           <button

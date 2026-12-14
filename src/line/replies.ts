@@ -107,6 +107,20 @@ function tradePicker(actions: PostbackAction[]): FlexMessage {
   };
 }
 
+/** 只有一個按鈕的小卡片 */
+function cancelOnly(prompt: string, action: PostbackAction): FlexMessage {
+  return {
+    type: "flex",
+    altText: prompt,
+    contents: {
+      type: "bubble",
+      size: "kilo",
+      body: { type: "box", layout: "vertical", contents: [{ type: "text", text: prompt, size: "sm", color: COLOR.muted, wrap: true }] },
+      footer: { type: "box", layout: "vertical", contents: [{ type: "button", style: "secondary", height: "sm", action }] },
+    },
+  };
+}
+
 const ASK_PHONE = `請回覆你的手機或電話號碼，例如 ${PHONE_EXAMPLE}。`;
 
 function myReservationCard(item: MyReservation, cancel: (item: MyReservation) => PostbackAction): FlexBubble {
@@ -141,7 +155,16 @@ function myReservationCard(item: MyReservation, cancel: (item: MyReservation) =>
   };
 }
 
-function liftCard(date: string, day: LiftDay, viewerId: number, book: (day: LiftDay) => PostbackAction): FlexBubble {
+/** 有待處理報修的車，車況卡片上的標示；仍然可以預約 */
+const REPAIR_REPORTED_LABEL = "已有人報修";
+
+function liftCard(
+  date: string,
+  day: LiftDay,
+  viewerId: number,
+  book: (day: LiftDay) => PostbackAction,
+  reported: boolean,
+): FlexBubble {
   const { lift, site, state, reservation } = day;
   const status =
     state === "maintenance"
@@ -159,6 +182,7 @@ function liftCard(date: string, day: LiftDay, viewerId: number, book: (day: Lift
     { type: "separator", margin: "md" },
     { type: "text", text: status.label, size: "md", weight: "bold", color: status.color, wrap: true },
   ];
+  if (reported) body.push({ type: "text", text: REPAIR_REPORTED_LABEL, size: "sm", color: COLOR.warn, wrap: true });
   return {
     type: "bubble",
     size: "kilo",
@@ -210,7 +234,7 @@ export const replies = {
   welcomeBackDisabled: (user: User) => text(`歡迎回來，${user.name}。\n你的帳號已停用，如有需要請聯絡管理者。`),
   notActivated: () => text("尚未啟用，請等管理者啟用後再使用。"),
   disabled: () => text("你的帳號已停用，如有需要請聯絡管理者。"),
-  useMenu: () => text("請使用下方選單操作：「預約自走車」或「我的預約」。"),
+  useMenu: () => text("請使用下方選單操作：「預約自走車」、「我的預約」或「報修」。"),
   comingSoon: () => text("這個功能即將開放，敬請期待。"),
 
   /** 點「預約自走車」：請他用日期選擇器挑一天 */
@@ -262,13 +286,22 @@ export const replies = {
     };
   },
 
-  /** 某一天某個廠區的車況卡片：每台未除役的自走車一張，空車附「預約」按鈕 */
-  dayCards(date: string, days: LiftDay[], viewerId: number, book: (day: LiftDay) => PostbackAction): LineMessage[] {
+  /**
+   * 某一天某個廠區的車況卡片：每台未除役的自走車一張，空車附「預約」按鈕。
+   * openRepairs 是每台車的待處理報修件數；有報修的車標示「已有人報修」，但仍然可以預約。
+   */
+  dayCards(
+    date: string,
+    days: LiftDay[],
+    viewerId: number,
+    book: (day: LiftDay) => PostbackAction,
+    openRepairs: Record<number, number> = {},
+  ): LineMessage[] {
     const free = days.filter((d) => d.state === "available").length;
     const site = days[0]?.site.name ?? "";
     return carousels(
       `${formatDateLabel(date)}${site}的自走車車況：${free} 台可預約`,
-      days.map((d) => liftCard(date, d, viewerId, book)),
+      days.map((d) => liftCard(date, d, viewerId, book, (openRepairs[d.lift.id] ?? 0) > 0)),
     );
   },
 
@@ -296,5 +329,109 @@ export const replies = {
         `以下預約已被取消：\n${dates.map((d) => `・${formatDateLabel(d)}`).join("\n")}\n` +
         "請點下方選單的「預約自走車」改訂別台，如有需要請聯絡管理者。",
     ),
+  /** 報修的第一步：選廠區；每個有未除役自走車的廠區一個按鈕 */
+  repairPickSite(sites: { site: Site; lifts: number }[], action: (site: Site, label: string) => PostbackAction): FlexMessage {
+    return {
+      type: "flex",
+      altText: "報修：請選擇廠區",
+      contents: {
+        type: "bubble",
+        size: "kilo",
+        body: {
+          type: "box",
+          layout: "vertical",
+          spacing: "sm",
+          contents: [
+            { type: "text", text: "報修", weight: "bold", size: "lg", color: COLOR.text },
+            { type: "text", text: "故障的自走車在哪個廠區？", size: "sm", color: COLOR.muted, wrap: true },
+          ],
+        },
+        footer: {
+          type: "box",
+          layout: "vertical",
+          spacing: "sm",
+          contents: sites.map(({ site, lifts }) => {
+            const suffix = `（${lifts} 台）`;
+            const label = truncate(site.name, BUTTON_LABEL_MAX - suffix.length) + suffix;
+            return { type: "button", style: "secondary", height: "sm", action: action(site, label) };
+          }),
+        },
+      },
+    };
+  },
+  noLiftsToRepair: () => text("目前沒有自走車可以報修。"),
+  noLiftsToRepairAtSite: () => text("這個廠區目前沒有自走車，請重新點「報修」選擇其他廠區。"),
+
+  /** 報修的第二步：選車；每台未除役的自走車一張卡片，已有待處理報修的標示出來 */
+  repairPickLift(days: LiftDay[], openRepairs: Record<number, number>, action: (day: LiftDay) => PostbackAction): LineMessage[] {
+    const site = days[0]?.site.name ?? "";
+    return carousels(
+      `報修：請選擇${site}的自走車`,
+      days.map((day): FlexBubble => {
+        const body: FlexComponent[] = [
+          { type: "text", text: liftLabel(day.site.name, day.lift.code), weight: "bold", size: "xl", color: COLOR.text, wrap: true },
+          { type: "text", text: day.lift.name, size: "sm", color: COLOR.muted, wrap: true },
+        ];
+        const notes: FlexComponent[] = [];
+        if (day.lift.status === "maintenance") {
+          notes.push({ type: "text", text: LIFT_STATUS_LABEL.maintenance, size: "sm", weight: "bold", color: COLOR.warn });
+        }
+        if ((openRepairs[day.lift.id] ?? 0) > 0) {
+          notes.push({ type: "text", text: REPAIR_REPORTED_LABEL, size: "sm", color: COLOR.warn, wrap: true });
+        }
+        if (notes.length > 0) body.push({ type: "separator", margin: "md" }, ...notes);
+        return {
+          type: "bubble",
+          size: "kilo",
+          body: { type: "box", layout: "vertical", spacing: "sm", contents: body },
+          footer: {
+            type: "box",
+            layout: "vertical",
+            contents: [{ type: "button", style: "primary", color: COLOR.danger, height: "sm", action: action(day) }],
+          },
+        };
+      }),
+    );
+  },
+  repairLiftGone: () => text("找不到這台自走車，或它已經除役。請重新點「報修」選擇。"),
+
+  /** 報修的第三步：請他用文字描述故障狀況；附「不報修了」按鈕 */
+  askRepairDescription: (label: string, cancel: PostbackAction): FlexMessage => ({
+    type: "flex",
+    altText: `報修 ${label}：請輸入故障描述`,
+    contents: {
+      type: "bubble",
+      size: "kilo",
+      body: {
+        type: "box",
+        layout: "vertical",
+        spacing: "sm",
+        contents: [
+          { type: "text", text: `報修 ${label}`, weight: "bold", size: "lg", color: COLOR.text, wrap: true },
+          { type: "text", text: "請直接回覆一則文字訊息，描述故障的狀況。", size: "sm", color: COLOR.muted, wrap: true },
+        ],
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        contents: [{ type: "button", style: "secondary", height: "sm", action: cancel }],
+      },
+    },
+  }),
+  repairDescriptionRequired: (cancel: PostbackAction): LineMessage[] => [
+    text("故障描述不能空白，請用文字描述故障的狀況。"),
+    cancelOnly("不報修了，可以按下方按鈕", cancel),
+  ],
+  repairDescriptionInvalid: (reason: string, cancel: PostbackAction): LineMessage[] => [
+    text(`${reason}，請重新輸入故障描述。`),
+    cancelOnly("不報修了，可以按下方按鈕", cancel),
+  ],
+  repairReported: (lift: Lift, site: Site, description: string) =>
+    text(
+      `已收到報修，謝謝你！\n自走車：${liftLabel(site.name, lift.code)}（${lift.name}）\n故障描述：${description}\n管理者會盡快處理。`,
+    ),
+  repairFailed: (reason: string) => text(`報修失敗：${reason}`),
+  repairCancelled: () => text("已取消報修。"),
+
   activated: () => text("你現在可以預約了！\n點下方選單的「預約自走車」開始預約。"),
 };

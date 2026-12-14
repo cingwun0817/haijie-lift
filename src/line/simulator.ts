@@ -8,6 +8,7 @@ export type SimulatedIdentity = { lineUserId: string; label: string };
 const MENU_LABELS: Record<MenuAction, string> = {
   [MENU_ACTIONS.reserve]: "預約自走車",
   [MENU_ACTIONS.myReservations]: "我的預約",
+  [MENU_ACTIONS.repair]: "報修",
 };
 
 export type TranscriptEntry = {

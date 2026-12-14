@@ -18,6 +18,8 @@ import type {
   Lift,
   LiftStatus,
   RegistrationDraft,
+  RepairReport,
+  RepairStatus,
   Reservation,
   ReservationStatus,
   Role,
@@ -62,6 +64,19 @@ type ReservationRow = RowDataPacket & {
   cancelled_at: Date | null;
   cancelled_by_type: Actor["type"] | null;
   cancelled_by_id: number | null;
+};
+type RepairRow = RowDataPacket & {
+  id: number;
+  lift_id: number;
+  site_id: number;
+  reporter_id: number;
+  description: string;
+  status: RepairStatus;
+  created_at: Date;
+  resolution: string;
+  resolved_at: Date | null;
+  resolved_by_type: Actor["type"] | null;
+  resolved_by_id: number | null;
 };
 type AdminRow = RowDataPacket & { id: number; username: string; password_hash: string };
 type AuditRow = RowDataPacket & {
@@ -136,6 +151,24 @@ function toReservation(r: ReservationRow): Reservation {
     cancelledAt: r.cancelled_at,
     cancelledBy:
       r.cancelled_by_type && r.cancelled_by_id !== null ? toActor(r.cancelled_by_type, r.cancelled_by_id) : null,
+  };
+}
+
+const REPAIR_COLUMNS =
+  "id, lift_id, site_id, reporter_id, description, status, created_at, resolution, resolved_at, resolved_by_type, resolved_by_id";
+
+function toRepairReport(r: RepairRow): RepairReport {
+  return {
+    id: r.id,
+    liftId: r.lift_id,
+    siteId: r.site_id,
+    reporterId: r.reporter_id,
+    description: r.description,
+    status: r.status,
+    createdAt: r.created_at,
+    resolution: r.resolution,
+    resolvedAt: r.resolved_at,
+    resolvedBy: r.resolved_by_type && r.resolved_by_id !== null ? toActor(r.resolved_by_type, r.resolved_by_id) : null,
   };
 }
 
@@ -386,6 +419,55 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
     },
   };
 
+  const repairReports: Store["repairReports"] = {
+    async insert(input) {
+      const [res] = await db.query<ResultSetHeader>(
+        `INSERT INTO repair_reports (lift_id, site_id, reporter_id, description, status, created_at, resolution)
+         VALUES (?, ?, ?, ?, 'open', ?, '')`,
+        [input.liftId, input.siteId, input.reporterId, input.description, input.createdAt],
+      );
+      return structuredClone({
+        id: res.insertId,
+        ...input,
+        status: "open" as const,
+        resolution: "",
+        resolvedAt: null,
+        resolvedBy: null,
+      });
+    },
+    async findById(id) {
+      const [rows] = await db.query<RepairRow[]>(`SELECT ${REPAIR_COLUMNS} FROM repair_reports WHERE id = ?`, [id]);
+      return rows[0] ? toRepairReport(rows[0]) : null;
+    },
+    async resolve(id, { at, by, resolution }) {
+      // 條件裡帶 status = 'open'：同時處理兩次時，後到的一次影響 0 列
+      const [res] = await db.query<ResultSetHeader>(
+        `UPDATE repair_reports SET status = 'resolved', resolution = ?, resolved_at = ?, resolved_by_type = ?, resolved_by_id = ?
+         WHERE id = ? AND status = 'open'`,
+        [resolution, at, by.type, actorId(by), id],
+      );
+      return res.affectedRows === 0 ? null : repairReports.findById(id);
+    },
+    async list(filter = {}) {
+      const where: string[] = [];
+      const params: unknown[] = [];
+      if (filter.status !== undefined) {
+        where.push("status = ?");
+        params.push(filter.status);
+      }
+      if (filter.siteId !== undefined) {
+        where.push("site_id = ?");
+        params.push(filter.siteId);
+      }
+      const [rows] = await db.query<RepairRow[]>(
+        `SELECT ${REPAIR_COLUMNS} FROM repair_reports ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+         ORDER BY created_at DESC, id DESC`,
+        params,
+      );
+      return rows.map(toRepairReport);
+    },
+  };
+
   const auditLog: Store["auditLog"] = {
     async append(input) {
       const [res] = await db.query<ResultSetHeader>(
@@ -437,7 +519,7 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
     },
   };
 
-  return { transaction, sites, lifts, users, registrationDrafts, reservations, auditLog, admins };
+  return { transaction, sites, lifts, users, registrationDrafts, reservations, repairReports, auditLog, admins };
 }
 
 /** MariaDB 版儲存，正式與開發環境使用。 */

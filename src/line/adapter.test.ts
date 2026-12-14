@@ -353,6 +353,7 @@ describe("待啟用的使用者", () => {
     ["預約自走車（含日期選擇器的日期）", "reserve", "2026-12-14"],
     ["預約自走車", "reserve", undefined],
     ["我的預約", "my-reservations", undefined],
+    ["報修", "repair", undefined],
     ["不認得的選單", "unknown", undefined],
   ])("點「%s」時回覆「尚未啟用」", async (_, action, date) => {
     await join("U1", "王小明");
@@ -853,5 +854,193 @@ describe("維修中與除役", () => {
     expect(client.sent.filter((s) => s.kind === "push")).toEqual([
       { kind: "push", to: "U1", messages: [{ type: "text", text: expect.stringContaining("A-01（一號車）已除役，以下預約已被取消") }] },
     ]);
+  });
+});
+
+describe("報修", () => {
+  /** 依序點「報修」→ 選廠區 → 選車，回傳選車時的回覆 */
+  async function pickRepairLift(lineUserId: string, code: string, siteName = "北廠") {
+    await send(menu(lineUserId, "repair"));
+    const { id } = await site(siteName);
+    const siteButton = bubbles(lastReply())[0].buttons.find(
+      (b) => b.type === "postback" && new URLSearchParams(b.data).get("site") === String(id),
+    );
+    if (!siteButton || siteButton.type !== "postback") throw new Error(`找不到廠區按鈕：${siteName}`);
+    await send(postback(lineUserId, siteButton.data));
+    const card = bubbles(lastReply()).find((c) => c.texts.includes(`${siteName} ${code}`));
+    const liftButton = card?.buttons[0];
+    if (!liftButton || liftButton.type !== "postback") throw new Error(`找不到報修按鈕：${code}`);
+    await send(postback(lineUserId, liftButton.data));
+    return lastReply();
+  }
+
+  it("點「報修」→ 選廠區 → 選車 → 輸入故障描述，建立待處理的報修並回覆確認", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    await createLift("B-01", "二號車");
+    await createLift("A-01", "南廠一號", "南廠");
+    const ming = await activeUser("U1", "王小明");
+
+    await send(menu("U1", "repair"));
+    const sitePicker = bubbles(lastReply())[0];
+    expect(sitePicker.texts).toEqual(expect.arrayContaining(["報修"]));
+    expect(sitePicker.buttons.map((b) => b.label)).toEqual(["北廠（2 台）", "南廠（1 台）"]);
+
+    const asked = await pickRepairLift("U1", "A-01");
+    expect(bubbles(asked)[0].texts).toEqual(expect.arrayContaining(["報修 北廠 A-01"]));
+    expect(bubbles(asked)[0].buttons.map((b) => b.label)).toEqual(["不報修了"]);
+
+    await send(text("U1", "  煞車沒反應  "));
+
+    expect(lastReplyText()).toBe("已收到報修，謝謝你！\n自走車：北廠 A-01（一號車）\n故障描述：煞車沒反應\n管理者會盡快處理。");
+    expect(await rules.queries.listRepairs()).toEqual([
+      expect.objectContaining({ liftId: a01.id, reporterId: ming.id, description: "煞車沒反應", status: "open" }),
+    ]);
+    expect(client.sent.filter((s) => s.kind === "push")).toEqual([]);
+  });
+
+  it("選車時列出這個廠區每台未除役的自走車，維修中和已有人報修的車會標示出來", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const b01 = await createLift("B-01", "二號車");
+    const c01 = await createLift("C-01", "三號車");
+    const ming = await activeUser("U1", "王小明");
+    await rules.commands.setLiftStatus(admin, b01.id, "maintenance");
+    await rules.commands.setLiftStatus(admin, c01.id, "retired");
+    await rules.commands.reportRepair({ actor: { type: "user", userId: ming.id }, now }, { liftId: a01.id, description: "異音" });
+
+    await send(menu("U1", "repair"));
+    await send(postback("U1", (bubbles(lastReply())[0].buttons[0] as { data: string }).data));
+
+    const cards = bubbles(lastReply());
+    expect(cards.map((c) => c.texts[0])).toEqual(["北廠 A-01", "北廠 B-01"]);
+    expect(cards[0].texts).toContain("已有人報修");
+    expect(cards[1].texts).toContain("維修中");
+    expect(cards[1].texts).not.toContain("已有人報修");
+    expect(cards[0].buttons).toEqual([expect.objectContaining({ label: "報修這台", displayText: "報修 北廠 A-01" })]);
+  });
+
+  it("故障描述必填：傳貼圖或空白時請他重新輸入，之後再傳文字仍會建立報修", async () => {
+    await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+    await pickRepairLift("U1", "A-01");
+
+    await send(sticker("U1"));
+    expect(lastReplyText()).toContain("故障描述不能空白");
+    await send(text("U1", "   "));
+    expect(lastReplyText()).toContain("故障描述不能空白");
+    expect(await rules.queries.listRepairs()).toEqual([]);
+
+    await send(text("U1", "輪子卡住"));
+    expect(lastReplyText()).toContain("已收到報修");
+    expect((await rules.queries.listRepairs()).map((r) => r.description)).toEqual(["輪子卡住"]);
+  });
+
+  it("故障描述太長時說明原因，請他重新輸入", async () => {
+    await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+    await pickRepairLift("U1", "A-01");
+
+    await send(text("U1", "壞".repeat(501)));
+
+    expect(lastReplyText()).toContain("故障描述最多 500 個字，請重新輸入故障描述。");
+    expect(await rules.queries.listRepairs()).toEqual([]);
+  });
+
+  it("按「不報修了」或改點別的選單後，之後的文字不會變成報修", async () => {
+    await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+
+    await pickRepairLift("U1", "A-01");
+    await send(postback("U1", "action=repair-cancel"));
+    expect(lastReplyText()).toBe("已取消報修。");
+    await send(text("U1", "煞車沒反應"));
+    expect(lastReplyText()).toContain("請使用下方選單操作");
+
+    await pickRepairLift("U1", "A-01");
+    await send(menu("U1", "my-reservations"));
+    await send(text("U1", "煞車沒反應"));
+    expect(lastReplyText()).toContain("請使用下方選單操作");
+
+    expect(await rules.queries.listRepairs()).toEqual([]);
+  });
+
+  it("選車之後車被除役時，輸入描述會回覆失敗原因，不建立報修", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+    await pickRepairLift("U1", "A-01");
+    await rules.commands.setLiftStatus(admin, a01.id, "retired");
+
+    await send(text("U1", "煞車沒反應"));
+
+    expect(lastReplyText()).toBe("報修失敗：自走車 北廠 A-01 已除役，不能報修");
+    expect(await rules.queries.listRepairs()).toEqual([]);
+    // 失敗後不再把文字當成故障描述
+    await send(text("U1", "煞車沒反應"));
+    expect(lastReplyText()).toContain("請使用下方選單操作");
+  });
+
+  it("報修按鈕的車已經除役或內容被竄改時，請他重新選擇", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+    await rules.commands.setLiftStatus(admin, a01.id, "retired");
+
+    await send(postback("U1", `action=repair-lift&lift=${a01.id}`));
+    expect(lastReplyText()).toContain("找不到這台自走車，或它已經除役");
+    await send(postback("U1", "action=repair-lift&lift=abc"));
+    expect(lastReplyText()).toContain("找不到這台自走車，或它已經除役");
+    await send(postback("U1", "action=repair-site&site=999"));
+    expect(lastReplyText()).toContain("這個廠區目前沒有自走車");
+  });
+
+  it("系統裡還沒有自走車時，說明目前沒有自走車可以報修", async () => {
+    await activeUser("U1", "王小明");
+
+    await send(menu("U1", "repair"));
+
+    expect(lastReplyText()).toBe("目前沒有自走車可以報修。");
+  });
+
+  it("已停用的使用者點「報修」或按舊的報修按鈕時，回覆帳號已停用，不建立報修", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const ming = await activeUser("U1", "王小明");
+    await pickRepairLift("U1", "A-01");
+    await store.users.update(ming.id, { status: "disabled" });
+
+    await send(text("U1", "煞車沒反應"));
+    expect(lastReplyText()).toContain("你的帳號已停用");
+    await send(menu("U1", "repair"));
+    expect(lastReplyText()).toContain("你的帳號已停用");
+    await send(postback("U1", `action=repair-lift&lift=${a01.id}`));
+    expect(lastReplyText()).toContain("你的帳號已停用");
+
+    expect(await rules.queries.listRepairs()).toEqual([]);
+  });
+
+  it("車況卡片上，有待處理報修的車標示「已有人報修」，但仍然有「預約」按鈕", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    await createLift("B-01", "二號車");
+    const ming = await activeUser("U1", "王小明");
+    await rules.commands.reportRepair({ actor: { type: "user", userId: ming.id }, now }, { liftId: a01.id, description: "異音" });
+
+    await pickSite("U1", "2026-12-14");
+
+    const cards = bubbles(lastReply());
+    expect(cards[0].texts).toEqual(expect.arrayContaining(["北廠 A-01", "可預約", "已有人報修"]));
+    expect(cards[0].buttons).toEqual([expect.objectContaining({ label: "預約" })]);
+    expect(cards[1].texts).not.toContain("已有人報修");
+  });
+
+  it("管理者處理報修後，卡片上不再標示，也不推播給報修的人", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const ming = await activeUser("U1", "王小明");
+    const reported = await rules.commands.reportRepair({ actor: { type: "user", userId: ming.id }, now }, { liftId: a01.id, description: "異音" });
+    if (!reported.ok) throw new Error("setup failed");
+
+    const resolved = await rules.commands.resolveRepair(admin, reported.value.id, { resolution: "已更換軸承" });
+    if (!resolved.ok) throw new Error("setup failed");
+    await line.deliverNotifications(resolved.notifications);
+    await pickSite("U1", "2026-12-14");
+
+    expect(bubbles(lastReply())[0].texts).not.toContain("已有人報修");
+    expect(client.sent.filter((s) => s.kind === "push")).toEqual([]);
   });
 });
