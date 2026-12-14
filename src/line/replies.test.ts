@@ -141,12 +141,32 @@ describe("車況卡片（Flex）", () => {
     },
   );
 
-  it("列表上的「廠區＋編號」和按鈕的 displayText 用截短的稱呼，太長時加「…」", () => {
+  it("前段相同、只有結尾不同的長編號和廠區名，截斷後在卡片和預約按鈕上仍能區分", () => {
+    const longSite = site("第一工區北棟地下二樓停車場", 1);
+    const days = [
+      day(lift(1, "JLG-1930ES-A-001"), "available", null, longSite),
+      day(lift(2, "JLG-1930ES-A-002"), "available", null, longSite),
+      day(lift(3, "JLG-1930ES-B-001"), "available", null, longSite),
+    ];
+
+    const message = replies.dayCards(DATE, days, 7, (x) => bookAction(x.lift.id, listLiftLabel(x.site.name, x.lift.code), DATE));
+
+    const titles = rowsOf(message).map((r) => texts(r)[0].text);
+    expect(titles).toEqual(["第一工區…二樓停車場 JLG-193…S-A-001", "第一工區…二樓停車場 JLG-193…S-A-002", "第一工區…二樓停車場 JLG-193…S-B-001"]);
+    const shown = buttons(message.contents).map((b) => (b.action as PostbackAction).displayText);
+    expect(new Set(shown).size).toBe(3);
+    expect(shown[1]).toBe("預約 第一工區…二樓停車場 JLG-193…S-A-002 · 12/14（一）");
+    // 兩個不同的廠區名，前段相同時也能區分
+    expect(listLiftLabel("第一工區北棟地下一樓停車場", "A-01")).toBe("第一工區…一樓停車場 A-01");
+  });
+
+  it("列表上的「廠區＋編號」和按鈕的 displayText 用截短的稱呼，太長時從中間加「…」", () => {
     const [d] = worstCaseDays("北");
 
     const message = replies.dayCards(DATE, [d], 7, (x) => bookAction(x.lift.id, listLiftLabel(x.site.name, x.lift.code), DATE));
 
-    const short = `${"北".repeat(9)}… ${"北".repeat(14)}…`;
+    // 從中間截斷：廠區 10 字、編號 15 字，保留開頭和結尾
+    const short = `${"北".repeat(4)}…${"北".repeat(5)} ${"北".repeat(7)}…${"北".repeat(5)}00`;
     expect(texts(rowsOf(message)[0])[0].text).toBe(short);
     expect(buttons(message.contents)[0].action).toEqual({
       type: "postback",
