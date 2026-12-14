@@ -93,7 +93,7 @@ describe("migration 0008_sites", () => {
   it("中途失敗後重新套用，可以從頭再跑一次", async () => {
     await seedBeforeSites();
     const pending = migrations.find((m) => m.id === "0008_sites")!;
-    // 模擬只跑了一半就中斷：schema_migrations 還沒記下 0005
+    // 模擬只跑了一半就中斷：schema_migrations 還沒記下 0008
     for (const sql of pending.statements.slice(0, 5)) await db.pool.query(sql);
 
     await migrate(db.pool);
