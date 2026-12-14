@@ -308,6 +308,53 @@ describe("預約規則模組（MariaDB）", () => {
     expect((await rules.queries.listAuditLog()).filter((e) => e.action === "lift.moved")).toHaveLength(1);
   });
 
+  describe("每個廠區未除役的自走車最多 30 台（同時操作）", () => {
+    /** 某個廠區未除役的車數 */
+    async function activeIn(id: number): Promise<number> {
+      return (await rules.queries.listLifts()).filter((l) => l.siteId === id && l.status !== "retired").length;
+    }
+
+    it("廠區已有 28 台時同時新增 5 台：只有 2 台成功，其他回報廠區已滿，不會超過 30 台", async () => {
+      for (let i = 1; i <= 28; i++) {
+        const created = await rules.commands.createLift(admin, { siteId, code: `A-${i}`, name: "車", note: "" });
+        if (!created.ok) throw new Error("setup failed");
+      }
+
+      const results = await Promise.all(
+        Array.from({ length: 5 }, (_, i) => rules.commands.createLift(admin, { siteId, code: `N-${i}`, name: "車", note: "" })),
+      );
+
+      expect(results.filter((r) => r.ok)).toHaveLength(2);
+      expect(results.filter((r) => !r.ok).map((r) => !r.ok && r.error.code)).toEqual(Array(3).fill("site_full"));
+      expect(await activeIn(siteId)).toBe(30);
+      expect((await rules.queries.listAuditLog()).filter((e) => e.action === "lift.created")).toHaveLength(30);
+    });
+
+    it("廠區已有 29 台時同時新增一台、把兩台換進來：只有一個成功，不會超過 30 台", async () => {
+      const south = await rules.commands.createSite(admin, { name: "南廠" });
+      if (!south.ok) throw new Error("setup failed");
+      for (let i = 1; i <= 29; i++) {
+        const created = await rules.commands.createLift(admin, { siteId, code: `A-${i}`, name: "車", note: "" });
+        if (!created.ok) throw new Error("setup failed");
+      }
+      const movers = [];
+      for (const code of ["S-1", "S-2"]) {
+        const created = await rules.commands.createLift(admin, { siteId: south.value.id, code, name: "車", note: "" });
+        if (!created.ok) throw new Error("setup failed");
+        movers.push(created.value);
+      }
+
+      const results = await Promise.all([
+        rules.commands.createLift(admin, { siteId, code: "N-1", name: "車", note: "" }),
+        ...movers.map((m) => rules.commands.moveLift(admin, m.id, siteId)),
+      ]);
+
+      expect(results.filter((r) => r.ok)).toHaveLength(1);
+      expect(results.filter((r) => !r.ok).map((r) => !r.ok && r.error.code)).toEqual(Array(2).fill("site_full"));
+      expect(await activeIn(siteId)).toBe(30);
+    });
+  });
+
   describe("停用廠區和把車放進廠區同時發生", () => {
     /** 停用的廠區裡不能有未除役的自走車 */
     async function expectNoLiftsInDisabledSites() {

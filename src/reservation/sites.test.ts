@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createMemoryStore } from "./memory-store";
-import { createReservationRules, type ReservationRules } from "./rules";
+import { activeLiftCount, checkSiteHasRoom, createReservationRules, type ReservationRules } from "./rules";
 import type { Store } from "./store";
-import type { CommandContext, Lift, Site, User } from "./types";
+import { SITE_LIFT_LIMIT, type CommandContext, type Lift, type Site, type User } from "./types";
 
 // 台灣時間 2026-12-13（日）早上 9 點
 const now = new Date("2026-12-13T09:00:00+08:00");
@@ -322,6 +322,104 @@ describe("自走車的廠區", () => {
       ok: false,
       error: { code: "forbidden", message: "只有管理者可以執行這個動作" },
     });
+  });
+});
+
+describe("每個廠區未除役的自走車最多 30 台", () => {
+  const FULL_MESSAGE = "廠區「北廠」已經有 30 台未除役的自走車，每個廠區最多 30 台；請先把不用的車除役或換到別的廠區";
+
+  /** 把廠區放滿 30 台，回傳放進去的車 */
+  async function fill(s: Site): Promise<Lift[]> {
+    const lifts: Lift[] = [];
+    for (let i = 1; i <= SITE_LIFT_LIMIT; i++) lifts.push(await lift(s, `A-${String(i).padStart(2, "0")}`));
+    return lifts;
+  }
+
+  it("上限是 30 台", () => {
+    expect(SITE_LIFT_LIMIT).toBe(30);
+  });
+
+  it("規則：只數這個廠區未除役的車，未滿 30 台可以放，滿 30 台擋下並說明原因", () => {
+    const north: Site = { id: 1, name: "北廠", status: "active" };
+    const many = (n: number, siteId: number, status: Lift["status"]) => Array.from({ length: n }, () => ({ siteId, status }));
+    const almost = [...many(20, 1, "available"), ...many(9, 1, "maintenance"), ...many(5, 1, "retired"), ...many(10, 2, "available")];
+
+    expect(activeLiftCount(almost, 1)).toBe(29);
+    expect(checkSiteHasRoom(north, almost)).toBeNull();
+    expect(checkSiteHasRoom(north, [...almost, ...many(1, 1, "maintenance")])).toEqual({ code: "site_full", message: FULL_MESSAGE });
+    expect(checkSiteHasRoom(north, [...almost, ...many(1, 1, "retired")])).toBeNull();
+  });
+
+  it("廠區已有 30 台未除役的車時，新增自走車被擋下並說明原因，也不寫入操作紀錄", async () => {
+    const north = await site("北廠");
+    await fill(north);
+    const logged = (await rules.queries.listAuditLog()).length;
+
+    expect(await rules.commands.createLift(admin, { siteId: north.id, code: "A-31", name: "車", note: "" })).toEqual({
+      ok: false,
+      error: { code: "site_full", message: FULL_MESSAGE },
+    });
+    expect((await rules.queries.listLifts()).filter((l) => l.siteId === north.id)).toHaveLength(30);
+    expect(await rules.queries.listAuditLog()).toHaveLength(logged);
+  });
+
+  it("維修中的車也計入；別的廠區不受影響", async () => {
+    const north = await site("北廠");
+    const south = await site("南廠");
+    const lifts = await fill(north);
+    await rules.commands.setLiftStatus(admin, lifts[0].id, "maintenance");
+
+    const blocked = await rules.commands.createLift(admin, { siteId: north.id, code: "A-31", name: "車", note: "" });
+    expect(blocked.ok ? null : blocked.error.code).toBe("site_full");
+    expect((await rules.commands.createLift(admin, { siteId: south.id, code: "A-31", name: "車", note: "" })).ok).toBe(true);
+  });
+
+  it("已除役的車不計入：除役一台後可以再新增一台", async () => {
+    const north = await site("北廠");
+    const lifts = await fill(north);
+    const retired = await rules.commands.setLiftStatus(admin, lifts[0].id, "retired");
+    expect(retired.ok).toBe(true);
+
+    expect((await rules.commands.createLift(admin, { siteId: north.id, code: "A-31", name: "車", note: "" })).ok).toBe(true);
+    const again = await rules.commands.createLift(admin, { siteId: north.id, code: "A-32", name: "車", note: "" });
+    expect(again).toEqual({ ok: false, error: { code: "site_full", message: FULL_MESSAGE } });
+  });
+
+  it("換廠區到已滿 30 台的廠區被擋下並說明原因，車留在原廠區，也不寫入操作紀錄", async () => {
+    const north = await site("北廠");
+    const south = await site("南廠");
+    await fill(north);
+    const b01 = await lift(south, "B-01");
+    const logged = (await rules.queries.listAuditLog()).length;
+
+    expect(await rules.commands.moveLift(admin, b01.id, north.id)).toEqual({
+      ok: false,
+      error: { code: "site_full", message: FULL_MESSAGE },
+    });
+    expect(await rules.queries.findLift(b01.id)).toEqual(expect.objectContaining({ siteId: south.id }));
+    expect(await rules.queries.listAuditLog()).toHaveLength(logged);
+  });
+
+  it("目標廠區有 29 台未除役的車（加上已除役的車）時，可以換進去成為第 30 台", async () => {
+    const north = await site("北廠");
+    const south = await site("南廠");
+    const lifts = await fill(north);
+    await rules.commands.setLiftStatus(admin, lifts[0].id, "retired");
+    const b01 = await lift(south, "B-01");
+
+    expect((await rules.commands.moveLift(admin, b01.id, north.id)).ok).toBe(true);
+    const active = (await rules.queries.listLifts()).filter((l) => l.siteId === north.id && l.status !== "retired");
+    expect(active).toHaveLength(30);
+  });
+
+  it("已除役的車換到已滿的廠區不受上限限制", async () => {
+    const north = await site("北廠");
+    const south = await site("南廠");
+    await fill(north);
+    const b01 = await lift(south, "B-01");
+    await rules.commands.setLiftStatus(admin, b01.id, "retired");
+
+    expect((await rules.commands.moveLift(admin, b01.id, north.id)).ok).toBe(true);
   });
 });
 

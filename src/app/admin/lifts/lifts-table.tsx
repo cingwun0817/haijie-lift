@@ -260,7 +260,7 @@ function LiftForm({
         // 編號重複、廠區的問題顯示在欄位下方；其他錯誤用提示訊息
         if (result.error.code === "lift_code_taken") {
           form.setFields([{ name: "code", errors: [result.error.message] }]);
-        } else if (result.error.code === "site_disabled" || result.error.code === "site_not_found") {
+        } else if (result.error.code === "site_disabled" || result.error.code === "site_not_found" || result.error.code === "site_full") {
           form.setFields([{ name: "siteId", errors: [result.error.message] }]);
         } else {
           message.error(result.error.message);

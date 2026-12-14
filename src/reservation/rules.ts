@@ -26,6 +26,7 @@ import {
   type NotifiedLift,
   type RegistrationDraft,
   REPAIR_TEXT_MAX_LENGTH,
+  SITE_LIFT_LIMIT,
   RESERVATION_NOTE_MAX_LENGTH,
   type RepairReport,
   type RepairReportView,
@@ -62,6 +63,20 @@ function siteNotFound(): RuleError {
 
 function siteDisabled(site: Site): RuleError {
   return { code: "site_disabled", message: `廠區「${site.name}」已停用，不能放入自走車` };
+}
+
+/** 廠區裡未除役的自走車數量（已除役的不計入） */
+export function activeLiftCount(lifts: readonly Pick<Lift, "siteId" | "status">[], siteId: number): number {
+  return lifts.filter((l) => l.siteId === siteId && l.status !== "retired").length;
+}
+
+/** 再放一台車進這個廠區會超過上限時，回傳擋下的原因 */
+export function checkSiteHasRoom(site: Site, lifts: readonly Pick<Lift, "siteId" | "status">[]): RuleError | null {
+  if (activeLiftCount(lifts, site.id) < SITE_LIFT_LIMIT) return null;
+  return {
+    code: "site_full",
+    message: `廠區「${site.name}」已經有 ${SITE_LIFT_LIMIT} 台未除役的自走車，每個廠區最多 ${SITE_LIFT_LIMIT} 台；請先把不用的車除役或換到別的廠區`,
+  };
 }
 
 function validateSiteName(raw: string): { ok: true; name: string } | { ok: false; error: RuleError } {
@@ -510,7 +525,7 @@ export function createReservationRules(store: Store) {
   };
 
   const commands = {
-    /** 新增自走車到某個使用中的廠區；編號在同一廠區內不能重複 */
+    /** 新增自走車到某個使用中的廠區；編號在同一廠區內不能重複，廠區未除役的車最多 SITE_LIFT_LIMIT 台 */
     async createLift(ctx: CommandContext, raw: CreateLiftInput): Promise<CommandResult<Lift>> {
       const op = await authorize(ctx, "platform.manage");
       if ("code" in op) return fail(op);
@@ -525,6 +540,9 @@ export function createReservationRules(store: Store) {
           if (!site) return siteNotFound();
           if (site.status !== "active") return siteDisabled(site);
           if (await tx.lifts.findByCode(site.id, input.code)) return liftCodeTaken(site, input.code);
+          // 廠區鎖讓同一個廠區的新增、換入排隊，所以這裡數到的車包含先完成的那幾筆
+          const full = checkSiteHasRoom(site, await tx.lifts.list());
+          if (full) return full;
           const lift = await tx.lifts.insert({ ...input, siteId: site.id, status: "available" });
           await tx.auditLog.append({
             occurredAt: ctx.now,
@@ -574,6 +592,11 @@ export function createReservationRules(store: Store) {
             };
           }
           if (await tx.lifts.findByCode(to.id, before.code)) return liftCodeTaken(to, before.code);
+          // 已除役的車也可以換廠區（不計入上限），只有未除役的車會讓新廠區超過上限
+          if (before.status !== "retired") {
+            const full = checkSiteHasRoom(to, await tx.lifts.list());
+            if (full) return full;
+          }
           const after = await tx.lifts.update(liftId, { siteId: to.id });
           if (!after) return liftNotFound();
           await tx.auditLog.append({
