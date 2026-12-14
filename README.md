@@ -68,6 +68,34 @@ npm run typecheck
 
 如果 `haijie_test` 不存在（例如資料庫 volume 是在加入初始化腳本之前建立的），執行 `docker compose down -v` 重建，或手動執行 `docker/mariadb/init/01-test-database.sql`。
 
+## 多 worktree 開發
+
+同時在多個 git worktree 開發時，每個 worktree 要用自己的 compose 專案、埠號和測試資料庫，否則埠號會撞，整合測試也會互相清掉資料表。建立 worktree 後執行：
+
+```sh
+bash scripts/worktree-setup.sh
+```
+
+（Orca 建立 worktree 時的設定掛鉤會自動執行這一行。）腳本會：
+
+- 執行 `npm ci`。
+- 依 worktree 的絕對路徑算出固定的偏移值 N（1–999），在這個 worktree 的 `.env` 寫入：
+
+  | 變數 | 值 |
+  | --- | --- |
+  | `COMPOSE_PROJECT_NAME` | `haijie-lift-<資料夾名稱>-N`：容器和 volume 各自獨立 |
+  | `DB_HOST_PORT` | `13000 + N` |
+  | `APP_HOST_PORT` | `14000 + N`：後台網址改成 `http://localhost:<APP_HOST_PORT>` |
+  | `TEST_DATABASE_URL` | 指向自己的 `DB_HOST_PORT` 上的 `haijie_test` |
+
+  `.env` 已存在時只更新這四個 key，其他設定保留。同一個路徑每次算出的值都一樣，可以重複執行。
+- **不會**啟動 docker，需要時自己執行 `docker compose up -d db`（或 `docker compose up`）。
+- 在主 clone 執行時只跑 `npm ci`、不改 `.env`，維持預設的 3306 / 3000 和專案名稱 `haijie-lift-dev`，既有的開發資料不受影響。
+
+`npm run test:int` 會讀 `.env` 裡的 `TEST_DATABASE_URL`（只讀這一個 key；環境變數有設定時以環境變數為準），所以每個 worktree 的整合測試只會清空自己的資料庫。
+
+兩個 worktree 算出的偏移值剛好相同時（埠號已被占用），用 `WORKTREE_PORT_OFFSET=<1-999> bash scripts/worktree-setup.sh` 指定另一個值。移除 worktree 前，先在裡面執行 `docker compose down -v` 清掉它的容器和 volume。
+
 ## 程式結構
 
 | 路徑 | 內容 |
