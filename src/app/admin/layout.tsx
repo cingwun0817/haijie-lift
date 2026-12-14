@@ -1,16 +1,18 @@
-import { requireAdmin } from "@/auth/session";
+import { requireManager } from "@/auth/session";
 import { devModeEnabled } from "@/line/dev-mode";
-import { ACTOR_ROLE_LABEL } from "@/reservation/types";
 import { app } from "@/server/app";
 import { AdminShell } from "./admin-shell";
 
+// 每個請求都重新檢查目前的角色和狀態（各頁面和 Server Action 也各自檢查，版型在換頁時不一定會重新執行）
+export const dynamic = "force-dynamic";
+
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
-  const session = await requireAdmin();
+  const viewer = await requireManager();
   const counts = await app().rules.queries.countUsersByStatus();
   return (
     <AdminShell
-      username={session.username}
-      roleLabel={ACTOR_ROLE_LABEL.system_admin}
+      username={viewer.displayName}
+      roleLabel={viewer.roleLabel}
       isDev={process.env.NODE_ENV !== "production"}
       devMode={devModeEnabled()}
       pendingUsers={counts.pending}

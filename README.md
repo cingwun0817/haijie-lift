@@ -15,7 +15,10 @@ docker compose up
 ```
 
 - 會啟動 MariaDB 和 Next.js（`next dev`），第一次啟動要等 `npm install` 跑完。
-- 後台：<http://localhost:3000>（未登入時會導向登入頁）
+- 平台：<http://localhost:3000>（未登入時會導向登入頁）
+  - 所有人用 LINE Login 登入。只有**已啟用**的人能進平台；尚未加入、待啟用、已停用的人看到對應的說明頁。管理者和最高管理者進管理頁面，角色為使用者的人進不了。
+  - 登入有效 7 天；每次請求都重新讀目前的角色和狀態，停用或降級在下一個請求就生效。
+  - **系統管理員**用登入頁下方的「系統管理員登入」，以帳號密碼登入。
 - Next.js 啟動時會自動建立資料表結構（`src/db/migrations.ts`）。
 - **第一次啟動**時，若資料庫中還沒有系統管理員，會用環境變數 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 建立**系統管理員**帳號（全系統唯一一個用帳號密碼登入、不綁 LINE 的帳號，權限和最高管理者相同，見 [ADR-0001](docs/adr/0001-line-login-roles-on-user.md)），密碼以 scrypt 雜湊儲存。之後修改這兩個變數**不會**覆蓋已存在的帳號。
 
@@ -28,8 +31,16 @@ docker compose up
 | `SESSION_SECRET` | 開發用固定字串 | 簽署登入 session 的金鑰，至少 32 字元 |
 | `DEV_MODE` | `true` | 開發模式：開啟 LINE 模擬器（<http://localhost:3000/dev/line>）。`NODE_ENV=production` 時一定關閉，設定了會拒絕啟動 |
 | `LINE_CHANNEL_SECRET` | （空） | 驗證 LINE webhook 簽章；留空時 `/api/line/webhook` 一律回應 503 |
+| `LINE_LOGIN_CHANNEL_ID` | （空） | 平台 LINE Login 的 channel ID。LINE Login channel 必須和 Messaging API channel 在同一個 provider 底下 |
+| `LINE_LOGIN_CHANNEL_SECRET` | （空） | 平台 LINE Login 的 channel secret |
+| `APP_BASE_URL` | （空） | 平台對外的網址，例如 `https://lift.example.com`；LINE Login 的 callback 是 `<APP_BASE_URL>/api/auth/line/callback`，要在 LINE Developers 後台登記。三個 LINE Login 變數沒有都設定時，登入頁的「用 LINE 登入」會停用 |
+| `LINE_ADD_FRIEND_URL` | （空） | 尚未加入的人登入時，說明頁上的加好友連結 |
 | `DB_HOST_PORT` | `3306` | MariaDB 對本機開放的埠 |
 | `APP_HOST_PORT` | `3000` | Next.js 對本機開放的埠 |
+
+### 開發模式：模擬 LINE 登入
+
+還沒有 LINE Login channel 前，登入頁會多一個「模擬 LINE 登入（開發模式）」，或直接開 <http://localhost:3000/dev/login>：選任何一位使用者，當作他用 LINE 登入平台，也可以模擬尚未加入的 LINE 帳號。登入後的流程和真正的 LINE Login 相同（`completeLineLogin`）。開發模式關閉時這一頁和它的 Server Action 一律 404。
 
 ### 開發模式：LINE 模擬器
 
@@ -114,7 +125,7 @@ bash scripts/worktree-setup.sh
 | `src/line/` | **LINE 轉接層**（簽章驗證、事件轉成指令、回覆與推播）、LINE 客戶端介面與記錄用的假客戶端、開發模式與模擬器 |
 | `src/lib/taipei-time.ts` | 台灣時間的日期與顯示格式 |
 | `src/db/` | 連線池、資料表結構（migrations） |
-| `src/auth/` | 密碼雜湊、系統管理員建立與登入、session |
+| `src/auth/` | 密碼雜湊、系統管理員建立與登入、平台 session（7 天）、LINE Login、平台存取判斷（`platform.ts`：每次請求重新讀角色和狀態） |
 | `src/app/` | Next.js 頁面（登入、後台、開發模式的 LINE 模擬器）與 LINE webhook（`api/line/webhook`） |
 
 測試檔命名：`*.test.ts` 是單元測試，`*.int.test.ts` 是需要 MariaDB 的整合測試。

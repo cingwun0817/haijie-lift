@@ -1,10 +1,19 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-/** 管理者 session 的內容，以 HMAC 簽章後放在 cookie。 */
-export type AdminSession = { adminId: number; username: string; expiresAt: number };
+/**
+ * 平台的登入 session，以 HMAC 簽章後放在 cookie。
+ * 只記「是誰」，不記角色和狀態：每次請求都重新從資料庫讀（見 src/auth/platform.ts）。
+ *
+ * - system_admin：系統管理員（env 帳號密碼登入，不綁 LINE）
+ * - line：用 LINE Login 登入的使用者
+ */
+export type PlatformSession =
+  | { kind: "system_admin"; adminId: number; username: string; expiresAt: number }
+  | { kind: "line"; userId: number; expiresAt: number };
 
-export const SESSION_COOKIE = "haijie_admin_session";
-export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 12;
+export const SESSION_COOKIE = "haijie_session";
+/** 平台登入有效 7 天 */
+export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
 
 function sign(payload: string, secret: string): string {
   return createHmac("sha256", secret).update(payload).digest("base64url");
@@ -18,13 +27,22 @@ export function sessionSecret(): string {
   return secret;
 }
 
-export function encodeSession(session: AdminSession, secret: string): string {
+export function encodeSession(session: PlatformSession, secret: string): string {
   const payload = Buffer.from(JSON.stringify(session)).toString("base64url");
   return `${payload}.${sign(payload, secret)}`;
 }
 
-/** 簽章正確且未過期時回傳 session，否則回傳 null。 */
-export function decodeSession(token: string | undefined, secret: string, now: Date): AdminSession | null {
+function isSession(v: unknown): v is PlatformSession {
+  if (typeof v !== "object" || v === null) return false;
+  const s = v as Record<string, unknown>;
+  if (typeof s.expiresAt !== "number") return false;
+  if (s.kind === "system_admin") return typeof s.adminId === "number" && typeof s.username === "string";
+  if (s.kind === "line") return typeof s.userId === "number";
+  return false;
+}
+
+/** 簽章正確、格式正確且未過期時回傳 session，否則回傳 null。 */
+export function decodeSession(token: string | undefined, secret: string, now: Date): PlatformSession | null {
   if (!token) return null;
   const [payload, signature] = token.split(".");
   if (!payload || !signature) return null;
@@ -32,8 +50,8 @@ export function decodeSession(token: string | undefined, secret: string, now: Da
   const actual = Buffer.from(signature);
   if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return null;
   try {
-    const session = JSON.parse(Buffer.from(payload, "base64url").toString()) as AdminSession;
-    if (typeof session.adminId !== "number" || typeof session.expiresAt !== "number") return null;
+    const session: unknown = JSON.parse(Buffer.from(payload, "base64url").toString());
+    if (!isSession(session)) return null;
     return session.expiresAt > now.getTime() ? session : null;
   } catch {
     return null;

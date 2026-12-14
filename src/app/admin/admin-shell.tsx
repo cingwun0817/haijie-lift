@@ -7,7 +7,7 @@ import { usePathname } from "next/navigation";
 import { useState, useTransition } from "react";
 import { BrandMark } from "../brand-mark";
 import { SiteFooter } from "../site-footer";
-import { logoutAction } from "./actions";
+import { logoutAction } from "../session-actions";
 
 function navItems(pendingUsers: number) {
   return [
