@@ -23,6 +23,7 @@ import {
   type LiftStatus,
   type Notification,
   type MyReservation,
+  type NotifiedLift,
   type RegistrationDraft,
   REPAIR_TEXT_MAX_LENGTH,
   RESERVATION_NOTE_MAX_LENGTH,
@@ -30,6 +31,8 @@ import {
   type RepairReportView,
   type RepairStatus,
   type Reservation,
+  type ReservationFilter,
+  type ReservationListItem,
   type ReservationView,
   type Role,
   type RuleError,
@@ -115,10 +118,13 @@ function liftTaken(label: string, date: string, holder: User | null): RuleError 
   return { code: "lift_taken", message: `自走車 ${label} 在 ${formatDateLabel(date)}${by}，請改選別台` };
 }
 
-/** 同一天已經有一筆有效預約；sameLift 表示就是想預約的這一台 */
-function userHasReservation(date: string, label: string | null, sameLift = false): RuleError {
+/**
+ * 同一天已經有一筆有效預約；sameLift 表示就是想預約的這一台。
+ * who 是被擋下的人：使用者自己預約時是「你」，管理者補登時是那位使用者的名字。
+ */
+function userHasReservation(date: string, label: string | null, sameLift = false, who = "你"): RuleError {
   const which = label ? `自走車 ${label}` : "一台自走車";
-  const prefix = `你在 ${formatDateLabel(date)}已經預約了${which}`;
+  const prefix = `${who}在 ${formatDateLabel(date)}已經預約了${which}`;
   return { code: "user_has_reservation", message: sameLift ? prefix : `${prefix}，一天只能預約一台` };
 }
 
@@ -128,6 +134,10 @@ function repairNotFound(): RuleError {
 
 function repairAlreadyResolved(): RuleError {
   return { code: "repair_already_resolved", message: "這筆報修已經處理過了" };
+}
+
+function reservationNotFound(): RuleError {
+  return { code: "reservation_not_found", message: "找不到這筆預約" };
 }
 
 function reservationNotActive(): RuleError {
@@ -279,6 +289,56 @@ export function liftStatusNotifications(
     dates,
   }));
 }
+
+/** 推播裡稱呼一台自走車：編號、名稱，以及所在的廠區 */
+function notifiedLift(lift: Pick<Lift, "id" | "code" | "name">, site: Site | null): NotifiedLift {
+  return { id: lift.id, code: lift.code, name: lift.name, siteName: site?.name ?? "" };
+}
+
+/**
+ * 管理者取消某位使用者的預約時要推播的通知：推播給預約的使用者本人。
+ * 管理者取消的是自己的預約時，不推播。
+ */
+export function managerCancelNotifications(
+  reservation: Pick<Reservation, "date" | "userId">,
+  lift: Pick<Lift, "id" | "code" | "name">,
+  site: Site | null,
+  operatorUserId: number | null,
+): Notification[] {
+  if (reservation.userId === operatorUserId) return [];
+  return [{ userId: reservation.userId, kind: "reservation.cancelled_by_manager", date: reservation.date, lift: notifiedLift(lift, site) }];
+}
+
+/**
+ * 管理者改派某位使用者的預約時要推播的通知：推播給預約的使用者本人，寫出原本和新的自走車。
+ * 管理者改派的是自己的預約時，不推播。
+ */
+export function reassignNotifications(
+  reservation: Pick<Reservation, "date" | "userId">,
+  from: { lift: Pick<Lift, "id" | "code" | "name">; site: Site | null },
+  to: { lift: Pick<Lift, "id" | "code" | "name">; site: Site | null },
+  operatorUserId: number | null,
+): Notification[] {
+  if (reservation.userId === operatorUserId) return [];
+  return [
+    {
+      userId: reservation.userId,
+      kind: "reservation.reassigned",
+      date: reservation.date,
+      from: notifiedLift(from.lift, from.site),
+      to: notifiedLift(to.lift, to.site),
+    },
+  ];
+}
+
+/** 管理者補登：替某位已啟用的使用者預約某台自走車的某一天，可以附備註 */
+export type AdminReserveInput = { userId: number; liftId: number; date: string; note?: string };
+
+/** 預約管理頁一次最多列出的筆數 */
+export const RESERVATION_LIST_PAGE_SIZE = 500;
+
+/** 預約管理頁的篩選條件：日期範圍是台灣時間的日期（YYYY-MM-DD，含頭尾），格式不對的日期忽略 */
+export type ReservationListQuery = Omit<ReservationFilter, "limit">;
 
 /** 使用者報修：選好的自走車和故障描述 */
 /** 操作紀錄頁一次最多列出的筆數 */
@@ -934,49 +994,95 @@ export function createReservationRules(store: Store) {
       if (!note.ok) return note;
       const checked = await precheckReserve(ctx, input);
       if ("code" in checked) return fail(checked);
-      const { op, userId, user, lift, site } = checked;
-      const { date } = input;
-      try {
-        const outcome = await store.transaction(async (tx): Promise<Reservation | RuleError> => {
-          // 鎖住自走車再確認一次狀態：管理者可能剛好同時把這台車設成維修中或除役
-          const current = await tx.lifts.lock(lift.id);
-          if (!current) return liftNotFound();
-          if (current.status !== "available") return liftUnavailable(current, site);
-          // 鎖住使用者再確認一次狀態：管理者可能剛好同時停用他（停用會連帶取消今天以後的預約）
-          const me = await tx.users.lock(userId);
-          if (!me) return userNotFound();
-          if (me.status !== "active") return { code: "user_not_active", message: USER_DISABLED_MESSAGE };
-          // 記下預約當時的廠區（以鎖住後讀到的為準）：之後車子換廠區，這筆預約仍屬於原本的廠區
-          const currentSite = current.siteId === lift.siteId ? site : await tx.sites.findById(current.siteId);
-          const reservation = await tx.reservations.insert({
-            date,
-            liftId: lift.id,
-            siteId: current.siteId,
-            userId,
-            createdAt: ctx.now,
-            createdBy: ctx.actor,
-            note: note.note,
-          });
-          await tx.auditLog.append({
-            occurredAt: ctx.now,
-            ...auditActor(op),
-            action: "reservation.created",
-            target: { type: "reservation", id: reservation.id },
-            summary: { ...reservationSummary(reservation, current, currentSite, user), note: reservation.note },
-          });
-          return reservation;
-        });
-        if ("code" in outcome) return fail(outcome);
-        return { ok: true, value: outcome, notifications: [] };
-      } catch (err) {
-        if (!(err instanceof UniqueViolationError)) throw err;
-        const raced = await describeConflict(date, lift, userId);
-        if (raced) return fail(raced);
-        // 對方的預約在這段期間又被取消了：仍依違反的約束回報
-        return fail(err.field === "userDate" ? userHasReservation(date, null) : liftTaken(labelOf(lift, site), date, null));
-      }
+      const { op, user, lift, site } = checked;
+      return insertReservation(ctx, op, { user, lift, site, date: input.date, note: note.note }, USER_DISABLED_MESSAGE, "你");
+    },
+
+    /**
+     * 管理者補登：替任何已啟用的使用者預約，任何日期都可以（包括過去），不受 14 天上限限制；
+     * 仍然遵守「一天一車一人」，維修中、已除役的自走車也不能預約。不推播。
+     */
+    async adminReserve(ctx: CommandContext, input: AdminReserveInput): Promise<CommandResult<Reservation>> {
+      const op = await authorize(ctx, "platform.manage");
+      if ("code" in op) return fail(op);
+      const userId = Number(input.userId);
+      const date = input.date;
+      if (!isDateString(date)) return fail(invalid("日期格式不正確"));
+      const note = validateReservationNote(input.note);
+      if (!note.ok) return note;
+      const user = await store.users.findById(userId);
+      if (!user) return fail(userNotFound());
+      if (user.status !== "active") return fail(userNotActiveForManager(user));
+      const lift = await store.lifts.findById(Number(input.liftId));
+      if (!lift) return fail(liftNotFound());
+      const site = await store.sites.findById(lift.siteId);
+      if (lift.status !== "available") return fail(liftUnavailable(lift, site));
+      const conflict = await describeConflict(date, lift, user.id, user.name);
+      if (conflict) return fail(conflict);
+      return insertReservation(ctx, op, { user, lift, site, date, note: note.note }, null, user.name);
     },
   };
+
+  /** 使用者未啟用時給管理者的說明 */
+  function userNotActiveForManager(user: User): RuleError {
+    return { code: "user_not_active", message: `${user.name}${user.status === "pending" ? "尚未啟用" : "已停用"}，不能預約` };
+  }
+
+  /**
+   * 在交易中建立預約並寫入操作紀錄：鎖住自走車和使用者再確認一次狀態。
+   * disabledMessage 是使用者已不是已啟用時的說明（null 時用給管理者的說明）；who 是衝突訊息裡稱呼使用者的方式。
+   */
+  async function insertReservation(
+    ctx: CommandContext,
+    op: ResolvedOperator,
+    input: { user: User; lift: Lift; site: Site | null; date: string; note: string },
+    disabledMessage: string | null,
+    who: string,
+  ): Promise<CommandResult<Reservation>> {
+    const { user, lift, site, date } = input;
+    const userId = user.id;
+    try {
+      const outcome = await store.transaction(async (tx): Promise<Reservation | RuleError> => {
+        // 鎖住自走車再確認一次狀態：管理者可能剛好同時把這台車設成維修中或除役
+        const current = await tx.lifts.lock(lift.id);
+        if (!current) return liftNotFound();
+        if (current.status !== "available") return liftUnavailable(current, site);
+        // 鎖住使用者再確認一次狀態：管理者可能剛好同時停用他（停用會連帶取消今天以後的預約）
+        const me = await tx.users.lock(userId);
+        if (!me) return userNotFound();
+        if (me.status !== "active") {
+          return disabledMessage ? { code: "user_not_active", message: disabledMessage } : userNotActiveForManager(me);
+        }
+        // 記下預約當時的廠區（以鎖住後讀到的為準）：之後車子換廠區，這筆預約仍屬於原本的廠區
+        const currentSite = current.siteId === lift.siteId ? site : await tx.sites.findById(current.siteId);
+        const reservation = await tx.reservations.insert({
+          date,
+          liftId: lift.id,
+          siteId: current.siteId,
+          userId,
+          createdAt: ctx.now,
+          createdBy: ctx.actor,
+          note: input.note,
+        });
+        await tx.auditLog.append({
+          occurredAt: ctx.now,
+          ...auditActor(op),
+          action: "reservation.created",
+          target: { type: "reservation", id: reservation.id },
+          summary: { ...reservationSummary(reservation, current, currentSite, me), note: reservation.note },
+        });
+        return reservation;
+      });
+      if ("code" in outcome) return fail(outcome);
+      return { ok: true, value: outcome, notifications: [] };
+    } catch (err) {
+      if (!(err instanceof UniqueViolationError)) throw err;
+      const raced = await describeConflict(date, lift, userId, who);
+      if (raced) return fail(raced);
+      // 對方的預約在這段期間又被取消了：仍依違反的約束回報
+      return fail(err.field === "userDate" ? userHasReservation(date, null, false, who) : liftTaken(labelOf(lift, site), date, null));
+    }
+  }
 
   const cancelCommands = {
     /** 使用者取消自己的預約；只能在期限前取消。取消採軟刪除，預約仍然保留。 */
@@ -986,7 +1092,7 @@ export function createReservationRules(store: Store) {
       // 擁有者和日期建立後不會改變，可以在交易外先讀；狀態的並發由 cancel 的條件把關。
       // （在交易內先讀再更新，MariaDB 的 snapshot isolation 遇到並發修改會直接報錯）
       const before = await store.reservations.findById(reservationId);
-      if (!before) return fail({ code: "reservation_not_found", message: "找不到這筆預約" });
+      if (!before) return fail(reservationNotFound());
       if (before.userId !== actor.userId) return fail({ code: "forbidden", message: "不能取消別人的預約" });
       if (before.status !== "active") return fail(reservationNotActive());
       if (!userCanCancel(ctx.now, before.date)) {
@@ -1014,6 +1120,101 @@ export function createReservationRules(store: Store) {
       });
       if (!cancelled) return fail(reservationNotActive());
       return { ok: true, value: cancelled, notifications: [] };
+    },
+
+    /**
+     * 管理者取消任何人的預約：任何日期都可以（包括過去），不受取消期限限制。
+     * 取消採軟刪除；推播給預約的使用者本人（取消的是自己的預約時不推播）。
+     */
+    async adminCancelReservation(ctx: CommandContext, reservationId: number): Promise<CommandResult<Reservation>> {
+      const op = await authorize(ctx, "platform.manage");
+      if ("code" in op) return fail(op);
+      // 和 cancelReservation 一樣在交易外先讀；狀態的並發由 cancel 的條件把關
+      const before = await store.reservations.findById(reservationId);
+      if (!before) return fail(reservationNotFound());
+      if (before.status !== "active") return fail(reservationNotActive());
+      const [lift, site, user] = await Promise.all([
+        store.lifts.findById(before.liftId),
+        store.sites.findById(before.siteId),
+        store.users.findById(before.userId),
+      ]);
+      const cancelled = await store.transaction(async (tx) => {
+        const after = await tx.reservations.cancel(reservationId, { at: ctx.now, by: ctx.actor });
+        if (!after) return null;
+        await tx.auditLog.append({
+          occurredAt: ctx.now,
+          ...auditActor(op),
+          action: "reservation.cancelled",
+          target: { type: "reservation", id: after.id },
+          summary: reservationSummary(after, lift, site, user),
+        });
+        return after;
+      });
+      if (!cancelled) return fail(reservationNotActive());
+      const notifications = lift ? managerCancelNotifications(cancelled, lift, site, op.userId) : [];
+      return { ok: true, value: cancelled, notifications };
+    },
+
+    /**
+     * 管理者把預約改派到同一天的另一台自走車：任何日期都可以（包括過去）。
+     * 新的車要可預約（不在維修中或已除役），那天也還沒有人預約；預約記下新車所在的廠區。
+     * 推播給預約的使用者本人，寫出新的車號（改派的是自己的預約時不推播）。
+     */
+    async reassignReservation(ctx: CommandContext, reservationId: number, liftId: number): Promise<CommandResult<Reservation>> {
+      const op = await authorize(ctx, "platform.manage");
+      if ("code" in op) return fail(op);
+      // 預約的日期和使用者建立後不會改變，可以在交易外先讀；狀態和車子的並發由 reassign 的條件和唯一性約束把關
+      const before = await store.reservations.findById(reservationId);
+      if (!before) return fail(reservationNotFound());
+      if (before.status !== "active") return fail(reservationNotActive());
+      const [fromLift, fromSite, user, target] = await Promise.all([
+        store.lifts.findById(before.liftId),
+        store.sites.findById(before.siteId),
+        store.users.findById(before.userId),
+        store.lifts.findById(Number(liftId)),
+      ]);
+      if (!target) return fail(liftNotFound());
+      const targetSite = await store.sites.findById(target.siteId);
+      if (target.id === before.liftId) {
+        return fail({ code: "reassign_same_lift", message: `這筆預約已經是自走車 ${labelOf(target, targetSite)}，請選別台` });
+      }
+      if (target.status !== "available") return fail(liftUnavailable(target, targetSite));
+      const outcome = await (async (): Promise<
+        { reservation: Reservation; lift: Lift; site: Site | null } | RuleError
+      > => {
+        try {
+          return await store.transaction(async (tx) => {
+            // 鎖住新的車再確認一次狀態：管理者可能剛好同時把它設成維修中或除役
+            const current = await tx.lifts.lock(target.id);
+            if (!current) return liftNotFound();
+            const site = current.siteId === target.siteId ? targetSite : await tx.sites.findById(current.siteId);
+            if (current.status !== "available") return liftUnavailable(current, site);
+            const after = await tx.reservations.reassign(reservationId, { liftId: current.id, siteId: current.siteId });
+            if (!after) return reservationNotActive();
+            const from = { liftId: before.liftId, liftCode: fromLift?.code ?? "", siteId: before.siteId, siteName: fromSite?.name ?? "" };
+            const to = { liftId: current.id, liftCode: current.code, siteId: current.siteId, siteName: site?.name ?? "" };
+            await tx.auditLog.append({
+              occurredAt: ctx.now,
+              ...auditActor(op),
+              action: "reservation.reassigned",
+              target: { type: "reservation", id: after.id },
+              summary: { ...reservationSummary(after, current, site, user), before: from, after: to },
+            });
+            return { reservation: after, lift: current, site };
+          });
+        } catch (err) {
+          if (!(err instanceof UniqueViolationError)) throw err;
+          const holder = (await store.reservations.listActive({ from: before.date, to: before.date })).find(
+            (r) => r.liftId === target.id,
+          );
+          return liftTaken(labelOf(target, targetSite), before.date, holder ? await store.users.findById(holder.userId) : null);
+        }
+      })();
+      if ("code" in outcome) return fail(outcome);
+      const notifications = fromLift
+        ? reassignNotifications(outcome.reservation, { lift: fromLift, site: fromSite }, { lift: outcome.lift, site: outcome.site }, op.userId)
+        : [];
+      return { ok: true, value: outcome.reservation, notifications };
     },
   };
 
@@ -1172,20 +1373,23 @@ export function createReservationRules(store: Store) {
     return { op, userId, user, lift, site };
   }
 
-  /** 同一天這台車或這個人已有有效預約時，回傳說明原因的錯誤 */
-  async function describeConflict(date: string, lift: Lift, userId: number): Promise<RuleError | null> {
+  /**
+   * 同一天這台車或這個人已有有效預約時，回傳說明原因的錯誤。
+   * who 是訊息裡稱呼這個人的方式：使用者自己預約時是「你」，管理者補登時是他的名字。
+   */
+  async function describeConflict(date: string, lift: Lift, userId: number, who = "你"): Promise<RuleError | null> {
     const sameDay = await store.reservations.listActive({ from: date, to: date });
     const liftHeld = sameDay.find((r) => r.liftId === lift.id);
     if (liftHeld) {
       const label = labelOf(lift, await store.sites.findById(lift.siteId));
-      if (liftHeld.userId === userId) return userHasReservation(date, label, true);
+      if (liftHeld.userId === userId) return userHasReservation(date, label, true, who);
       return liftTaken(label, date, await store.users.findById(liftHeld.userId));
     }
     const mine = sameDay.find((r) => r.userId === userId);
     if (mine) {
       // 已經預約的那一台，以預約當時的廠區稱呼
       const [held, site] = await Promise.all([store.lifts.findById(mine.liftId), store.sites.findById(mine.siteId)]);
-      return userHasReservation(date, held ? labelOf(held, site) : null);
+      return userHasReservation(date, held ? labelOf(held, site) : null, false, who);
     }
     return null;
   }
@@ -1373,6 +1577,45 @@ export function createReservationRules(store: Store) {
       const counts: Record<number, number> = {};
       for (const r of await store.repairReports.list({ status: "open" })) counts[r.liftId] = (counts[r.liftId] ?? 0) + 1;
       return counts;
+    },
+
+    /**
+     * 預約管理頁：依日期範圍、預約當時的廠區、自走車、使用者篩選，包含已取消的預約；
+     * 依日期、再依 id 排序，最多 RESERVATION_LIST_PAGE_SIZE 筆，符合的預約比這更多時 truncated 為 true。
+     * 格式不對的日期忽略。使用者、自走車、廠區顯示目前的名字。
+     */
+    async reservationList(query: ReservationListQuery = {}): Promise<{ rows: ReservationListItem[]; truncated: boolean }> {
+      const { from, to, ...rest } = query;
+      const filter: ReservationFilter = { ...rest, limit: RESERVATION_LIST_PAGE_SIZE + 1 };
+      if (from !== undefined && isDateString(from)) filter.from = from;
+      if (to !== undefined && isDateString(to)) filter.to = to;
+      const [reservations, lifts, sites, users] = await Promise.all([
+        store.reservations.list(filter),
+        store.lifts.list(),
+        store.sites.list(),
+        store.users.list(),
+      ]);
+      const liftsById = new Map(lifts.map((l) => [l.id, l]));
+      const sitesById = new Map(sites.map((x) => [x.id, x]));
+      const usersById = new Map(users.map((u) => [u.id, u]));
+      const nameOf = (actor: Actor): string =>
+        actor.type === "admin" ? ACTOR_ROLE_LABEL.system_admin : (usersById.get(actor.userId)?.name ?? "");
+      const rows = reservations.slice(0, RESERVATION_LIST_PAGE_SIZE).flatMap((reservation): ReservationListItem[] => {
+        const lift = liftsById.get(reservation.liftId);
+        const site = sitesById.get(reservation.siteId);
+        if (!lift || !site) return [];
+        return [
+          {
+            reservation,
+            lift,
+            site,
+            userName: usersById.get(reservation.userId)?.name ?? "",
+            createdByName: nameOf(reservation.createdBy),
+            cancelledByName: reservation.cancelledBy ? nameOf(reservation.cancelledBy) : null,
+          },
+        ];
+      });
+      return { rows, truncated: reservations.length > RESERVATION_LIST_PAGE_SIZE };
     },
 
     /** 操作紀錄原始資料；依發生時間由新到舊。篩選條件見 AuditFilter */

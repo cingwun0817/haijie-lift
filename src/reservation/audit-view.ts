@@ -163,6 +163,12 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups): Au
     case "reservation.cancelled":
       detail = CANCEL_REASON_LABEL[str(s.reason)] ? `原因：${CANCEL_REASON_LABEL[str(s.reason)]}` : "";
       break;
+    case "reservation.reassigned": {
+      const lift = (side: Record<string, unknown>) =>
+        liftLabel(siteName(num(side.siteId), str(side.siteName)), liftCode(num(side.liftId), str(side.liftCode)));
+      detail = `自走車：${lift(record(s.before))} → ${lift(record(s.after))}`;
+      break;
+    }
     case "repair.reported":
       detail = str(s.description) ? `故障描述：${str(s.description)}` : "";
       break;

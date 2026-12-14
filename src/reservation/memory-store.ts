@@ -198,6 +198,30 @@ export function createMemoryStore(): Store {
         Object.assign(r, structuredClone({ status: "cancelled", cancelledAt: at, cancelledBy: by }));
         return structuredClone(r);
       },
+      async reassign(id, to) {
+        const r = state.reservations.find((x) => x.id === id && x.status === "active");
+        if (!r) return null;
+        const taken = state.reservations.some(
+          (x) => x.id !== id && x.status === "active" && x.date === r.date && x.liftId === to.liftId,
+        );
+        if (taken) throw new UniqueViolationError("liftDate");
+        Object.assign(r, { liftId: to.liftId, siteId: to.siteId });
+        return structuredClone(r);
+      },
+      async list(filter = {}) {
+        const rows = state.reservations
+          .filter(
+            (r) =>
+              (filter.from === undefined || r.date >= filter.from) &&
+              (filter.to === undefined || r.date <= filter.to) &&
+              (filter.liftId === undefined || r.liftId === filter.liftId) &&
+              (filter.userId === undefined || r.userId === filter.userId) &&
+              (filter.siteId === undefined || r.siteId === filter.siteId),
+          )
+          .map((r) => structuredClone(r))
+          .sort(byDateThenId);
+        return filter.limit === undefined ? rows : rows.slice(0, filter.limit);
+      },
       async listActiveForUser(userId, from) {
         return state.reservations
           .filter((r) => r.status === "active" && r.userId === userId && r.date >= from)
@@ -338,7 +362,10 @@ function auditEntryMatches(e: AuditEntry, f: AuditFilter): boolean {
   }
   if (f.liftId !== undefined) {
     const isTarget = e.target.type === "lift" && e.target.id === f.liftId;
-    if (!isTarget && summaryId(e.summary, ["liftId"]) !== f.liftId) return false;
+    const inSummary = [["liftId"], ["before", "liftId"], ["after", "liftId"]].some(
+      (path) => summaryId(e.summary, path) === f.liftId,
+    );
+    if (!isTarget && !inSummary) return false;
   }
   if (f.siteId !== undefined) {
     const isTarget = e.target.type === "site" && e.target.id === f.siteId;

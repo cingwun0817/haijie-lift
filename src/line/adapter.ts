@@ -148,6 +148,10 @@ function notificationMessages(notification: Notification, platformUrl: string | 
       return [replies.activated(platformUrl)];
     case "reservation.cancelled_by_lift":
       return [replies.cancelledByLift(notification.lift, notification.liftStatus, notification.dates)];
+    case "reservation.cancelled_by_manager":
+      return [replies.cancelledByManager(notification.date, notification.lift)];
+    case "reservation.reassigned":
+      return [replies.reassigned(notification.date, notification.from, notification.to)];
   }
 }
 

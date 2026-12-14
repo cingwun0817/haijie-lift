@@ -13,6 +13,7 @@ import type {
   RepairReport,
   RepairStatus,
   Reservation,
+  ReservationFilter,
   Site,
   SiteStatus,
   User,
@@ -142,6 +143,14 @@ export interface Store {
      * 回傳取消後的預約；找不到或已經取消時回傳 null，不做任何修改。
      */
     cancel(id: number, cancellation: { at: Date; by: Actor }): Promise<Reservation | null>;
+    /**
+     * 把有效預約改派到另一台自走車（同一天、同一位使用者），一併改成那台車所在的廠區。
+     * 回傳改派後的預約；找不到或已經取消時回傳 null，不做任何修改。
+     * 那天那台車已有別的有效預約時丟出 UniqueViolationError("liftDate")，不做任何修改。
+     */
+    reassign(id: number, to: { liftId: number; siteId: number }): Promise<Reservation | null>;
+    /** 依條件（見 ReservationFilter）列出預約，包含已取消的；依日期、再依 id 排序 */
+    list(filter?: ReservationFilter): Promise<Reservation[]>;
     /** from 到 to（含）之間的有效預約，依日期、再依 id 排序 */
     listActive(range: DateRange): Promise<Reservation[]>;
     /** 某位使用者 from（含）以後的有效預約，依日期、再依 id 排序 */

@@ -85,4 +85,28 @@ describe("操作紀錄的顯示", () => {
     );
     expect(describe1({ action: "repair.resolved", target: { type: "repair", id: 5 }, summary: { siteId: 1, liftId: 7, resolution: "" } }).detail).toBe("");
   });
+
+  it("改派：對象是改派後的預約，內容寫出原本和新的自走車", () => {
+    const view = describe1({
+      action: "reservation.reassigned",
+      target: { type: "reservation", id: 20 },
+      summary: {
+        date: "2026-12-14",
+        liftId: 9,
+        liftCode: "C-01",
+        siteId: 1,
+        siteName: "北廠",
+        userId: 3,
+        userName: "王小明",
+        before: { liftId: 7, liftCode: "A-01", siteId: 2, siteName: "南廠" },
+        after: { liftId: 9, liftCode: "C-01", siteId: 1, siteName: "北廠" },
+      },
+    });
+
+    expect(view).toMatchObject({
+      actionLabel: "改派預約",
+      targetLabel: "預約 2026-12-14 北廠 C-01（王小明）",
+      detail: "自走車：南區廠 A-01 → 北廠 C-01",
+    });
+  });
 });

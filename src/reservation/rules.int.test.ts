@@ -436,4 +436,62 @@ describe("預約規則模組（MariaDB）", () => {
       expect(log.filter((e) => e.action === "reservation.cancelled")).toHaveLength(4);
     });
   });
+
+  describe("管理者補登、取消、改派（MariaDB）", () => {
+    async function activeUser(name: string): Promise<User> {
+      const registered = await rules.commands.registerUser(admin, { lineUserId: `U-${name}`, name, phone: "0912345678", trade: "partition" });
+      if (!registered.ok) throw new Error("setup failed");
+      await rules.commands.activateUser(admin, registered.value.id);
+      return registered.value;
+    }
+    async function lift(code: string): Promise<number> {
+      const created = await rules.commands.createLift(admin, { siteId, code, name: "車", note: "" });
+      if (!created.ok) throw new Error("setup failed");
+      return created.value.id;
+    }
+
+    it("補登過去的日期、改派、取消都寫入資料庫，預約管理頁讀得回來（含已取消的預約和備註）", async () => {
+      const ming = await activeUser("王小明");
+      const [a01, a02] = [await lift("A-01"), await lift("A-02")];
+
+      const created = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: a01, date: "2026-11-30", note: "補登" });
+      if (!created.ok) throw new Error(created.error.message);
+      const moved = await rules.commands.reassignReservation(admin, created.value.id, a02);
+      if (!moved.ok) throw new Error(moved.error.message);
+      const cancelled = await rules.commands.adminCancelReservation(admin, created.value.id);
+      if (!cancelled.ok) throw new Error(cancelled.error.message);
+
+      const { rows } = await rules.queries.reservationList({ from: "2026-11-01", to: "2026-11-30", siteId });
+      expect(rows).toEqual([
+        expect.objectContaining({
+          reservation: expect.objectContaining({ liftId: a02, status: "cancelled", note: "補登", createdBy: admin.actor }),
+          cancelledByName: "系統管理員",
+        }),
+      ]);
+      expect((await rules.queries.listAuditLog({ liftId: a01 })).map((e) => e.action)).toEqual([
+        "reservation.reassigned",
+        "reservation.created",
+        "lift.created",
+      ]);
+    });
+
+    it("同時把兩筆預約改派到同一台車的同一天：只有一筆成功，另一筆回報已被預約", async () => {
+      const [ming, hua] = [await activeUser("王小明"), await activeUser("李小華")];
+      const [a01, a02, a03] = [await lift("A-01"), await lift("A-02"), await lift("A-03")];
+      const r1 = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: a01, date: "2026-12-20" });
+      const r2 = await rules.commands.adminReserve(admin, { userId: hua.id, liftId: a02, date: "2026-12-20" });
+      if (!r1.ok || !r2.ok) throw new Error("setup failed");
+
+      const results = await Promise.all([
+        rules.commands.reassignReservation(admin, r1.value.id, a03),
+        rules.commands.reassignReservation(admin, r2.value.id, a03),
+      ]);
+
+      expect(results.filter((r) => r.ok)).toHaveLength(1);
+      expect(results.filter((r) => !r.ok).map((r) => !r.ok && r.error.code)).toEqual(["lift_taken"]);
+      const sameDay = await createMariaDbStore(db.pool).reservations.listActive({ from: "2026-12-20", to: "2026-12-20" });
+      expect(sameDay.filter((r) => r.liftId === a03)).toHaveLength(1);
+      expect(await rules.queries.listAuditLog({ action: "reservation.reassigned" })).toHaveLength(1);
+    });
+  });
 });
