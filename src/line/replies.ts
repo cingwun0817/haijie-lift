@@ -387,8 +387,9 @@ export const replies = {
     to: Pick<Lift, "code" | "name"> & { siteName: string },
   ) =>
     text(
-      `管理者已把你 ${formatDateLabel(date)}的預約改派到自走車 ${liftLabel(to.siteName, to.code)}（${to.name}），` +
-        `原本是 ${liftLabel(from.siteName, from.code)}。\n當天請使用新的自走車，如有疑問請聯絡管理者。`,
+      `管理者已改派你 ${formatDateLabel(date)}的預約：\n` +
+        `${liftLabel(from.siteName, from.code)} → ${liftLabel(to.siteName, to.code)}（${to.name}）\n` +
+        "當天請使用新的自走車，如有疑問請聯絡管理者。",
     ),
   /** 報修的第一步：選廠區；每個有未除役自走車的廠區一個按鈕 */
   repairPickSite(sites: { site: Site; lifts: number }[], action: (site: Site, label: string) => PostbackAction): FlexMessage {
