@@ -264,6 +264,45 @@ export type AuditAction =
   | "repair.reported"
   | "repair.resolved";
 
+/** 動作類型的名稱，也是篩選選單的顯示順序 */
+export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
+  "reservation.created": "預約",
+  "reservation.cancelled": "取消預約",
+  "lift.created": "新增自走車",
+  "lift.updated": "修改自走車",
+  "lift.maintenance_started": "設定維修中",
+  "lift.maintenance_ended": "解除維修中",
+  "lift.retired": "除役",
+  "lift.moved": "換廠區",
+  "repair.reported": "報修",
+  "repair.resolved": "處理報修",
+  "user.registered": "加入",
+  "user.activated": "啟用使用者",
+  "user.disabled": "停用使用者",
+  "user.updated": "修改使用者資料",
+  "user.role_changed": "調整角色",
+  "site.created": "新增廠區",
+  "site.updated": "修改廠區",
+  "site.disabled": "停用廠區",
+  "site.enabled": "啟用廠區",
+};
+
+export const AUDIT_ACTIONS = Object.keys(AUDIT_ACTION_LABEL) as AuditAction[];
+
+export function isAuditAction(value: unknown): value is AuditAction {
+  return typeof value === "string" && Object.hasOwn(AUDIT_ACTION_LABEL, value);
+}
+
+export const ACTOR_ROLES = Object.keys(ACTOR_ROLE_LABEL) as ActorRole[];
+
+export function isActorRole(value: unknown): value is ActorRole {
+  return typeof value === "string" && Object.hasOwn(ACTOR_ROLE_LABEL, value);
+}
+
+export function isChannel(value: unknown): value is Channel {
+  return value === "chat" || value === "platform";
+}
+
 export type AuditTarget =
   | { type: "site"; id: number }
   | { type: "lift"; id: number }
@@ -283,6 +322,27 @@ export type AuditEntry = {
   target: AuditTarget;
   /** 內容摘要，例如變更前後的欄位 */
   summary: Record<string, unknown>;
+};
+
+/**
+ * 操作紀錄的篩選條件；沒有給的條件不篩選，給了多個條件時要全部符合。
+ * - since／until：發生時間的範圍，since 含、until 不含。
+ * - userId：和這位使用者有關的紀錄：他是操作者，或操作對象是他（他的帳號、他的預約）。
+ * - liftId：和這台自走車有關的紀錄：對這台車的操作，以及這台車的預約和報修。
+ * - siteId：和這個廠區有關的紀錄：對這個廠區的操作，以及這個廠區（預約或報修當時的廠區）的自走車、預約和報修；
+ *   換廠區的紀錄同時屬於原本和新的廠區。使用者相關的動作不屬於任何廠區。
+ * - limit：最多回傳幾筆（從最新的開始）。
+ */
+export type AuditFilter = {
+  since?: Date;
+  until?: Date;
+  userId?: number;
+  liftId?: number;
+  siteId?: number;
+  action?: AuditAction;
+  actorRole?: ActorRole;
+  channel?: Channel;
+  limit?: number;
 };
 
 /**

@@ -64,3 +64,8 @@ export function formatTaipeiTime(at: Date | string | number): string {
   const p = parts(at);
   return `${p.hh}:${p.mm}`;
 }
+
+/** 台灣時間某一天（YYYY-MM-DD）的 0 點 */
+export function taipeiDayStart(date: string): Date {
+  return new Date(`${date}T00:00:00+08:00`);
+}

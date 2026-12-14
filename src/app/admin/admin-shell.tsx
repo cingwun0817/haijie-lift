@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarOutlined, CarOutlined, DownOutlined, EnvironmentOutlined, LogoutOutlined, MenuOutlined, MessageOutlined, TeamOutlined, ToolOutlined } from "@ant-design/icons";
+import { CalendarOutlined, CarOutlined, DownOutlined, EnvironmentOutlined, HistoryOutlined, LogoutOutlined, MenuOutlined, MessageOutlined, TeamOutlined, ToolOutlined } from "@ant-design/icons";
 import { Avatar, Badge, Button, Drawer, Dropdown, Flex, Grid, Layout, Menu, Tag, Tooltip, Typography, theme } from "antd";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -49,6 +49,7 @@ function navItems(pendingUsers: number, openRepairs: number, canManageSites: boo
         </Link>
       ),
     },
+    { key: "/admin/audit-log", icon: <HistoryOutlined />, label: <Link href="/admin/audit-log">操作紀錄</Link> },
   ];
 }
 

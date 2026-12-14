@@ -1,4 +1,5 @@
-import { addDaysToDate, formatDateLabel, isDateString, taipeiDate } from "@/lib/taipei-time";
+import { addDaysToDate, formatDateLabel, isDateString, taipeiDate, taipeiDayStart } from "@/lib/taipei-time";
+import { describeAuditEntry, type AuditEntryView, type AuditLookups } from "./audit-view";
 import { can, canAssignRole, canManageUser, isRole, type Operator, type Permission } from "./permissions";
 import { normalizePhone, PHONE_FORMAT_MESSAGE } from "./phone";
 import { UniqueViolationError, type NewAuditEntry, type Store } from "./store";
@@ -11,6 +12,7 @@ import {
   type Actor,
   liftLabel,
   type AuditEntry,
+  type AuditFilter,
   type Board,
   type CommandContext,
   type CommandResult,
@@ -270,6 +272,12 @@ export function liftStatusNotifications(
 }
 
 /** 使用者報修：選好的自走車和故障描述 */
+/** 操作紀錄頁一次最多列出的筆數 */
+export const AUDIT_LOG_PAGE_SIZE = 500;
+
+/** 操作紀錄頁的篩選條件：日期範圍是台灣時間的日期（YYYY-MM-DD，含頭尾），其他條件見 AuditFilter */
+export type AuditLogQuery = Omit<AuditFilter, "since" | "until" | "limit"> & { from?: string; to?: string };
+
 export type ReportRepairInput = { liftId: number; description: string };
 /** 管理者處理報修：處理說明（選填） */
 export type ResolveRepairInput = { resolution: string };
@@ -1332,8 +1340,36 @@ export function createReservationRules(store: Store) {
       return counts;
     },
 
-    async listAuditLog(): Promise<AuditEntry[]> {
-      return store.auditLog.list();
+    /** 操作紀錄原始資料；依發生時間由新到舊。篩選條件見 AuditFilter */
+    async listAuditLog(filter: AuditFilter = {}): Promise<AuditEntry[]> {
+      return store.auditLog.list(filter);
+    },
+
+    /**
+     * 平台的操作紀錄頁：依條件篩選，依發生時間由新到舊，最多 AUDIT_LOG_PAGE_SIZE 筆；
+     * 符合的紀錄比這更多時 truncated 為 true。日期範圍是台灣時間的日期（含頭尾），格式不對的日期忽略。
+     * 使用者、自走車、廠區顯示目前的名字。
+     */
+    async auditLogPage(query: AuditLogQuery = {}): Promise<{ rows: AuditEntryView[]; truncated: boolean }> {
+      const { from, to, ...rest } = query;
+      const filter: AuditFilter = { ...rest, limit: AUDIT_LOG_PAGE_SIZE + 1 };
+      if (from !== undefined && isDateString(from)) filter.since = taipeiDayStart(from);
+      if (to !== undefined && isDateString(to)) filter.until = taipeiDayStart(addDaysToDate(to, 1));
+      const [entries, users, lifts, sites] = await Promise.all([
+        store.auditLog.list(filter),
+        store.users.list(),
+        store.lifts.list(),
+        store.sites.list(),
+      ]);
+      const lookups: AuditLookups = {
+        users: new Map(users.map((u) => [u.id, u])),
+        lifts: new Map(lifts.map((l) => [l.id, l])),
+        sites: new Map(sites.map((x) => [x.id, x])),
+      };
+      return {
+        rows: entries.slice(0, AUDIT_LOG_PAGE_SIZE).map((e) => describeAuditEntry(e, lookups)),
+        truncated: entries.length > AUDIT_LOG_PAGE_SIZE,
+      };
     },
 
     /**
