@@ -535,6 +535,13 @@ async function pickSite(lineUserId: string, date: string, siteName = "北廠") {
   await send(postback(lineUserId, button.data));
 }
 
+/** 問「要加備註嗎？」時的「不用備註」按鈕 */
+function skipNoteButton(): { data: string } {
+  const button = bubbles(lastReply()).flatMap((b) => b.buttons).find((b) => b.type === "postback" && b.data.includes("action=book-no-note"));
+  if (!button || button.type !== "postback") throw new Error("找不到「不用備註」按鈕");
+  return button;
+}
+
 describe("預約自走車", () => {
   it("點「預約自走車」時，回覆一個日期選擇器，只能選今天到 14 天後", async () => {
     await activeUser("U1", "王小明");
@@ -678,7 +685,7 @@ describe("預約自走車", () => {
     expect(bubbles(lastReply())[0].buttons[0]).toEqual(expect.objectContaining({ type: "datetimepicker" }));
   });
 
-  it("按「預約」後建立預約，回覆日期和「廠區＋編號」", async () => {
+  it("按「預約」後先問「要加備註嗎？」，還不建立預約", async () => {
     await createLift("A-01", "一號車");
     await activeUser("U1", "王小明");
     await pickSite("U1", "2026-12-14");
@@ -686,7 +693,44 @@ describe("預約自走車", () => {
 
     await send(postback("U1", (book as { data: string }).data));
 
+    const [card] = bubbles(lastReply());
+    expect(card.texts).toEqual(expect.arrayContaining(["12/14（一）", "預約 北廠 A-01", "要加備註嗎？"]));
+    expect(card.buttons).toEqual([
+      expect.objectContaining({ type: "postback", label: "不用備註，直接預約", displayText: "不用備註" }),
+    ]);
+    expect((await rules.queries.dayStatus("2026-12-14"))[0].state).toBe("available");
+  });
+
+  it("問備註時直接回覆一則文字，就以它為備註建立預約，確認訊息附上備註", async () => {
+    await createLift("A-01", "一號車");
+    const u1 = await activeUser("U1", "王小明");
+    await pickSite("U1", "2026-12-14");
+    const [book] = bubbles(lastReply())[0].buttons;
+    await send(postback("U1", (book as { data: string }).data));
+
+    await send(text("U1", "  早上 7 點到場  "));
+
     expect(lastReplyText()).toContain("預約成功");
+    expect(lastReplyText()).toContain("北廠 A-01");
+    expect(lastReplyText()).toContain("備註：早上 7 點到場");
+    const [mine] = await rules.queries.myReservations(u1.id, now);
+    expect(mine.reservation.note).toBe("早上 7 點到場");
+    // 預約完成後，之後的文字不再被當成備註
+    await send(text("U1", "謝謝"));
+    expect(lastReplyText()).toContain("請使用下方選單");
+  });
+
+  it("問備註時按「不用備註」可以略過，建立沒有備註的預約，回覆日期和「廠區＋編號」", async () => {
+    await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+    await pickSite("U1", "2026-12-14");
+    const [book] = bubbles(lastReply())[0].buttons;
+    await send(postback("U1", (book as { data: string }).data));
+
+    await send(postback("U1", skipNoteButton().data));
+
+    expect(lastReplyText()).toContain("預約成功");
+    expect(lastReplyText()).not.toContain("備註");
     expect(lastReplyText()).toContain("12/14（一）");
     expect(lastReplyText()).toContain("北廠 A-01");
     const [day] = await rules.queries.dayStatus("2026-12-14");
@@ -701,11 +745,73 @@ describe("預約自走車", () => {
     await pickSite("U1", "2026-12-14");
     const [book] = bubbles(lastReply())[0].buttons;
     await send(postback("U2", (book as { data: string }).data));
+    await send(postback("U2", skipNoteButton().data));
 
     await send(postback("U1", (book as { data: string }).data));
 
     expect(lastReplyText()).toMatch(/^預約失敗：.+/);
     expect(client.sent.some((s) => s.kind === "push")).toBe(false);
+  });
+
+  it("問備註的期間被別人搶先預約了，回覆備註後回覆失敗原因", async () => {
+    await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+    await activeUser("U2", "李小華");
+    await pickSite("U1", "2026-12-14");
+    const [book] = bubbles(lastReply())[0].buttons;
+    await send(postback("U1", (book as { data: string }).data));
+    await send(postback("U2", (book as { data: string }).data));
+    await send(postback("U2", skipNoteButton().data));
+
+    await send(text("U1", "早上 7 點到場"));
+
+    expect(lastReplyText()).toMatch(/^預約失敗：.*李小華/);
+    expect((await rules.queries.dayStatus("2026-12-14"))[0].reservation?.userName).toBe("李小華");
+  });
+
+  it("問備註時傳來貼圖或太長的備註：請他重新輸入，仍可以按「不用備註」", async () => {
+    await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+    await pickSite("U1", "2026-12-14");
+    const [book] = bubbles(lastReply())[0].buttons;
+    await send(postback("U1", (book as { data: string }).data));
+
+    await send(sticker("U1"));
+    expect(lastReplyText()).toContain("請用文字回覆備註");
+    expect(skipNoteButton()).toBeDefined();
+
+    await send(text("U1", "字".repeat(201)));
+    expect(lastReplyText()).toContain("備註最多 200 個字，請重新輸入備註");
+    expect((await rules.queries.dayStatus("2026-12-14"))[0].state).toBe("available");
+
+    await send(text("U1", "下午才用"));
+    expect(lastReplyText()).toContain("備註：下午才用");
+  });
+
+  it("問備註時改點其他功能，就放棄這次預約，之後的文字不會被當成備註", async () => {
+    await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+    await pickSite("U1", "2026-12-14");
+    const [book] = bubbles(lastReply())[0].buttons;
+    await send(postback("U1", (book as { data: string }).data));
+
+    await send(menu("U1", "my-reservations"));
+    await send(text("U1", "早上 7 點到場"));
+
+    expect(lastReplyText()).toContain("請使用下方選單");
+    expect((await rules.queries.dayStatus("2026-12-14"))[0].state).toBe("available");
+  });
+
+  it("已經不能預約的車（例如被搶先），按「預約」時直接回覆原因，不問備註", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+    const u2 = await activeUser("U2", "李小華");
+    await rules.commands.reserve({ actor: { type: "user", userId: u2.id }, now }, { liftId: a01.id, date: "2026-12-14" });
+
+    await send(postback("U1", `action=book&lift=${a01.id}&date=2026-12-14`));
+
+    expect(lastReplyText()).toMatch(/^預約失敗：.*李小華/);
+    expect(lastReplyText()).not.toContain("要加備註嗎");
   });
 
   it("按鈕的內容被竄改時，回覆無法處理", async () => {
@@ -762,6 +868,21 @@ describe("我的預約與取消", () => {
     expect(cards[1].buttons).toEqual([
       expect.objectContaining({ type: "postback", label: "取消", data: expect.stringContaining("action=cancel") }),
     ]);
+  });
+
+  it("我的預約卡片上顯示備註；沒有備註的不顯示", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const b01 = await createLift("B-01", "二號車");
+    const u1 = await activeUser("U1", "王小明");
+    const ctx = { actor: { type: "user" as const, userId: u1.id }, now };
+    await rules.commands.reserve(ctx, { liftId: a01.id, date: "2026-12-14", note: "早上 7 點到場" });
+    await rules.commands.reserve(ctx, { liftId: b01.id, date: "2026-12-15" });
+
+    await send(menu("U1", "my-reservations"));
+
+    const cards = bubbles(lastReply());
+    expect(cards[0].texts).toContain("備註：早上 7 點到場");
+    expect(cards[1].texts.some((t) => t.startsWith("備註"))).toBe(false);
   });
 
   it("按「取消」後回覆確認，不使用推播", async () => {

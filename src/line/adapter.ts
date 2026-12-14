@@ -4,6 +4,7 @@ import { isTrade, liftLabel, TRADE_LABEL, TRADES, type LiftDay, type Notificatio
 import type { LineClient, LineMessage, PostbackAction } from "./client";
 import type { MessageEvent, PostbackEvent, WebhookBody, WebhookEvent } from "./events";
 import { createMemoryRepairDrafts, type RepairDrafts } from "./repair-drafts";
+import { createMemoryReservationNoteDrafts, type ReservationNoteDrafts } from "./reservation-note-drafts";
 import { replies } from "./replies";
 import { verifySignature } from "./signature";
 
@@ -15,6 +16,8 @@ export type LineAdapterDeps = {
   now: () => Date;
   /** 報修進行到一半的狀態；省略時用這個轉接層自己的記憶體 */
   repairDrafts?: RepairDrafts;
+  /** 按下「預約」後、等待備註的狀態；省略時用這個轉接層自己的記憶體 */
+  noteDrafts?: ReservationNoteDrafts;
   /** 平台首頁的網址，附在啟用推播裡；沒有設定時推播不附連結 */
   platformUrl?: string | null;
 };
@@ -31,6 +34,8 @@ export function menuPostbackData(action: MenuAction): string {
 /** 選廠區的按鈕、車況卡片上「預約」按鈕、我的預約卡片上「取消」按鈕、選工種按鈕的 postback data */
 const SITE_ACTION = "site";
 const BOOK_ACTION = "book";
+/** 問「要加備註嗎？」時，「不用備註」按鈕：直接建立預約 */
+const BOOK_WITHOUT_NOTE_ACTION = "book-no-note";
 const CANCEL_ACTION = "cancel";
 const TRADE_ACTION = "trade";
 /** 報修：選廠區、選車、不報修了 */
@@ -92,6 +97,15 @@ function bookAction(liftId: number, label: string, date: string): PostbackAction
   };
 }
 
+function bookWithoutNoteAction(liftId: number, date: string): PostbackAction {
+  return {
+    type: "postback",
+    label: "不用備註，直接預約",
+    data: new URLSearchParams({ action: BOOK_WITHOUT_NOTE_ACTION, lift: String(liftId), date }).toString(),
+    displayText: "不用備註",
+  };
+}
+
 function repairSiteAction(site: Site, label: string): PostbackAction {
   return {
     type: "postback",
@@ -148,6 +162,7 @@ export function createLineAdapter({
   channelSecret,
   now,
   repairDrafts = createMemoryRepairDrafts(),
+  noteDrafts = createMemoryReservationNoteDrafts(),
   platformUrl = null,
 }: LineAdapterDeps) {
   /** 首次加入還沒填完時，請他填下一項：沒有草稿問名字，沒有電話問電話，否則問工種 */
@@ -245,6 +260,8 @@ export function createLineAdapter({
     if (user.status === "pending") return [replies.stillPending(user)];
     // 報修選好車之後，這則文字訊息就是故障描述
     if (repairDrafts.get(lineUserId, now())) return onRepairDescription(user, lineUserId, text);
+    // 按下「預約」之後，這則文字訊息就是備註
+    if (noteDrafts.get(lineUserId, now())) return onReservationNote(user, lineUserId, text);
     return [replies.useMenu()];
   }
 
@@ -345,14 +362,45 @@ export function createLineAdapter({
     return { actor: { type: "user" as const, userId: user.id }, channel: "chat" as const, now: now() };
   }
 
-  async function onBook(user: User, params: URLSearchParams): Promise<LineMessage[]> {
+  /** 按下「預約」：先確認現在還能預約，再問「要加備註嗎？」；回覆備註或按「不用備註」後才建立預約 */
+  async function onBook(user: User, lineUserId: string, params: URLSearchParams): Promise<LineMessage[]> {
     const liftId = idParam(params, "lift");
     const date = params.get("date") ?? "";
     if (liftId === null) return [replies.reserveFailed("找不到這台自走車")];
-    const result = await rules.commands.reserve(asUser(user), { liftId, date });
+    const blocked = await rules.queries.checkReserve(asUser(user), { liftId, date });
+    if (blocked) return [replies.reserveFailed(blocked.message)];
+    const lift = await rules.queries.findLift(liftId);
+    if (!lift) return [replies.reserveFailed("找不到這台自走車")];
+    const site = await rules.queries.findSite(lift.siteId);
+    noteDrafts.set(lineUserId, { liftId, date }, now());
+    return [replies.askReservationNote(date, liftLabel(site?.name ?? "", lift.code), bookWithoutNoteAction(liftId, date))];
+  }
+
+  /** 按「不用備註」：直接建立沒有備註的預約 */
+  async function onBookWithoutNote(user: User, params: URLSearchParams): Promise<LineMessage[]> {
+    const liftId = idParam(params, "lift");
+    if (liftId === null) return [replies.reserveFailed("找不到這台自走車")];
+    return reservedReply(await rules.commands.reserve(asUser(user), { liftId, date: params.get("date") ?? "" }));
+  }
+
+  /** 收到備註：建立預約並回覆確認；備註不合格時請他重新輸入 */
+  async function onReservationNote(user: User, lineUserId: string, text: string | null): Promise<LineMessage[]> {
+    const draft = noteDrafts.get(lineUserId, now());
+    if (!draft) return [replies.useMenu()];
+    const skip = bookWithoutNoteAction(draft.liftId, draft.date);
+    if (text === null || !text.trim()) return replies.reservationNoteRequired(skip);
+    const result = await rules.commands.reserve(asUser(user), { liftId: draft.liftId, date: draft.date, note: text });
+    if (!result.ok && result.error.code === "invalid_input") return replies.reservationNoteInvalid(result.error.message, skip);
+    noteDrafts.delete(lineUserId);
+    return reservedReply(result);
+  }
+
+  /** 預約的結果：成功時回覆確認（含備註），失敗時回覆原因 */
+  async function reservedReply(result: Awaited<ReturnType<ReservationRules["commands"]["reserve"]>>): Promise<LineMessage[]> {
     if (!result.ok) return [replies.reserveFailed(result.error.message)];
-    const [lift, site] = await Promise.all([rules.queries.findLift(liftId), rules.queries.findSite(result.value.siteId)]);
-    return lift && site ? [replies.reserved(date, lift, site)] : [];
+    const r = result.value;
+    const [lift, site] = await Promise.all([rules.queries.findLift(r.liftId), rules.queries.findSite(r.siteId)]);
+    return lift && site ? [replies.reserved(r.date, lift, site, r.note)] : [];
   }
 
   async function onMyReservations(user: User): Promise<LineMessage[]> {
@@ -394,15 +442,18 @@ export function createLineAdapter({
     if (action === TRADE_ACTION) return [replies.tradeAlreadySet()];
     // 待啟用的使用者點選單任何功能，都回覆「尚未啟用」
     if (user.status === "pending") return [replies.notActivated()];
-    // 報修選好車之後改點別的功能：放棄這次報修，之後的文字不會被當成故障描述
+    // 報修選好車或按下「預約」之後改點別的功能：放棄這次報修或預約，之後的文字不會被當成故障描述或備註
     repairDrafts.delete(lineUserId);
+    noteDrafts.delete(lineUserId);
     switch (action) {
       case MENU_ACTIONS.reserve:
         return onReserve(event.postback.params?.date);
       case SITE_ACTION:
         return onPickSite(user, params);
       case BOOK_ACTION:
-        return onBook(user, params);
+        return onBook(user, lineUserId, params);
+      case BOOK_WITHOUT_NOTE_ACTION:
+        return onBookWithoutNote(user, params);
       case MENU_ACTIONS.myReservations:
         return onMyReservations(user);
       case CANCEL_ACTION:

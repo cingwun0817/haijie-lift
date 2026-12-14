@@ -28,7 +28,9 @@ export type LiftPatch = Partial<Pick<Lift, "siteId" | "name" | "note" | "status"
 export type NewUser = Omit<User, "id" | "phone" | "trade"> & Partial<Pick<User, "phone" | "trade">>;
 export type UserPatch = Partial<Pick<User, "name" | "note" | "status" | "role" | "phone" | "trade">>;
 
-export type NewReservation = Omit<Reservation, "id" | "status" | "cancelledAt" | "cancelledBy">;
+/** 備註沒有給時存成空字串 */
+export type NewReservation = Omit<Reservation, "id" | "status" | "note" | "cancelledAt" | "cancelledBy"> &
+  Partial<Pick<Reservation, "note">>;
 
 export type NewRepairReport = Pick<RepairReport, "liftId" | "siteId" | "reporterId" | "description" | "createdAt">;
 

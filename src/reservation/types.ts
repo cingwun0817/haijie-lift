@@ -170,10 +170,15 @@ export type Reservation = {
   createdAt: Date;
   /** 建立預約的操作者：使用者本人，或替他補登的管理者 */
   createdBy: Actor;
+  /** 選填的備註；沒有填時是空字串 */
+  note: string;
   /** 取消的時間和操作者；有效預約是 null */
   cancelledAt: Date | null;
   cancelledBy: Actor | null;
 };
+
+/** 預約備註的長度上限（以字元計） */
+export const RESERVATION_NOTE_MAX_LENGTH = 200;
 
 /** 查詢結果裡的預約，附上預約人目前的名字、電話和工種 */
 export type ReservationView = Reservation & { userName: string; userPhone: string | null; userTrade: Trade | null };

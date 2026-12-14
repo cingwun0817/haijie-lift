@@ -111,10 +111,13 @@ describe("LINE 模擬器", () => {
 
     const [, liftId] = /lift=(\d+)/.exec(JSON.stringify(cards.message))!;
     await sim.postback(lineUserId, { data: `action=book&lift=${liftId}&date=2026-12-14`, label: "預約 北廠 A-01" });
+    expect(sim.transcript(lineUserId).at(-1)!.text).toContain("要加備註嗎？");
+
+    await sim.sendText(lineUserId, "早上 7 點到場");
 
     expect(sim.transcript(lineUserId).slice(-2).map((e) => [e.from, e.kind, e.text])).toEqual([
-      ["user", "postback", "預約 北廠 A-01"],
-      ["bot", "reply", expect.stringContaining("預約成功")],
+      ["user", "text", "早上 7 點到場"],
+      ["bot", "reply", expect.stringContaining("備註：早上 7 點到場")],
     ]);
   });
 });

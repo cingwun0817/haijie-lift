@@ -66,9 +66,92 @@ describe("使用者預約", () => {
         actor: { type: "user", userId: ming.id },
         action: "reservation.created",
         target: { type: "reservation", id: result.value.id },
-        summary: { date: "2026-12-14", liftId: a01.id, liftCode: "A-01", siteId: a01.siteId, siteName: "北廠", userId: ming.id, userName: "王小明" },
+        summary: {
+          date: "2026-12-14",
+          liftId: a01.id,
+          liftCode: "A-01",
+          siteId: a01.siteId,
+          siteName: "北廠",
+          userId: ming.id,
+          userName: "王小明",
+          note: "",
+        },
       }),
     );
+  });
+});
+
+describe("預約備註", () => {
+  it("預約時可以附一段備註，去掉頭尾空白後存下；操作紀錄也記下備註", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+
+    const result = await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-14", note: "  早上 7 點到場  " });
+    if (!result.ok) throw new Error("reserve failed");
+
+    expect(result.value.note).toBe("早上 7 點到場");
+    expect((await rules.queries.listAuditLog())[0].summary).toEqual(expect.objectContaining({ note: "早上 7 點到場" }));
+  });
+
+  it("備註可以略過：沒有給或只有空白時，預約照樣成立，備註是空字串", async () => {
+    const a01 = await lift("A-01");
+    const b01 = await lift("B-01");
+    const ming = await user("王小明");
+    const hua = await user("李小華");
+
+    const skipped = await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-14" });
+    const blank = await rules.commands.reserve(as(hua), { liftId: b01.id, date: "2026-12-14", note: "   " });
+
+    expect(skipped.ok && skipped.value.note).toBe("");
+    expect(blank.ok && blank.value.note).toBe("");
+  });
+
+  it("備註超過 200 個字時擋下，不建立預約", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+
+    const ok = await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-15", note: "字".repeat(200) });
+    const tooLong = await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-14", note: "字".repeat(201) });
+
+    expect(ok.ok).toBe(true);
+    expect(tooLong).toEqual({ ok: false, error: { code: "invalid_input", message: "備註最多 200 個字" } });
+    expect((await rules.queries.dayStatus("2026-12-14"))[0].state).toBe("available");
+  });
+
+  it("備註顯示在我的預約和車況表", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+    await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-14", note: "下午才用" });
+
+    expect((await rules.queries.myReservations(ming.id, now)).map((m) => m.reservation.note)).toEqual(["下午才用"]);
+    const board = await rules.queries.board(now);
+    expect(board.rows[0].cells.find((c) => c.date === "2026-12-14")?.reservation?.note).toBe("下午才用");
+  });
+});
+
+describe("預約前的檢查（聊天室問備註之前）", () => {
+  it("可以預約時回傳 null，不會建立預約", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+
+    expect(await rules.queries.checkReserve(as(ming), { liftId: a01.id, date: "2026-12-14" })).toBeNull();
+    expect((await rules.queries.dayStatus("2026-12-14"))[0].state).toBe("available");
+  });
+
+  it("不能預約時回傳和預約指令相同的原因", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+    const hua = await user("李小華");
+    await rules.commands.reserve(as(hua), { liftId: a01.id, date: "2026-12-14" });
+
+    const input = { liftId: a01.id, date: "2026-12-14" };
+    const failed = await rules.commands.reserve(as(ming), input);
+
+    expect(await rules.queries.checkReserve(as(ming), input)).toEqual(!failed.ok && failed.error);
+    expect(await rules.queries.checkReserve(as(ming), { liftId: a01.id, date: "2026-12-28" })).toEqual(
+      expect.objectContaining({ code: "date_out_of_range" }),
+    );
+    expect(await rules.queries.checkReserve(admin, input)).toEqual(expect.objectContaining({ code: "forbidden" }));
   });
 });
 
