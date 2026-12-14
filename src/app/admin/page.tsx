@@ -6,20 +6,27 @@ import { BoardView, type BoardData } from "./board-view";
 
 export const dynamic = "force-dynamic";
 
-/** 後台首頁：車況表（自走車 × 今天起 14 天）與某一天可預約的自走車 */
-export default async function BoardPage({ searchParams }: { searchParams: Promise<{ date?: string }> }) {
+/** 後台首頁：車況表（自走車 × 今天起 14 天，依廠區分組）與某一天可預約的自走車；可以篩選廠區 */
+export default async function BoardPage({ searchParams }: { searchParams: Promise<{ date?: string; site?: string }> }) {
   await requireManager();
   const now = new Date();
   const today = taipeiDate(now);
-  const { date: raw } = await searchParams;
-  const date = raw && isDateString(raw) ? raw : today;
+  const { date: rawDate, site: rawSite } = await searchParams;
+  const date = rawDate && isDateString(rawDate) ? rawDate : today;
   const { rules } = app();
-  const [board, available] = await Promise.all([rules.queries.board(now), rules.queries.availableLifts(date)]);
+  const sites = await rules.queries.listSites();
+  // 不認得的廠區一律當作「全部」
+  const site = sites.find((s) => String(s.id) === rawSite);
+  const filter = { siteId: site?.id };
+  const [board, available] = await Promise.all([
+    rules.queries.board(now, filter),
+    rules.queries.dayStatus(date, filter).then((days) => days.filter((d) => d.state === "available")),
+  ]);
   // 只把畫面用得到的欄位傳給瀏覽器
   const data: BoardData = {
     dates: board.dates,
-    rows: board.rows.map(({ lift, cells }) => ({
-      lift: { id: lift.id, code: lift.code, name: lift.name },
+    rows: board.rows.map(({ lift, site, cells }) => ({
+      lift: { id: lift.id, code: lift.code, name: lift.name, siteId: site.id, siteName: site.name },
       cells: cells.map((c) => ({
         date: c.date,
         state: c.state,
@@ -34,7 +41,16 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
       board={data}
       today={today}
       date={date}
-      available={available.map((l) => ({ id: l.id, code: l.code, name: l.name }))}
+      site={site?.id ?? null}
+      // 停用的廠區不會有未除役的車，篩選只列出使用中的廠區
+      sites={sites.filter((s) => s.status === "active").map((s) => ({ id: s.id, name: s.name }))}
+      available={available.map(({ lift, site }) => ({
+        id: lift.id,
+        code: lift.code,
+        name: lift.name,
+        siteId: site.id,
+        siteName: site.name,
+      }))}
     />
   );
 }

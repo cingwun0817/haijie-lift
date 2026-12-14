@@ -4,10 +4,12 @@ import {
   CheckCircleOutlined,
   DownOutlined,
   EditOutlined,
+  EnvironmentOutlined,
   ExclamationCircleFilled,
   PlusOutlined,
   SearchOutlined,
   StopOutlined,
+  SwapOutlined,
   ToolOutlined,
 } from "@ant-design/icons";
 import {
@@ -23,6 +25,7 @@ import {
   Input,
   Modal,
   Row,
+  Select,
   Table,
   Tag,
   Typography,
@@ -33,9 +36,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { formatDateLabel } from "@/lib/taipei-time";
-import { LIFT_STATUS_LABEL, type Lift, type LiftStatus } from "@/reservation/types";
+import { LIFT_STATUS_LABEL, liftLabel, type Lift, type LiftStatus, type Site } from "@/reservation/types";
 import {
   createLiftAction,
+  moveLiftAction,
   setLiftStatusAction,
   updateLiftAction,
   type CancelledReservationItem,
@@ -49,7 +53,7 @@ const STATUS: Record<LiftStatus, { label: string; color: string; dot: string }> 
 };
 const STATUS_ORDER: LiftStatus[] = ["available", "maintenance", "retired"];
 
-type LiftFormValues = { code: string; name: string; note?: string };
+type LiftFormValues = { siteId?: number; code: string; name: string; note?: string };
 
 /** 管理者可以做的狀態變更：設為維修中、解除維修中、除役 */
 const STATUS_CHANGE: Record<LiftStatus, { verb: string; icon: ReactNode; danger?: boolean; cascades: boolean }> = {
@@ -193,8 +197,13 @@ function StatusDone({
   );
 }
 
-/** 開啟中的對話框：新增，或編輯某一台 */
-type Editing = { mode: "create" } | { mode: "edit"; lift: Lift } | null;
+/** 開啟中的對話框：新增、編輯某一台，或幫某一台換廠區 */
+type Editing = { mode: "create"; siteId?: number } | { mode: "edit"; lift: Lift } | { mode: "move"; lift: Lift } | null;
+
+/** 畫面一律以「廠區＋編號」稱呼自走車 */
+function labelOf(lift: Lift, sites: Map<number, Site>): string {
+  return liftLabel(sites.get(lift.siteId)?.name ?? "", lift.code);
+}
 
 function StatCard({ label, value, dot }: { label: string; value: number; dot?: string }) {
   return (
@@ -210,12 +219,18 @@ function StatCard({ label, value, dot }: { label: string; value: number; dot?: s
   );
 }
 
+function siteOptions(sites: Site[]) {
+  return sites.map((s) => ({ value: s.id, label: s.name }));
+}
+
 function LiftForm({
   editing,
+  sites,
   onCancel,
   onSaved,
 }: {
-  editing: NonNullable<Editing>;
+  editing: { mode: "create"; siteId?: number } | { mode: "edit"; lift: Lift };
+  sites: Site[];
   onCancel: () => void;
   onSaved: () => void;
 }) {
@@ -223,21 +238,30 @@ function LiftForm({
   const [form] = Form.useForm<LiftFormValues>();
   const [pending, startTransition] = useTransition();
   const isEdit = editing.mode === "edit";
+  const activeSites = sites.filter((s) => s.status === "active");
   const initialValues: LiftFormValues = isEdit
-    ? { code: editing.lift.code, name: editing.lift.name, note: editing.lift.note }
-    : { code: "", name: "", note: "" };
+    ? { siteId: editing.lift.siteId, code: editing.lift.code, name: editing.lift.name, note: editing.lift.note }
+    : {
+        // 只有一個廠區時直接選好；正在篩選某個廠區時預設那個廠區
+        siteId: editing.siteId ?? (activeSites.length === 1 ? activeSites[0].id : undefined),
+        code: "",
+        name: "",
+        note: "",
+      };
 
   const submit = (values: LiftFormValues) =>
     startTransition(async () => {
       const input = { name: values.name, note: values.note ?? "" };
       const result: LiftActionResult = isEdit
         ? await updateLiftAction(editing.lift.id, input)
-        : await createLiftAction({ ...input, code: values.code });
+        : await createLiftAction({ ...input, siteId: values.siteId ?? 0, code: values.code });
 
       if (!result.ok) {
-        // 編號重複的原因顯示在編號欄位下方；其他錯誤用提示訊息
+        // 編號重複、廠區的問題顯示在欄位下方；其他錯誤用提示訊息
         if (result.error.code === "lift_code_taken") {
           form.setFields([{ name: "code", errors: [result.error.message] }]);
+        } else if (result.error.code === "site_disabled" || result.error.code === "site_not_found") {
+          form.setFields([{ name: "siteId", errors: [result.error.message] }]);
         } else {
           message.error(result.error.message);
         }
@@ -257,9 +281,23 @@ function LiftForm({
       style={{ marginTop: 20 }}
     >
       <Form.Item
+        name="siteId"
+        label="所屬廠區"
+        extra={isEdit ? "要換廠區，請用列表上的「換廠區」" : undefined}
+        rules={[{ required: true, message: "請選擇廠區" }]}
+      >
+        <Select
+          placeholder="選擇廠區"
+          // 編輯時顯示目前的廠區（可能已停用），新增時只能選使用中的廠區
+          options={siteOptions(isEdit ? sites : activeSites)}
+          disabled={isEdit}
+          showSearch={{ optionFilterProp: "label" }}
+        />
+      </Form.Item>
+      <Form.Item
         name="code"
         label="編號"
-        extra={isEdit ? "編號建立後不能修改" : undefined}
+        extra={isEdit ? "編號建立後不能修改" : "同一廠區內不能重複"}
         rules={[{ required: true, whitespace: true, message: "請輸入編號" }]}
       >
         <Input maxLength={64} placeholder="例如 A-01" disabled={isEdit} />
@@ -284,7 +322,78 @@ function LiftForm({
   );
 }
 
-export function LiftsTable({ lifts, upcoming }: { lifts: Lift[]; upcoming: Record<number, number> }) {
+function MoveForm({
+  lift,
+  sites,
+  label,
+  onCancel,
+  onSaved,
+}: {
+  lift: Lift;
+  sites: Site[];
+  label: string;
+  onCancel: () => void;
+  onSaved: () => void;
+}) {
+  const { message } = App.useApp();
+  const [form] = Form.useForm<{ siteId?: number }>();
+  const [pending, startTransition] = useTransition();
+  const targets = sites.filter((s) => s.status === "active" && s.id !== lift.siteId);
+
+  const submit = ({ siteId }: { siteId?: number }) =>
+    startTransition(async () => {
+      if (!siteId) return;
+      const result = await moveLiftAction(lift.id, siteId);
+      if (!result.ok) {
+        // 換廠區被擋下的原因（之後還有預約、編號重複等）顯示在欄位下方
+        form.setFields([{ name: "siteId", errors: [result.error.message] }]);
+        return;
+      }
+      message.success(`已把 ${label} 換到${sites.find((s) => s.id === siteId)?.name ?? "新的廠區"}`);
+      onSaved();
+    });
+
+  return (
+    <Form form={form} layout="vertical" onFinish={submit} disabled={pending} style={{ marginTop: 20 }}>
+      <Alert
+        type="info"
+        showIcon
+        style={{ marginBottom: 20 }}
+        title="這台車之後還有有效預約時不能換廠區；過去的預約仍然算在原本的廠區。"
+      />
+      {targets.length === 0 ? (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="沒有其他使用中的廠區可以換">
+          <Link href="/admin/sites">
+            <Button>前往廠區管理</Button>
+          </Link>
+        </Empty>
+      ) : (
+        <Form.Item name="siteId" label="換到哪個廠區" rules={[{ required: true, message: "請選擇廠區" }]}>
+          <Select placeholder="選擇廠區" options={siteOptions(targets)} showSearch={{ optionFilterProp: "label" }} />
+        </Form.Item>
+      )}
+      <Flex justify="flex-end" gap={8}>
+        <Button onClick={onCancel}>取消</Button>
+        <Button type="primary" htmlType="submit" loading={pending} disabled={targets.length === 0}>
+          換廠區
+        </Button>
+      </Flex>
+    </Form>
+  );
+}
+
+export function LiftsTable({
+  lifts,
+  sites,
+  upcoming,
+}: {
+  lifts: Lift[];
+  sites: Site[];
+  upcoming: Record<number, number>;
+}) {
+  const sitesById = useMemo(() => new Map(sites.map((s) => [s.id, s])), [sites]);
+  const siteOrder = useMemo(() => new Map(sites.map((s, i) => [s.id, i])), [sites]);
+  const [siteFilter, setSiteFilter] = useState<number | "all">("all");
   const { message } = App.useApp();
   const router = useRouter();
   const [statusDialog, setStatusDialog] = useState<StatusDialog | null>(null);
@@ -300,7 +409,7 @@ export function LiftsTable({ lifts, upcoming }: { lifts: Lift[]; upcoming: Recor
   const statusDone = (dialog: StatusDialog, cancelled: CancelledReservationItem[], notifyFailed: number) => {
     router.refresh();
     if (cancelled.length === 0) {
-      message.success(`${dialog.lift.code} 已${STATUS_CHANGE[dialog.to].verb}`);
+      message.success(`${labelOf(dialog.lift, sitesById)} 已${STATUS_CHANGE[dialog.to].verb}`);
       setStatusOpen(false);
       return;
     }
@@ -318,26 +427,44 @@ export function LiftsTable({ lifts, upcoming }: { lifts: Lift[]; upcoming: Recor
     return c;
   }, [lifts]);
 
+  // 依廠區名稱、再依編號排列；可以篩選廠區和搜尋
   const visible = useMemo(() => {
     const k = keyword.trim().toLowerCase();
-    if (!k) return lifts;
-    return lifts.filter((l) => [l.code, l.name, l.note].some((v) => v.toLowerCase().includes(k)));
-  }, [lifts, keyword]);
+    return lifts
+      .filter((l) => siteFilter === "all" || l.siteId === siteFilter)
+      .filter((l) => !k || [labelOf(l, sitesById), l.name, l.note].some((v) => v.toLowerCase().includes(k)))
+      .sort((a, b) => (siteOrder.get(a.siteId) ?? 0) - (siteOrder.get(b.siteId) ?? 0));
+  }, [lifts, keyword, siteFilter, sitesById, siteOrder]);
 
   const openDialog = (next: NonNullable<Editing>) => {
     setEditing(next);
     setOpenCount((n) => n + 1);
     setDialogOpen(true);
   };
+  const hasActiveSite = sites.some((s) => s.status === "active");
+  // 正在篩選某個使用中的廠區時，新增的車預設放在那個廠區
+  const openCreate = () =>
+    openDialog({
+      mode: "create",
+      siteId: siteFilter !== "all" && sitesById.get(siteFilter)?.status === "active" ? siteFilter : undefined,
+    });
+  const saved = () => {
+    setDialogOpen(false);
+    router.refresh();
+  };
 
   const columns: TableColumnsType<Lift> = [
     {
-      title: "編號",
-      dataIndex: "code",
-      width: 200,
+      title: "廠區＋編號",
+      key: "label",
+      width: 220,
       ellipsis: true,
-      sorter: (a, b) => a.code.localeCompare(b.code),
-      render: (code: string) => <Typography.Text strong>{code}</Typography.Text>,
+      render: (_, lift) => (
+        <span>
+          <Typography.Text type="secondary">{sitesById.get(lift.siteId)?.name}</Typography.Text>{" "}
+          <Typography.Text strong>{lift.code}</Typography.Text>
+        </span>
+      ),
     },
     { title: "名稱或描述", dataIndex: "name", width: 240, ellipsis: true },
     {
@@ -361,7 +488,8 @@ export function LiftsTable({ lifts, upcoming }: { lifts: Lift[]; upcoming: Recor
     {
       title: "",
       key: "actions",
-      width: 176,
+      width: 270,
+      fixed: "right",
       align: "right",
       render: (_, lift) => {
         const items: MenuProps["items"] = NEXT_STATUSES[lift.status].map((to) => ({
@@ -375,13 +503,16 @@ export function LiftsTable({ lifts, upcoming }: { lifts: Lift[]; upcoming: Recor
             <Button type="text" size="small" icon={<EditOutlined />} onClick={() => openDialog({ mode: "edit", lift })}>
               編輯
             </Button>
+            <Button type="text" size="small" icon={<SwapOutlined />} onClick={() => openDialog({ mode: "move", lift })}>
+              換廠區
+            </Button>
             {items.length > 0 && (
               <Dropdown
                 trigger={["click"]}
                 placement="bottomRight"
                 menu={{ items, onClick: ({ key }) => openStatus(lift, key as LiftStatus) }}
               >
-                <Button type="text" size="small" aria-label={`變更 ${lift.code} 的狀態`}>
+                <Button type="text" size="small" aria-label={`變更 ${labelOf(lift, sitesById)} 的狀態`}>
                   狀態 <DownOutlined style={{ fontSize: 10 }} />
                 </Button>
               </Dropdown>
@@ -399,12 +530,30 @@ export function LiftsTable({ lifts, upcoming }: { lifts: Lift[]; upcoming: Recor
           <Typography.Title level={3} style={{ margin: 0 }}>
             自走車
           </Typography.Title>
-          <Typography.Text type="secondary">管理所有自走車的編號、名稱與狀態</Typography.Text>
+          <Typography.Text type="secondary">管理所有自走車的廠區、編號、名稱與狀態</Typography.Text>
         </div>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => openDialog({ mode: "create" })}>
-          新增自走車
-        </Button>
+        {hasActiveSite && (
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => openCreate()}>
+            新增自走車
+          </Button>
+        )}
       </Flex>
+
+      {!hasActiveSite && (
+        <Alert
+          type="info"
+          showIcon
+          icon={<EnvironmentOutlined />}
+          title="新增自走車前，要先建立廠區"
+          action={
+            <Link href="/admin/sites">
+              <Button type="primary" size="small">
+                前往廠區管理
+              </Button>
+            </Link>
+          }
+        />
+      )}
 
       <Row gutter={[16, 16]}>
         <Col xs={12} md={6}>
@@ -418,11 +567,18 @@ export function LiftsTable({ lifts, upcoming }: { lifts: Lift[]; upcoming: Recor
       </Row>
 
       <Card variant="borderless" styles={{ body: { padding: 0 } }}>
-        <Flex style={{ padding: 16 }}>
+        <Flex wrap gap={12} style={{ padding: 16 }}>
+          <Select<number | "all">
+            aria-label="篩選廠區"
+            value={siteFilter}
+            onChange={setSiteFilter}
+            options={[{ value: "all", label: "全部廠區" }, ...siteOptions(sites)]}
+            style={{ width: 180 }}
+          />
           <Input
             allowClear
             prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
-            placeholder="搜尋編號、名稱或備註"
+            placeholder="搜尋廠區、編號、名稱或備註"
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
             style={{ maxWidth: 320 }}
@@ -433,15 +589,15 @@ export function LiftsTable({ lifts, upcoming }: { lifts: Lift[]; upcoming: Recor
           columns={columns}
           dataSource={visible}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
-          scroll={{ x: 840 }}
+          scroll={{ x: 1000 }}
           locale={{
             emptyText: (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description={lifts.length === 0 ? "還沒有自走車" : "找不到符合的自走車"}
               >
-                {lifts.length === 0 && (
-                  <Button type="primary" icon={<PlusOutlined />} onClick={() => openDialog({ mode: "create" })}>
+                {lifts.length === 0 && hasActiveSite && (
+                  <Button type="primary" icon={<PlusOutlined />} onClick={() => openCreate()}>
                     新增第一台自走車
                   </Button>
                 )}
@@ -452,23 +608,38 @@ export function LiftsTable({ lifts, upcoming }: { lifts: Lift[]; upcoming: Recor
       </Card>
 
       <Modal
-        title={editing?.mode === "edit" ? `編輯自走車 ${editing.lift.code}` : "新增自走車"}
+        title={
+          editing?.mode === "edit"
+            ? `編輯自走車 ${labelOf(editing.lift, sitesById)}`
+            : editing?.mode === "move"
+              ? `換廠區：${labelOf(editing.lift, sitesById)}`
+              : "新增自走車"
+        }
         open={dialogOpen}
         onCancel={() => setDialogOpen(false)}
         footer={null}
         destroyOnHidden
       >
         {/* 每次開啟都重新掛載表單，不殘留上次取消時的輸入和錯誤 */}
-        {editing && (
-          <LiftForm
+        {editing?.mode === "move" ? (
+          <MoveForm
             key={openCount}
-            editing={editing}
+            lift={editing.lift}
+            sites={sites}
+            label={labelOf(editing.lift, sitesById)}
             onCancel={() => setDialogOpen(false)}
-            onSaved={() => {
-              setDialogOpen(false);
-              router.refresh();
-            }}
+            onSaved={saved}
           />
+        ) : (
+          editing && (
+            <LiftForm
+              key={openCount}
+              editing={editing}
+              sites={sites}
+              onCancel={() => setDialogOpen(false)}
+              onSaved={saved}
+            />
+          )
         )}
       </Modal>
 
@@ -476,8 +647,8 @@ export function LiftsTable({ lifts, upcoming }: { lifts: Lift[]; upcoming: Recor
         title={
           statusDialog &&
           (statusDialog.step === "confirm"
-            ? `${STATUS_CHANGE[statusDialog.to].verb}：${statusDialog.lift.code}`
-            : `${statusDialog.lift.code} 已${STATUS_CHANGE[statusDialog.to].verb}`)
+            ? `${STATUS_CHANGE[statusDialog.to].verb}：${labelOf(statusDialog.lift, sitesById)}`
+            : `${labelOf(statusDialog.lift, sitesById)} 已${STATUS_CHANGE[statusDialog.to].verb}`)
         }
         open={statusOpen}
         onCancel={() => setStatusOpen(false)}

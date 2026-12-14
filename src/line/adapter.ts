@@ -1,6 +1,6 @@
 import { formatDateLabel } from "@/lib/taipei-time";
 import { checkUserReservableDate, missingProfileField, reservationWindow, type ReservationRules } from "@/reservation/rules";
-import { isTrade, TRADE_LABEL, TRADES, type Notification, type RegistrationDraft, type Trade, type User } from "@/reservation/types";
+import { isTrade, liftLabel, TRADE_LABEL, TRADES, type LiftDay, type Notification, type RegistrationDraft, type Site, type Trade, type User } from "@/reservation/types";
 import type { LineClient, LineMessage, PostbackAction } from "./client";
 import type { MessageEvent, PostbackEvent, WebhookBody, WebhookEvent } from "./events";
 import { replies } from "./replies";
@@ -23,7 +23,8 @@ export function menuPostbackData(action: MenuAction): string {
   return new URLSearchParams({ action }).toString();
 }
 
-/** 車況卡片上「預約」按鈕、我的預約卡片上「取消」按鈕、選工種按鈕的 postback data */
+/** 選廠區的按鈕、車況卡片上「預約」按鈕、我的預約卡片上「取消」按鈕、選工種按鈕的 postback data */
+const SITE_ACTION = "site";
 const BOOK_ACTION = "book";
 const CANCEL_ACTION = "cancel";
 const TRADE_ACTION = "trade";
@@ -48,12 +49,22 @@ function textOf(event: MessageEvent): string | null {
   return event.message.type === "text" && "text" in event.message ? event.message.text : null;
 }
 
-function cancelAction(reservationId: number, liftCode: string, date: string): PostbackAction {
+function cancelAction(reservationId: number, label: string, date: string): PostbackAction {
   return {
     type: "postback",
     label: "取消",
     data: new URLSearchParams({ action: CANCEL_ACTION, reservation: String(reservationId) }).toString(),
-    displayText: `取消 ${liftCode} · ${formatDateLabel(date)}`,
+    displayText: `取消 ${label} · ${formatDateLabel(date)}`,
+  };
+}
+
+/** 選好日期後，選廠區的按鈕；按鈕文字由 replies 決定 */
+function siteAction(site: Site, date: string, label: string): PostbackAction {
+  return {
+    type: "postback",
+    label,
+    data: new URLSearchParams({ action: SITE_ACTION, site: String(site.id), date }).toString(),
+    displayText: `${site.name} · ${formatDateLabel(date)}`,
   };
 }
 
@@ -63,13 +74,24 @@ function idParam(params: URLSearchParams, name: string): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
-function bookAction(liftId: number, liftCode: string, date: string): PostbackAction {
+function bookAction(liftId: number, label: string, date: string): PostbackAction {
   return {
     type: "postback",
     label: "預約",
     data: new URLSearchParams({ action: BOOK_ACTION, lift: String(liftId), date }).toString(),
-    displayText: `預約 ${liftCode} · ${formatDateLabel(date)}`,
+    displayText: `預約 ${label} · ${formatDateLabel(date)}`,
   };
+}
+
+/** 依廠區分組；保留車況的順序（依廠區名稱、再依編號） */
+function groupBySite(days: LiftDay[]): { site: Site; days: LiftDay[] }[] {
+  const groups = new Map<number, { site: Site; days: LiftDay[] }>();
+  for (const day of days) {
+    const group = groups.get(day.site.id) ?? { site: day.site, days: [] };
+    group.days.push(day);
+    groups.set(day.site.id, group);
+  }
+  return [...groups.values()];
 }
 
 function notificationMessages(notification: Notification): LineMessage[] {
@@ -183,21 +205,43 @@ export function createLineAdapter({ rules, client, channelSecret, now }: LineAda
     return [replies.useMenu()];
   }
 
+  /** 選的日期不能預約時（例如隔天才按舊的日期選擇器）：說明原因，再給一個新的日期選擇器 */
+  function checkDate(date: string): LineMessage[] | null {
+    const at = now();
+    const badDate = checkUserReservableDate(at, date);
+    if (!badDate) return null;
+    return replies.dateOutOfRange(badDate.message, reservationWindow(at), menuPostbackData(MENU_ACTIONS.reserve));
+  }
+
   /**
    * 「預約自走車」：圖文選單是固定的，無法每天更新日期選擇器的範圍，
-   * 所以先回覆一個範圍在當下算好的日期選擇器；選好日期後（params.date）再回覆車況卡片。
+   * 所以先回覆一個範圍在當下算好的日期選擇器；選好日期後（params.date）再請他選廠區。
    */
-  async function onReserve(user: User, date: string | undefined): Promise<LineMessage[]> {
-    const at = now();
-    const range = reservationWindow(at);
-    const pickerData = menuPostbackData(MENU_ACTIONS.reserve);
-    if (!date) return [replies.pickDate(range, pickerData)];
-    // 例如隔天才按舊的日期選擇器：說明原因，再給一個新的
-    const badDate = checkUserReservableDate(at, date);
-    if (badDate) return replies.dateOutOfRange(badDate.message, range, pickerData);
-    const days = await rules.queries.dayStatus(date);
-    if (days.length === 0) return [replies.noLifts()];
-    return replies.dayCards(date, days, user.id, (lift) => bookAction(lift.id, lift.code, date));
+  async function onReserve(date: string | undefined): Promise<LineMessage[]> {
+    if (!date) return [replies.pickDate(reservationWindow(now()), menuPostbackData(MENU_ACTIONS.reserve))];
+    const bad = checkDate(date);
+    if (bad) return bad;
+    // 只列出有未除役自走車的廠區
+    const groups = groupBySite(await rules.queries.dayStatus(date));
+    if (groups.length === 0) return [replies.noLifts()];
+    return [
+      replies.pickSite(
+        date,
+        groups.map(({ site, days }) => ({ site, free: days.filter((d) => d.state === "available").length })),
+        (site, label) => siteAction(site, date, label),
+      ),
+    ];
+  }
+
+  /** 選好廠區：回覆那天這個廠區每台未除役自走車的車況卡片 */
+  async function onPickSite(user: User, params: URLSearchParams): Promise<LineMessage[]> {
+    const date = params.get("date") ?? "";
+    const bad = checkDate(date);
+    if (bad) return bad;
+    const siteId = idParam(params, "site");
+    const days = siteId === null ? [] : await rules.queries.dayStatus(date, { siteId });
+    if (days.length === 0) return [replies.noLiftsAtSite()];
+    return replies.dayCards(date, days, user.id, (day) => bookAction(day.lift.id, liftLabel(day.site.name, day.lift.code), date));
   }
 
   /** 以這位使用者為操作者、現在時間的指令情境 */
@@ -211,14 +255,16 @@ export function createLineAdapter({ rules, client, channelSecret, now }: LineAda
     if (liftId === null) return [replies.reserveFailed("找不到這台自走車")];
     const result = await rules.commands.reserve(asUser(user), { liftId, date });
     if (!result.ok) return [replies.reserveFailed(result.error.message)];
-    const lift = await rules.queries.findLift(liftId);
-    return lift ? [replies.reserved(date, lift)] : [];
+    const [lift, site] = await Promise.all([rules.queries.findLift(liftId), rules.queries.findSite(result.value.siteId)]);
+    return lift && site ? [replies.reserved(date, lift, site)] : [];
   }
 
   async function onMyReservations(user: User): Promise<LineMessage[]> {
     const items = await rules.queries.myReservations(user.id, now());
     if (items.length === 0) return [replies.noReservations()];
-    return replies.myReservations(items, (r, lift) => cancelAction(r.id, lift.code, r.date));
+    return replies.myReservations(items, (item) =>
+      cancelAction(item.reservation.id, liftLabel(item.site.name, item.lift.code), item.reservation.date),
+    );
   }
 
   async function onCancel(user: User, params: URLSearchParams): Promise<LineMessage[]> {
@@ -226,8 +272,11 @@ export function createLineAdapter({ rules, client, channelSecret, now }: LineAda
     if (reservationId === null) return [replies.cancelFailed("找不到這筆預約")];
     const result = await rules.commands.cancelReservation(asUser(user), reservationId);
     if (!result.ok) return [replies.cancelFailed(result.error.message)];
-    const lift = await rules.queries.findLift(result.value.liftId);
-    return lift ? [replies.cancelled(result.value, lift)] : [];
+    const [lift, site] = await Promise.all([
+      rules.queries.findLift(result.value.liftId),
+      rules.queries.findSite(result.value.siteId),
+    ]);
+    return lift && site ? [replies.cancelled(result.value, lift, site)] : [];
   }
 
   async function onPostback(event: PostbackEvent, lineUserId: string, user: User | null): Promise<LineMessage[]> {
@@ -251,7 +300,9 @@ export function createLineAdapter({ rules, client, channelSecret, now }: LineAda
     if (user.status === "pending") return [replies.notActivated()];
     switch (action) {
       case MENU_ACTIONS.reserve:
-        return onReserve(user, event.postback.params?.date);
+        return onReserve(event.postback.params?.date);
+      case SITE_ACTION:
+        return onPickSite(user, params);
       case BOOK_ACTION:
         return onBook(user, params);
       case MENU_ACTIONS.myReservations:

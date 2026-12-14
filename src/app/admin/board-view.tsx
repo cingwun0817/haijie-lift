@@ -1,15 +1,29 @@
 "use client";
 
-import { CalendarOutlined, CarOutlined, ToolOutlined } from "@ant-design/icons";
-import { Button, Card, DatePicker, Empty, Flex, Table, Tag, Tooltip, Typography, theme, type TableColumnsType } from "antd";
+import { CalendarOutlined, CarOutlined, EnvironmentOutlined, ToolOutlined } from "@ant-design/icons";
+import {
+  Button,
+  Card,
+  DatePicker,
+  Empty,
+  Flex,
+  Select,
+  Table,
+  Tag,
+  Tooltip,
+  Typography,
+  theme,
+  type TableColumnsType,
+} from "antd";
 import dayjs from "dayjs";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTransition } from "react";
 import { formatDateLabel, formatMonthDay, weekdayOf } from "@/lib/taipei-time";
-import { LIFT_STATUS_LABEL, type LiftDayState } from "@/reservation/types";
+import { LIFT_STATUS_LABEL, liftLabel, type LiftDayState } from "@/reservation/types";
 
-type LiftSummary = { id: number; code: string; name: string };
+type LiftSummary = { id: number; code: string; name: string; siteId: number; siteName: string };
+type SiteSummary = { id: number; name: string };
 type Cell = {
   date: string;
   state: LiftDayState;
@@ -21,6 +35,40 @@ type Cell = {
 type Row = { lift: LiftSummary; cells: Cell[] };
 
 export type BoardData = { dates: string[]; rows: Row[] };
+
+/** 表格的一列：廠區的分組標題，或一台自走車 */
+type TableRow = { kind: "site"; key: string; siteName: string; count: number } | ({ kind: "lift"; key: string } & Row);
+
+/** rows 已經依廠區排序；在每個廠區前面插入分組標題 */
+function withSiteHeaders(rows: Row[]): TableRow[] {
+  const result: TableRow[] = [];
+  let header: Extract<TableRow, { kind: "site" }> | null = null;
+  for (const row of rows) {
+    if (!header || header.key !== `site-${row.lift.siteId}`) {
+      header = { kind: "site", key: `site-${row.lift.siteId}`, siteName: row.lift.siteName, count: 0 };
+      result.push(header);
+    }
+    header.count++;
+    result.push({ kind: "lift", key: `lift-${row.lift.id}`, ...row });
+  }
+  return result;
+}
+
+/** 改變網址上的篩選條件（日期、廠區）；值和預設值相同時從網址拿掉 */
+function useFilterNavigation() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const [pending, startTransition] = useTransition();
+  const go = (key: "date" | "site", value: string | null) => {
+    const params = new URLSearchParams(searchParams.toString());
+    if (value === null) params.delete(key);
+    else params.set(key, value);
+    const query = params.toString();
+    startTransition(() => router.push(query ? `${pathname}?${query}` : pathname, { scroll: false }));
+  };
+  return { go, pending };
+}
 
 function CellView({ cell }: { cell: Cell }) {
   if (cell.state === "maintenance") {
@@ -57,11 +105,9 @@ function CellView({ cell }: { cell: Cell }) {
 }
 
 function AvailableLifts({ date, today, lifts }: { date: string; today: string; lifts: LiftSummary[] }) {
-  const router = useRouter();
-  const pathname = usePathname();
-  const [pending, startTransition] = useTransition();
-  const go = (next: string) =>
-    startTransition(() => router.push(next === today ? pathname : `${pathname}?date=${next}`, { scroll: false }));
+  const nav = useFilterNavigation();
+  const pending = nav.pending;
+  const go = (next: string) => nav.go("date", next === today ? null : next);
 
   return (
     <Card
@@ -107,7 +153,7 @@ function AvailableLifts({ date, today, lifts }: { date: string; today: string; l
                   style={{ marginInlineEnd: 0, padding: "4px 10px", fontSize: 14, borderRadius: 999 }}
                 >
                   <Typography.Text strong style={{ color: "inherit" }}>
-                    {l.code}
+                    {liftLabel(l.siteName, l.code)}
                   </Typography.Text>
                   <span style={{ marginLeft: 6, opacity: 0.8 }}>{l.name}</span>
                 </Tag>
@@ -120,10 +166,27 @@ function AvailableLifts({ date, today, lifts }: { date: string; today: string; l
   );
 }
 
+function SiteFilter({ site, sites }: { site: number | null; sites: SiteSummary[] }) {
+  const { go, pending } = useFilterNavigation();
+  return (
+    <Select<number | "all">
+      aria-label="篩選廠區"
+      value={site ?? "all"}
+      onChange={(v) => go("site", v === "all" ? null : String(v))}
+      loading={pending}
+      prefix={<EnvironmentOutlined style={{ color: "#94a3b8" }} />}
+      options={[{ value: "all", label: "全部廠區" }, ...sites.map((s) => ({ value: s.id, label: s.name }))]}
+      style={{ width: 200 }}
+    />
+  );
+}
+
 export function BoardView({
   board,
   today,
   date,
+  site,
+  sites,
   available,
 }: {
   board: BoardData;
@@ -131,27 +194,43 @@ export function BoardView({
   today: string;
   /** 「可預約的自走車」篩選的日期 */
   date: string;
+  /** 篩選的廠區；null 是全部 */
+  site: number | null;
+  /** 可以篩選的廠區 */
+  sites: SiteSummary[];
   available: LiftSummary[];
 }) {
   const { token } = theme.useToken();
   const reservedToday = board.rows.filter((r) => r.cells[0]?.state === "reserved").length;
+  const rows = withSiteHeaders(board.rows);
+  const groupStyle = { background: token.colorFillQuaternary, paddingBlock: 6 };
 
-  const columns: TableColumnsType<Row> = [
+  const columns: TableColumnsType<TableRow> = [
     {
       title: "自走車",
       key: "lift",
       fixed: "left",
       width: 150,
-      render: (_, { lift }) => (
-        <Flex vertical style={{ lineHeight: 1.3, minWidth: 0 }}>
-          <Typography.Text strong ellipsis>
-            {lift.code}
-          </Typography.Text>
-          <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
-            {lift.name}
-          </Typography.Text>
-        </Flex>
-      ),
+      onCell: (row) => (row.kind === "site" ? { style: groupStyle } : {}),
+      render: (_, row) =>
+        row.kind === "site" ? (
+          <Flex align="center" gap={6} style={{ whiteSpace: "nowrap" }}>
+            <EnvironmentOutlined style={{ color: token.colorPrimary }} />
+            <Typography.Text strong>{row.siteName}</Typography.Text>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {row.count} 台
+            </Typography.Text>
+          </Flex>
+        ) : (
+          <Flex vertical style={{ lineHeight: 1.3, minWidth: 0 }}>
+            <Typography.Text strong ellipsis>
+              {liftLabel(row.lift.siteName, row.lift.code)}
+            </Typography.Text>
+            <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
+              {row.lift.name}
+            </Typography.Text>
+          </Flex>
+        ),
     },
     ...board.dates.map((d, i) => {
       const md = formatMonthDay(d);
@@ -171,22 +250,27 @@ export function BoardView({
         width: 96,
         align: "center" as const,
         onHeaderCell: () => ({ style: isToday ? { background: token.colorPrimaryBg } : {} }),
-        onCell: () => ({ style: isToday ? { background: "#f5f8ff" } : {} }),
-        render: (_: unknown, row: Row) => <CellView cell={row.cells[i]} />,
+        onCell: (row: TableRow) => ({
+          style: row.kind === "site" ? groupStyle : isToday ? { background: "#f5f8ff" } : {},
+        }),
+        render: (_: unknown, row: TableRow) => (row.kind === "lift" ? <CellView cell={row.cells[i]} /> : null),
       };
     }),
   ];
 
   return (
     <Flex vertical gap={20}>
-      <div>
-        <Typography.Title level={3} style={{ margin: 0 }}>
-          車況表
-        </Typography.Title>
-        <Typography.Text type="secondary">
-          今天起 {board.dates.length - 1} 天每台自走車的預約狀況 · 今天已預約 {reservedToday} / {board.rows.length} 台
-        </Typography.Text>
-      </div>
+      <Flex align="flex-end" justify="space-between" wrap gap={16}>
+        <div>
+          <Typography.Title level={3} style={{ margin: 0 }}>
+            車況表
+          </Typography.Title>
+          <Typography.Text type="secondary">
+            今天起 {board.dates.length - 1} 天每台自走車的預約狀況 · 今天已預約 {reservedToday} / {board.rows.length} 台
+          </Typography.Text>
+        </div>
+        <SiteFilter site={site} sites={sites} />
+      </Flex>
 
       <AvailableLifts date={date} today={today} lifts={available} />
 
@@ -220,17 +304,20 @@ export function BoardView({
             {LIFT_STATUS_LABEL.available}
           </Flex>
         </Flex>
-        <Table<Row>
-          rowKey={(r) => r.lift.id}
+        <Table<TableRow>
+          rowKey="key"
           columns={columns}
-          dataSource={board.rows}
+          dataSource={rows}
           pagination={false}
           size="middle"
           bordered={false}
           scroll={{ x: 150 + 96 * board.dates.length }}
           locale={{
             emptyText: (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="還沒有自走車">
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={site === null ? "還沒有自走車" : "這個廠區還沒有自走車"}
+              >
                 <Link href="/admin/lifts">
                   <Button type="primary">前往新增自走車</Button>
                 </Link>

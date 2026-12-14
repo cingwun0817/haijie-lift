@@ -1,5 +1,6 @@
 import { requireManager } from "@/auth/session";
 import { devModeEnabled } from "@/line/dev-mode";
+import { can } from "@/reservation/permissions";
 import { app } from "@/server/app";
 import { AdminShell } from "./admin-shell";
 
@@ -16,6 +17,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       isDev={process.env.NODE_ENV !== "production"}
       devMode={devModeEnabled()}
       pendingUsers={counts.pending}
+      canManageSites={can(viewer.operator, "sites.manage")}
     >
       {children}
     </AdminShell>

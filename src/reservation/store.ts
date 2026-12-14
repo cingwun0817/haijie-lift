@@ -1,7 +1,25 @@
-import type { Actor, ActorRole, AuditAction, AuditEntry, AuditTarget, Channel, DateRange, Lift, LiftStatus, RegistrationDraft, Reservation, User } from "./types";
+import type {
+  Actor,
+  ActorRole,
+  AuditAction,
+  AuditEntry,
+  AuditTarget,
+  Channel,
+  DateRange,
+  Lift,
+  LiftStatus,
+  RegistrationDraft,
+  Reservation,
+  Site,
+  SiteStatus,
+  User,
+} from "./types";
 
-export type NewLift = { code: string; name: string; note: string; status: LiftStatus };
-export type LiftPatch = Partial<Pick<Lift, "name" | "note" | "status">>;
+export type NewSite = { name: string; status: SiteStatus };
+export type SitePatch = Partial<Pick<Site, "name" | "status">>;
+
+export type NewLift = { siteId: number; code: string; name: string; note: string; status: LiftStatus };
+export type LiftPatch = Partial<Pick<Lift, "siteId" | "name" | "note" | "status">>;
 
 /** 電話和工種沒有給時存成 null */
 export type NewUser = Omit<User, "id" | "phone" | "trade"> & Partial<Pick<User, "phone" | "trade">>;
@@ -22,10 +40,10 @@ export type NewAuditEntry = {
 export type Admin = { id: number; username: string; passwordHash: string };
 
 /**
- * 違反的唯一性約束：自走車編號、LINE user ID、管理者帳號，
+ * 違反的唯一性約束：廠區名稱（siteName）、同一廠區內的自走車編號（code）、LINE user ID、管理者帳號，
  * 以及有效預約的「同一台自走車同一天」（liftDate）和「同一位使用者同一天」（userDate）。
  */
-export type UniqueField = "code" | "lineUserId" | "username" | "liftDate" | "userDate";
+export type UniqueField = "siteName" | "code" | "lineUserId" | "username" | "liftDate" | "userDate";
 
 /** 違反唯一性約束（例如自走車編號重複）時，儲存實作丟出這個錯誤。 */
 export class UniqueViolationError extends Error {
@@ -43,10 +61,21 @@ export interface Store {
   /** 在同一個交易中執行；fn 丟出錯誤時，fn 內的寫入全部撤回。 */
   transaction<T>(fn: (tx: Store) => Promise<T>): Promise<T>;
 
+  sites: {
+    /** 名稱重複時丟出 UniqueViolationError("siteName") */
+    insert(site: NewSite): Promise<Site>;
+    /** 找不到時回傳 null；名稱重複時丟出 UniqueViolationError("siteName") */
+    update(id: number, patch: SitePatch): Promise<Site | null>;
+    findById(id: number): Promise<Site | null>;
+    findByName(name: string): Promise<Site | null>;
+    /** 依名稱排序 */
+    list(): Promise<Site[]>;
+  };
+
   lifts: {
-    /** 編號重複時丟出 UniqueViolationError("code") */
+    /** 同一廠區內編號重複時丟出 UniqueViolationError("code") */
     insert(lift: NewLift): Promise<Lift>;
-    /** 找不到時回傳 null */
+    /** 找不到時回傳 null；換廠區後和新廠區的編號重複時丟出 UniqueViolationError("code") */
     update(id: number, patch: LiftPatch): Promise<Lift | null>;
     findById(id: number): Promise<Lift | null>;
     /**
@@ -54,8 +83,9 @@ export interface Store {
      * 用來讓「改狀態並連帶取消預約」和「預約這台車」不會交錯。找不到時回傳 null。
      */
     lock(id: number): Promise<Lift | null>;
-    findByCode(code: string): Promise<Lift | null>;
-    /** 依編號排序 */
+    /** 某個廠區內編號相同的自走車 */
+    findByCode(siteId: number, code: string): Promise<Lift | null>;
+    /** 依編號、再依 id 排序 */
     list(): Promise<Lift[]>;
   };
 

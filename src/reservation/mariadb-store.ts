@@ -1,5 +1,13 @@
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
-import { UniqueViolationError, type Admin, type LiftPatch, type Store, type UniqueField, type UserPatch } from "./store";
+import {
+  UniqueViolationError,
+  type Admin,
+  type LiftPatch,
+  type SitePatch,
+  type Store,
+  type UniqueField,
+  type UserPatch,
+} from "./store";
 import type {
   Actor,
   ActorRole,
@@ -14,13 +22,16 @@ import type {
   ReservationStatus,
   Role,
   Trade,
+  Site,
+  SiteStatus,
   User,
   UserStatus,
 } from "./types";
 
 type Db = Pool | PoolConnection;
 
-type LiftRow = RowDataPacket & { id: number; code: string; name: string; note: string; status: LiftStatus };
+type SiteRow = RowDataPacket & { id: number; name: string; status: SiteStatus };
+type LiftRow = RowDataPacket & { id: number; site_id: number; code: string; name: string; note: string; status: LiftStatus };
 type UserRow = RowDataPacket & {
   id: number;
   line_user_id: string;
@@ -42,6 +53,7 @@ type ReservationRow = RowDataPacket & {
   id: number;
   date: string;
   lift_id: number;
+  site_id: number;
   user_id: number;
   status: ReservationStatus;
   created_at: Date;
@@ -65,11 +77,12 @@ type AuditRow = RowDataPacket & {
   summary: string | Record<string, unknown>;
 };
 
-const LIFT_COLUMNS = "id, code, name, note, status";
+const SITE_COLUMNS = "id, name, status";
+const LIFT_COLUMNS = "id, site_id, code, name, note, status";
 const USER_COLUMNS = "id, line_user_id, name, phone, trade, status, role, note, created_at";
 // DATE 欄位以字串讀回，不經過 JavaScript 的 Date（會受時區影響）
 const RESERVATION_COLUMNS =
-  "id, DATE_FORMAT(date, '%Y-%m-%d') AS date, lift_id, user_id, status, created_at, created_by_type, created_by_id, " +
+  "id, DATE_FORMAT(date, '%Y-%m-%d') AS date, lift_id, site_id, user_id, status, created_at, created_by_type, created_by_id, " +
   "cancelled_at, cancelled_by_type, cancelled_by_id";
 
 function toUser(r: UserRow): User {
@@ -90,8 +103,12 @@ function toRegistrationDraft(r: RegistrationDraftRow): RegistrationDraft {
   return { lineUserId: r.line_user_id, name: r.name, phone: r.phone, updatedAt: r.updated_at };
 }
 
+function toSite(r: SiteRow): Site {
+  return { id: r.id, name: r.name, status: r.status };
+}
+
 function toLift(r: LiftRow): Lift {
-  return { id: r.id, code: r.code, name: r.name, note: r.note, status: r.status };
+  return { id: r.id, siteId: r.site_id, code: r.code, name: r.name, note: r.note, status: r.status };
 }
 
 function toAdmin(r: AdminRow): Admin {
@@ -111,6 +128,7 @@ function toReservation(r: ReservationRow): Reservation {
     id: r.id,
     date: r.date,
     liftId: r.lift_id,
+    siteId: r.site_id,
     userId: r.user_id,
     status: r.status,
     createdAt: r.created_at,
@@ -152,11 +170,52 @@ async function rethrowUnique<T>(field: UniqueField | ((message: string) => Uniqu
   }
 }
 
+/** LiftPatch 的鍵對應的資料表欄位；只有這些欄位能更新 */
+const LIFT_PATCH_COLUMNS: Record<keyof LiftPatch, string> = {
+  siteId: "site_id",
+  name: "name",
+  note: "note",
+  status: "status",
+};
+
 function bind(db: Db, transaction: Store["transaction"]): Store {
+  const sites: Store["sites"] = {
+    async insert(input) {
+      const [res] = await rethrowUnique("siteName", () =>
+        db.query<ResultSetHeader>("INSERT INTO sites (name, status) VALUES (?, ?)", [input.name, input.status]),
+      );
+      return { id: res.insertId, ...input };
+    },
+    async update(id, patch: SitePatch) {
+      const entries = Object.entries(patch).filter(([, v]) => v !== undefined);
+      if (entries.length > 0) {
+        // 欄位名稱來自 SitePatch 的固定鍵（name、status），和資料表欄位同名
+        const sets = entries.map(([k]) => `${k} = ?`).join(", ");
+        await rethrowUnique("siteName", () =>
+          db.query(`UPDATE sites SET ${sets} WHERE id = ?`, [...entries.map(([, v]) => v), id]),
+        );
+      }
+      return sites.findById(id);
+    },
+    async findById(id) {
+      const [rows] = await db.query<SiteRow[]>(`SELECT ${SITE_COLUMNS} FROM sites WHERE id = ?`, [id]);
+      return rows[0] ? toSite(rows[0]) : null;
+    },
+    async findByName(name) {
+      const [rows] = await db.query<SiteRow[]>(`SELECT ${SITE_COLUMNS} FROM sites WHERE name = ?`, [name]);
+      return rows[0] ? toSite(rows[0]) : null;
+    },
+    async list() {
+      const [rows] = await db.query<SiteRow[]>(`SELECT ${SITE_COLUMNS} FROM sites ORDER BY name, id`);
+      return rows.map(toSite);
+    },
+  };
+
   const lifts: Store["lifts"] = {
     async insert(input) {
       const [res] = await rethrowUnique("code", () =>
-        db.query<ResultSetHeader>("INSERT INTO lifts (code, name, note, status) VALUES (?, ?, ?, ?)", [
+        db.query<ResultSetHeader>("INSERT INTO lifts (site_id, code, name, note, status) VALUES (?, ?, ?, ?, ?)", [
+          input.siteId,
           input.code,
           input.name,
           input.note,
@@ -166,11 +225,15 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
       return { id: res.insertId, ...input };
     },
     async update(id, patch: LiftPatch) {
-      const entries = Object.entries(patch).filter(([, v]) => v !== undefined);
+      const entries = (Object.keys(LIFT_PATCH_COLUMNS) as (keyof LiftPatch)[])
+        .filter((k) => patch[k] !== undefined)
+        .map((k) => [LIFT_PATCH_COLUMNS[k], patch[k]] as const);
       if (entries.length > 0) {
-        // 欄位名稱來自 LiftPatch 的固定鍵，不是使用者輸入
-        const sets = entries.map(([k]) => `${k} = ?`).join(", ");
-        await db.query(`UPDATE lifts SET ${sets} WHERE id = ?`, [...entries.map(([, v]) => v), id]);
+        // 欄位名稱來自 LIFT_PATCH_COLUMNS 的固定對照，不是使用者輸入
+        const sets = entries.map(([column]) => `${column} = ?`).join(", ");
+        await rethrowUnique("code", () =>
+          db.query(`UPDATE lifts SET ${sets} WHERE id = ?`, [...entries.map(([, v]) => v), id]),
+        );
       }
       return lifts.findById(id);
     },
@@ -183,12 +246,15 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
       const [rows] = await db.query<LiftRow[]>(`SELECT ${LIFT_COLUMNS} FROM lifts WHERE id = ? FOR UPDATE`, [id]);
       return rows[0] ? toLift(rows[0]) : null;
     },
-    async findByCode(code) {
-      const [rows] = await db.query<LiftRow[]>(`SELECT ${LIFT_COLUMNS} FROM lifts WHERE code = ?`, [code]);
+    async findByCode(siteId, code) {
+      const [rows] = await db.query<LiftRow[]>(`SELECT ${LIFT_COLUMNS} FROM lifts WHERE site_id = ? AND code = ?`, [
+        siteId,
+        code,
+      ]);
       return rows[0] ? toLift(rows[0]) : null;
     },
     async list() {
-      const [rows] = await db.query<LiftRow[]>(`SELECT ${LIFT_COLUMNS} FROM lifts ORDER BY code`);
+      const [rows] = await db.query<LiftRow[]>(`SELECT ${LIFT_COLUMNS} FROM lifts ORDER BY code, id`);
       return rows.map(toLift);
     },
   };
@@ -256,9 +322,9 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
         (message) => (message.includes("uq_reservations_user_date") ? "userDate" : "liftDate"),
         () =>
           db.query<ResultSetHeader>(
-            `INSERT INTO reservations (date, lift_id, user_id, status, created_at, created_by_type, created_by_id)
-             VALUES (?, ?, ?, 'active', ?, ?, ?)`,
-            [input.date, input.liftId, input.userId, input.createdAt, input.createdBy.type, actorId(input.createdBy)],
+            `INSERT INTO reservations (date, lift_id, site_id, user_id, status, created_at, created_by_type, created_by_id)
+             VALUES (?, ?, ?, ?, 'active', ?, ?, ?)`,
+            [input.date, input.liftId, input.siteId, input.userId, input.createdAt, input.createdBy.type, actorId(input.createdBy)],
           ),
       );
       return structuredClone({ id: res.insertId, ...input, status: "active" as const, cancelledAt: null, cancelledBy: null });
@@ -353,7 +419,7 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
     },
   };
 
-  return { transaction, lifts, users, registrationDrafts, reservations, auditLog, admins };
+  return { transaction, sites, lifts, users, registrationDrafts, reservations, auditLog, admins };
 }
 
 /** MariaDB 版儲存，正式與開發環境使用。 */

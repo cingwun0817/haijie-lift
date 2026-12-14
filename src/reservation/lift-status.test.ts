@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createMemoryStore } from "./memory-store";
 import type { Store } from "./store";
 import { createReservationRules, liftStatusNotifications, type ReservationRules } from "./rules";
-import type { CommandContext, Lift, Reservation, User } from "./types";
+import type { CommandContext, Lift, Reservation, Site, User } from "./types";
 
 // 台灣時間 2026-12-13（日）早上 9 點
 const before = new Date("2026-12-13T09:00:00+08:00");
@@ -13,14 +13,16 @@ const admin = adminAt(now);
 
 let store: Store;
 let rules: ReservationRules;
+let siteId: number;
 
-beforeEach(() => {
+beforeEach(async () => {
   store = createMemoryStore();
   rules = createReservationRules(store);
+  siteId = (await store.sites.insert({ name: "北廠", status: "active" })).id;
 });
 
 async function lift(code: string, name = `${code} 號車`): Promise<Lift> {
-  const result = await rules.commands.createLift(adminAt(before), { code, name, note: "" });
+  const result = await rules.commands.createLift(adminAt(before), { siteId, code, name, note: "" });
   if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
   return result.value;
 }
@@ -97,7 +99,7 @@ describe("設成維修中", () => {
     const result = await rules.commands.setLiftStatus(admin, a01.id, "maintenance");
     if (!result.ok) throw new Error("failed");
 
-    const liftRef = { id: a01.id, code: "A-01", name: "一號車" };
+    const liftRef = { id: a01.id, code: "A-01", name: "一號車", siteName: "北廠" };
     expect(result.notifications).toEqual([
       { userId: ming.id, kind: "reservation.cancelled_by_lift", lift: liftRef, liftStatus: "maintenance", dates: ["2026-12-15", "2026-12-20"] },
       { userId: hua.id, kind: "reservation.cancelled_by_lift", lift: liftRef, liftStatus: "maintenance", dates: ["2026-12-16"] },
@@ -119,7 +121,7 @@ describe("設成維修中", () => {
           actor: { type: "admin", adminId: 1 },
           action: "lift.maintenance_started",
           target: { type: "lift", id: a01.id },
-          summary: { code: "A-01", before: "available", after: "maintenance", cancelledReservationIds: [today.id, huaDay.id, later.id] },
+          summary: { siteId, code: "A-01", before: "available", after: "maintenance", cancelledReservationIds: [today.id, huaDay.id, later.id] },
         }),
         ...[
           [today, ming],
@@ -135,6 +137,8 @@ describe("設成維修中", () => {
               date: (r as Reservation).date,
               liftId: a01.id,
               liftCode: "A-01",
+              siteId,
+              siteName: "北廠",
               userId: u.id,
               userName: (u as User).name,
               reason: "lift.maintenance_started",
@@ -164,7 +168,7 @@ describe("設成維修中", () => {
 
     expect(await rules.commands.reserve(as(ming, now), { liftId: a01.id, date: "2026-12-16" })).toEqual({
       ok: false,
-      error: { code: "lift_unavailable", message: "自走車 A-01 維修中，不能預約" },
+      error: { code: "lift_unavailable", message: "自走車 北廠 A-01 維修中，不能預約" },
     });
     expect((await rules.queries.dayStatus("2026-12-16")).map((d) => [d.lift.code, d.state])).toEqual([["A-01", "maintenance"]]);
     expect(await rules.queries.availableLifts("2026-12-16")).toEqual([]);
@@ -198,7 +202,7 @@ describe("解除維修中", () => {
       expect.objectContaining({
         action: "lift.maintenance_ended",
         target: { type: "lift", id: a01.id },
-        summary: { code: "A-01", before: "maintenance", after: "available", cancelledReservationIds: [] },
+        summary: { siteId, code: "A-01", before: "maintenance", after: "available", cancelledReservationIds: [] },
       }),
     );
   });
@@ -258,7 +262,7 @@ describe("除役", () => {
     for (const status of ["available", "maintenance", "retired"] as const) {
       expect(await rules.commands.setLiftStatus(admin, a01.id, status)).toEqual({
         ok: false,
-        error: { code: "lift_retired", message: "自走車 A-01 已除役，不能再變更狀態" },
+        error: { code: "lift_retired", message: "自走車 北廠 A-01 已除役，不能再變更狀態" },
       });
     }
     expect(await rules.queries.listAuditLog()).toHaveLength(count);
@@ -273,7 +277,7 @@ describe("設定狀態的檢查", () => {
 
     expect(await rules.commands.setLiftStatus(admin, a01.id, "maintenance")).toEqual({
       ok: false,
-      error: { code: "lift_status_unchanged", message: "自走車 A-01 已經是維修中" },
+      error: { code: "lift_status_unchanged", message: "自走車 北廠 A-01 已經是維修中" },
     });
     expect(await rules.queries.listAuditLog()).toHaveLength(count);
   });
@@ -318,23 +322,24 @@ describe("設定狀態的檢查", () => {
 });
 
 describe("推播清單（liftStatusNotifications）", () => {
-  const a01: Lift = { id: 7, code: "A-01", name: "一號車", note: "x", status: "maintenance" };
+  const a01: Lift = { id: 7, siteId: 3, code: "A-01", name: "一號車", note: "x", status: "maintenance" };
+  const north: Site = { id: 3, name: "北廠", status: "active" };
 
   it("同一位使用者的多筆合成一則，日期依先後排序；使用者依最早的日期排序", () => {
-    const notifications = liftStatusNotifications(a01, "maintenance", [
+    const notifications = liftStatusNotifications(a01, north, "maintenance", [
       { userId: 2, date: "2026-12-20" },
       { userId: 1, date: "2026-12-18" },
       { userId: 2, date: "2026-12-16" },
     ]);
 
     expect(notifications).toEqual([
-      { userId: 2, kind: "reservation.cancelled_by_lift", lift: { id: 7, code: "A-01", name: "一號車" }, liftStatus: "maintenance", dates: ["2026-12-16", "2026-12-20"] },
-      { userId: 1, kind: "reservation.cancelled_by_lift", lift: { id: 7, code: "A-01", name: "一號車" }, liftStatus: "maintenance", dates: ["2026-12-18"] },
+      { userId: 2, kind: "reservation.cancelled_by_lift", lift: { id: 7, code: "A-01", name: "一號車", siteName: "北廠" }, liftStatus: "maintenance", dates: ["2026-12-16", "2026-12-20"] },
+      { userId: 1, kind: "reservation.cancelled_by_lift", lift: { id: 7, code: "A-01", name: "一號車", siteName: "北廠" }, liftStatus: "maintenance", dates: ["2026-12-18"] },
     ]);
   });
 
   it("沒有被取消的預約時，沒有通知", () => {
-    expect(liftStatusNotifications(a01, "retired", [])).toEqual([]);
+    expect(liftStatusNotifications(a01, north, "retired", [])).toEqual([]);
   });
 });
 

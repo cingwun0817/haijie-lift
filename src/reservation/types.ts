@@ -52,10 +52,35 @@ export const LIFT_STATUS_LABEL: Record<LiftStatus, string> = {
 /** 日期範圍（台灣時間的 YYYY-MM-DD，含頭尾） */
 export type DateRange = { from: string; to: string };
 
+/** 廠區狀態：使用中、已停用。廠區不能刪除，只能停用。 */
+export type SiteStatus = "active" | "disabled";
+
+export const SITE_STATUS_LABEL: Record<SiteStatus, string> = {
+  active: "使用中",
+  disabled: "已停用",
+};
+
+/** 廠區名稱的長度上限（以字元計） */
+export const SITE_NAME_MAX_LENGTH = 20;
+
+/** 廠區：自走車所在的工地或廠房。名稱唯一。 */
+export type Site = {
+  id: number;
+  name: string;
+  status: SiteStatus;
+};
+
+/** 畫面上一律以「廠區＋編號」稱呼一台自走車，例如「北廠 A-01」 */
+export function liftLabel(siteName: string, code: string): string {
+  return siteName ? `${siteName} ${code}` : code;
+}
+
 /** 自走車 */
 export type Lift = {
   id: number;
-  /** 編號，唯一；格式不寫死 */
+  /** 所屬廠區 */
+  siteId: number;
+  /** 編號，在同一廠區內唯一；格式不寫死 */
   code: string;
   /** 名稱或描述 */
   name: string;
@@ -129,6 +154,8 @@ export type Reservation = {
   /** 台灣時間的日期（YYYY-MM-DD） */
   date: string;
   liftId: number;
+  /** 預約當時自走車所在的廠區；之後車子換廠區也不會改變 */
+  siteId: number;
   userId: number;
   status: ReservationStatus;
   createdAt: Date;
@@ -145,24 +172,31 @@ export type ReservationView = Reservation & { userName: string; userPhone: strin
 /** 某台自走車在某一天的狀態：可預約、已被預約、維修中 */
 export type LiftDayState = "available" | "reserved" | "maintenance";
 
-/** 「我的預約」的一筆：預約、預約的自走車，以及現在還能不能由使用者自己取消 */
-export type MyReservation = { reservation: Reservation; lift: Lift; cancellable: boolean };
+/**
+ * 「我的預約」的一筆：預約、預約的自走車、預約當時的廠區，以及現在還能不能由使用者自己取消
+ */
+export type MyReservation = { reservation: Reservation; lift: Lift; site: Site; cancellable: boolean };
 
-/** 某台自走車在某一天的車況 */
-export type LiftDay = { lift: Lift; state: LiftDayState; reservation: ReservationView | null };
+/** 某台自走車在某一天的車況；site 是車子目前所在的廠區 */
+export type LiftDay = { lift: Lift; site: Site; state: LiftDayState; reservation: ReservationView | null };
 
-/** 車況表：自走車 × 連續的日期 */
+/** 車況表：自走車 × 連續的日期；依廠區名稱、再依編號排序 */
 export type Board = {
   dates: string[];
-  rows: { lift: Lift; cells: { date: string; state: LiftDayState; reservation: ReservationView | null }[] }[];
+  rows: { lift: Lift; site: Site; cells: { date: string; state: LiftDayState; reservation: ReservationView | null }[] }[];
 };
 
 export type AuditAction =
+  | "site.created"
+  | "site.updated"
+  | "site.disabled"
+  | "site.enabled"
   | "lift.created"
   | "lift.updated"
   | "lift.maintenance_started"
   | "lift.maintenance_ended"
   | "lift.retired"
+  | "lift.moved"
   | "user.registered"
   | "user.activated"
   | "user.updated"
@@ -171,6 +205,7 @@ export type AuditAction =
   | "reservation.cancelled";
 
 export type AuditTarget =
+  | { type: "site"; id: number }
   | { type: "lift"; id: number }
   | { type: "user"; id: number }
   | { type: "reservation"; id: number };
@@ -200,7 +235,8 @@ export type Notification =
   | {
       userId: number;
       kind: "reservation.cancelled_by_lift";
-      lift: Pick<Lift, "id" | "code" | "name">;
+      /** siteName 是車子所在的廠區，訊息裡以「廠區＋編號」稱呼 */
+      lift: Pick<Lift, "id" | "code" | "name"> & { siteName: string };
       liftStatus: Exclude<LiftStatus, "available">;
       dates: string[];
     };
@@ -208,6 +244,11 @@ export type Notification =
 export type NotificationKind = Notification["kind"];
 
 export type RuleErrorCode =
+  | "site_name_taken"
+  | "site_not_found"
+  | "site_disabled"
+  | "site_has_lifts"
+  | "lift_has_reservations"
   | "lift_code_taken"
   | "lift_not_found"
   | "user_not_found"

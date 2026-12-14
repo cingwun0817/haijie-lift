@@ -128,6 +128,41 @@ export const migrations: { id: string; statements: string[] }[] = [
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     ],
   },
+  {
+    id: "0008_sites",
+    // 和 0006_roles、0007_user_phone_trade 平行開發，id 接在最後；彼此互不相依
+    // 廠區：每台自走車都屬於一個廠區，編號改成在同一廠區內唯一；預約記下預約當時的廠區。
+    // 已經有資料的資料庫：先建立一個「預設廠區」，把既有的自走車都放進去，
+    // 既有的預約記為那台車的廠區，最後才把欄位改成必填。
+    // 每一步都寫成可以重跑：中途失敗（DDL 無法撤回）時，重新啟動會從頭再套用一次。
+    statements: [
+      `CREATE TABLE IF NOT EXISTS sites (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        name VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+        status ENUM('active', 'disabled') NOT NULL DEFAULT 'active',
+        created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+        updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+        UNIQUE KEY uq_sites_name (name)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+      `ALTER TABLE lifts ADD COLUMN IF NOT EXISTS site_id INT UNSIGNED NULL AFTER id`,
+      // 只有在還有沒廠區的自走車時才建立預設廠區；空的資料庫不會多出一個廠區
+      `INSERT IGNORE INTO sites (name)
+        SELECT '預設廠區' FROM DUAL WHERE EXISTS (SELECT 1 FROM lifts WHERE site_id IS NULL)`,
+      `UPDATE lifts SET site_id = (SELECT id FROM sites WHERE name = '預設廠區') WHERE site_id IS NULL`,
+      `ALTER TABLE lifts
+        MODIFY COLUMN site_id INT UNSIGNED NOT NULL,
+        DROP INDEX IF EXISTS uq_lifts_code,
+        ADD UNIQUE KEY IF NOT EXISTS uq_lifts_site_code (site_id, code)`,
+      `ALTER TABLE lifts ADD CONSTRAINT fk_lifts_site FOREIGN KEY IF NOT EXISTS (site_id) REFERENCES sites (id)`,
+      `ALTER TABLE reservations ADD COLUMN IF NOT EXISTS site_id INT UNSIGNED NULL AFTER lift_id`,
+      `UPDATE reservations r JOIN lifts l ON l.id = r.lift_id SET r.site_id = l.site_id WHERE r.site_id IS NULL`,
+      `ALTER TABLE reservations
+        MODIFY COLUMN site_id INT UNSIGNED NOT NULL,
+        ADD KEY IF NOT EXISTS idx_reservations_site_date (site_id, date)`,
+      `ALTER TABLE reservations
+        ADD CONSTRAINT fk_reservations_site FOREIGN KEY IF NOT EXISTS (site_id) REFERENCES sites (id)`,
+    ],
+  },
 ];
 
 /** 套用尚未執行的 migration。可重複呼叫。 */

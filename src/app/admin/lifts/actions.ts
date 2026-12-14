@@ -11,12 +11,13 @@ export type LiftActionResult = { ok: true } | { ok: false; error: RuleError };
 export async function createLiftAction(input: CreateLiftInput): Promise<LiftActionResult> {
   const ctx = await adminContext();
   const result = await app().rules.commands.createLift(ctx, {
+    siteId: Number(input?.siteId),
     code: asString(input?.code),
     name: asString(input?.name),
     note: asString(input?.note),
   });
   if (!result.ok) return result;
-  revalidatePath("/admin/lifts");
+  revalidatePath("/admin", "layout");
   return { ok: true };
 }
 
@@ -27,7 +28,15 @@ export async function updateLiftAction(liftId: number, input: UpdateLiftInput): 
     note: asString(input?.note),
   });
   if (!result.ok) return result;
-  revalidatePath("/admin/lifts");
+  revalidatePath("/admin", "layout");
+  return { ok: true };
+}
+
+export async function moveLiftAction(liftId: number, siteId: number): Promise<LiftActionResult> {
+  const ctx = await adminContext();
+  const result = await app().rules.commands.moveLift(ctx, Number(liftId), Number(siteId));
+  if (!result.ok) return result;
+  revalidatePath("/admin", "layout");
   return { ok: true };
 }
 

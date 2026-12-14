@@ -1,19 +1,25 @@
 import { UniqueViolationError, type Admin, type Store } from "./store";
-import type { AuditEntry, Lift, RegistrationDraft, Reservation, User } from "./types";
+import type { AuditEntry, Lift, RegistrationDraft, Reservation, Site, User } from "./types";
 
 type State = {
+  sites: Site[];
   lifts: Lift[];
   users: User[];
   registrationDrafts: RegistrationDraft[];
   reservations: Reservation[];
   auditLog: AuditEntry[];
   admins: Admin[];
-  nextId: { lift: number; user: number; reservation: number; audit: number; admin: number };
+  nextId: { site: number; lift: number; user: number; reservation: number; audit: number; admin: number };
 };
 
 /** 依日期、再依 id 排序 */
 function byDateThenId(a: Reservation, b: Reservation): number {
   return a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id;
+}
+
+/** 以字碼比較（和 MariaDB 的 utf8mb4_bin 一致） */
+function compare(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function cloneState(s: State): State {
@@ -23,13 +29,14 @@ function cloneState(s: State): State {
 /** 記憶體版儲存，給單元測試使用。每次呼叫都是一份乾淨的資料。 */
 export function createMemoryStore(): Store {
   let state: State = {
+    sites: [],
     lifts: [],
     users: [],
     registrationDrafts: [],
     reservations: [],
     auditLog: [],
     admins: [],
-    nextId: { lift: 1, user: 1, reservation: 1, audit: 1, admin: 1 },
+    nextId: { site: 1, lift: 1, user: 1, reservation: 1, audit: 1, admin: 1 },
   };
 
   // 交易以快照實作；為了不讓一個交易的撤回蓋掉別人的寫入，
@@ -45,9 +52,38 @@ export function createMemoryStore(): Store {
   const inTx: Store = {
     transaction: (fn) => fn(inTx),
 
+    sites: {
+      async insert(input) {
+        if (state.sites.some((s) => s.name === input.name)) throw new UniqueViolationError("siteName");
+        const site: Site = { id: state.nextId.site++, ...input };
+        state.sites.push(site);
+        return { ...site };
+      },
+      async update(id, patch) {
+        const site = state.sites.find((s) => s.id === id);
+        if (!site) return null;
+        if (patch.name !== undefined && state.sites.some((s) => s.id !== id && s.name === patch.name)) {
+          throw new UniqueViolationError("siteName");
+        }
+        Object.assign(site, patch);
+        return { ...site };
+      },
+      async findById(id) {
+        const site = state.sites.find((s) => s.id === id);
+        return site ? { ...site } : null;
+      },
+      async findByName(name) {
+        const site = state.sites.find((s) => s.name === name);
+        return site ? { ...site } : null;
+      },
+      async list() {
+        return state.sites.map((s) => ({ ...s })).sort((a, b) => compare(a.name, b.name) || a.id - b.id);
+      },
+    },
+
     lifts: {
       async insert(input) {
-        if (state.lifts.some((l) => l.code === input.code)) {
+        if (state.lifts.some((l) => l.siteId === input.siteId && l.code === input.code)) {
           throw new UniqueViolationError("code");
         }
         const lift: Lift = { id: state.nextId.lift++, ...input };
@@ -57,6 +93,10 @@ export function createMemoryStore(): Store {
       async update(id, patch) {
         const lift = state.lifts.find((l) => l.id === id);
         if (!lift) return null;
+        const next = { ...lift, ...patch };
+        if (state.lifts.some((l) => l.id !== id && l.siteId === next.siteId && l.code === next.code)) {
+          throw new UniqueViolationError("code");
+        }
         Object.assign(lift, patch);
         return { ...lift };
       },
@@ -69,14 +109,12 @@ export function createMemoryStore(): Store {
         const lift = state.lifts.find((l) => l.id === id);
         return lift ? { ...lift } : null;
       },
-      async findByCode(code) {
-        const lift = state.lifts.find((l) => l.code === code);
+      async findByCode(siteId, code) {
+        const lift = state.lifts.find((l) => l.siteId === siteId && l.code === code);
         return lift ? { ...lift } : null;
       },
       async list() {
-        return state.lifts
-          .map((l) => ({ ...l }))
-          .sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
+        return state.lifts.map((l) => ({ ...l })).sort((a, b) => compare(a.code, b.code) || a.id - b.id);
       },
     },
 
@@ -218,6 +256,7 @@ export function createMemoryStore(): Store {
           throw err;
         }
       }),
+    sites: locked(inTx.sites),
     lifts: locked(inTx.lifts),
     users: locked(inTx.users),
     registrationDrafts: locked(inTx.registrationDrafts),

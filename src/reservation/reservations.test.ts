@@ -13,8 +13,17 @@ beforeEach(() => {
   rules = createReservationRules(createMemoryStore());
 });
 
+/** 測試用的廠區「北廠」：第一次用到時建立 */
+async function siteId(): Promise<number> {
+  const [existing] = await rules.queries.listSites();
+  if (existing) return existing.id;
+  const created = await rules.commands.createSite(admin, { name: "北廠" });
+  if (!created.ok) throw new Error(`setup failed: ${created.error.message}`);
+  return created.value.id;
+}
+
 async function lift(code: string, name = `${code} 號車`): Promise<Lift> {
-  const result = await rules.commands.createLift(admin, { code, name, note: "" });
+  const result = await rules.commands.createLift(admin, { siteId: await siteId(), code, name, note: "" });
   if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
   return result.value;
 }
@@ -57,7 +66,7 @@ describe("使用者預約", () => {
         actor: { type: "user", userId: ming.id },
         action: "reservation.created",
         target: { type: "reservation", id: result.value.id },
-        summary: { date: "2026-12-14", liftId: a01.id, liftCode: "A-01", userId: ming.id, userName: "王小明" },
+        summary: { date: "2026-12-14", liftId: a01.id, liftCode: "A-01", siteId: a01.siteId, siteName: "北廠", userId: ming.id, userName: "王小明" },
       }),
     );
   });
@@ -172,8 +181,8 @@ describe("哪台車能預約", () => {
   });
 
   it.each([
-    ["maintenance", "自走車 A-01 維修中，不能預約"],
-    ["retired", "自走車 A-01 已除役，不能預約"],
+    ["maintenance", "自走車 北廠 A-01 維修中，不能預約"],
+    ["retired", "自走車 北廠 A-01 已除役，不能預約"],
   ] as const)("狀態是 %s 的自走車不能預約", async (status, message) => {
     const ming = await user("王小明");
     const a01 = await lift("A-01", "一號車");
@@ -195,7 +204,7 @@ describe("一天一車一人", () => {
 
     expect(await rules.commands.reserve(as(hua), { liftId: a01.id, date: "2026-12-14" })).toEqual({
       ok: false,
-      error: { code: "lift_taken", message: "自走車 A-01 在 12/14（一）已被王小明預約，請改選別台" },
+      error: { code: "lift_taken", message: "自走車 北廠 A-01 在 12/14（一）已被王小明預約，請改選別台" },
     });
   });
 
@@ -216,7 +225,7 @@ describe("一天一車一人", () => {
 
     expect(await rules.commands.reserve(as(ming), { liftId: b01.id, date: "2026-12-14" })).toEqual({
       ok: false,
-      error: { code: "user_has_reservation", message: "你在 12/14（一）已經預約了自走車 A-01，一天只能預約一台" },
+      error: { code: "user_has_reservation", message: "你在 12/14（一）已經預約了自走車 北廠 A-01，一天只能預約一台" },
     });
   });
 
@@ -227,7 +236,7 @@ describe("一天一車一人", () => {
 
     expect(await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-14" })).toEqual({
       ok: false,
-      error: { code: "user_has_reservation", message: "你在 12/14（一）已經預約了自走車 A-01" },
+      error: { code: "user_has_reservation", message: "你在 12/14（一）已經預約了自走車 北廠 A-01" },
     });
   });
 
@@ -276,11 +285,12 @@ describe("車況查詢", () => {
     expect(await rules.queries.dayStatus("2026-12-14")).toEqual([
       {
         lift: expect.objectContaining({ id: a01.id, code: "A-01" }),
+        site: expect.objectContaining({ name: "北廠" }),
         state: "reserved",
         reservation: expect.objectContaining({ userId: ming.id, userName: "王小明" }),
       },
-      { lift: expect.objectContaining({ id: b01.id, code: "B-01" }), state: "available", reservation: null },
-      { lift: expect.objectContaining({ id: c01.id, code: "C-01" }), state: "maintenance", reservation: null },
+      { lift: expect.objectContaining({ id: b01.id, code: "B-01" }), site: expect.objectContaining({ name: "北廠" }), state: "available", reservation: null },
+      { lift: expect.objectContaining({ id: c01.id, code: "C-01" }), site: expect.objectContaining({ name: "北廠" }), state: "maintenance", reservation: null },
     ]);
   });
 
