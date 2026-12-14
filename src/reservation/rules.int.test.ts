@@ -2,7 +2,8 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { openTestDatabase } from "@/db/test-database";
 import { createMariaDbStore } from "./mariadb-store";
 import { createReservationRules, type ReservationRules } from "./rules";
-import type { CommandContext } from "./types";
+import type { Store } from "./store";
+import type { CommandContext, Reservation, User } from "./types";
 
 const db = openTestDatabase();
 const admin: CommandContext = { actor: { type: "admin", adminId: 1 }, now: new Date("2026-12-13T01:00:00Z") };
@@ -129,5 +130,123 @@ describe("預約規則模組（MariaDB）", () => {
       expect.objectContaining({ action: "user.role_changed", actor: admin.actor, actorRole: "system_admin", channel: "platform" }),
     ]);
     expect((await rules.commands.changeUserRole(asBoss, boss.value.id, "user")).ok).toBe(false);
+  });
+
+  describe("維修中與除役", () => {
+    async function activeUsers(names: string[]): Promise<User[]> {
+      const users = [];
+      for (const name of names) {
+        const registered = await rules.commands.registerUser(admin, { lineUserId: `U-${name}`, name });
+        if (!registered.ok) throw new Error("setup failed");
+        await rules.commands.activateUser(admin, registered.value.id);
+        users.push(registered.value);
+      }
+      return users;
+    }
+    const as = (u: User): CommandContext => ({ actor: { type: "user", userId: u.id }, now: admin.now });
+
+    it("連帶取消在同一個交易中完成：中途失敗時，狀態、預約和操作紀錄全部撤回", async () => {
+      const lift = await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
+      if (!lift.ok) throw new Error("setup failed");
+      const users = await activeUsers(["王小明", "李小華", "陳大文"]);
+      for (const [i, u] of users.entries()) {
+        const r = await rules.commands.reserve(as(u), { liftId: lift.value.id, date: `2026-12-1${4 + i}` });
+        if (!r.ok) throw new Error("setup failed");
+      }
+      const auditBefore = (await rules.queries.listAuditLog()).length;
+      // 第二筆取消寫入資料庫之後才失敗
+      const real = createMariaDbStore(db.pool);
+      let cancels = 0;
+      const failing: Store = {
+        ...real,
+        transaction: (fn) =>
+          real.transaction((tx) =>
+            fn({
+              ...tx,
+              reservations: {
+                ...tx.reservations,
+                async cancel(id, c) {
+                  const done = await tx.reservations.cancel(id, c);
+                  if (++cancels === 2) throw new Error("boom");
+                  return done;
+                },
+              },
+            }),
+          ),
+      };
+
+      await expect(createReservationRules(failing).commands.setLiftStatus(admin, lift.value.id, "maintenance")).rejects.toThrow("boom");
+
+      expect(cancels).toBe(2);
+      expect((await rules.queries.findLift(lift.value.id))?.status).toBe("available");
+      expect(await createMariaDbStore(db.pool).reservations.listActive({ from: "2026-12-13", to: "2026-12-31" })).toHaveLength(3);
+      expect(await rules.queries.listAuditLog()).toHaveLength(auditBefore);
+    });
+
+    it("設成維修中後，取消、狀態和操作紀錄都寫入資料庫並可讀回", async () => {
+      const lift = await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
+      if (!lift.ok) throw new Error("setup failed");
+      const [ming] = await activeUsers(["王小明"]);
+      const r = await rules.commands.reserve(as(ming), { liftId: lift.value.id, date: "2026-12-14" });
+      if (!r.ok) throw new Error("setup failed");
+
+      const result = await rules.commands.setLiftStatus(admin, lift.value.id, "maintenance");
+
+      expect(result.ok && result.value.cancelled.map((c) => [c.id, c.userName])).toEqual([[r.value.id, "王小明"]]);
+      expect(await createMariaDbStore(db.pool).reservations.findById(r.value.id)).toEqual(
+        expect.objectContaining({ status: "cancelled", cancelledBy: { type: "admin", adminId: 1 } }),
+      );
+      expect((await rules.queries.listAuditLog()).slice(0, 2).map((e) => e.action).sort()).toEqual([
+        "lift.maintenance_started",
+        "reservation.cancelled",
+      ]);
+      expect((await rules.queries.dayStatus("2026-12-14"))[0].state).toBe("maintenance");
+    });
+
+    it("同時預約和設成維修中：之後不會留下這台車今天以後的有效預約", async () => {
+      const users = await activeUsers(["王小明", "李小華", "陳大文", "林小美", "張阿龍", "黃小玲"]);
+      for (let round = 0; round < 5; round++) {
+        const lift = await rules.commands.createLift(admin, { code: `R-${round}`, name: "車", note: "" });
+        if (!lift.ok) throw new Error("setup failed");
+
+        const [change, ...reserves] = await Promise.all([
+          rules.commands.setLiftStatus(admin, lift.value.id, "maintenance"),
+          ...users.map((u, i) => rules.commands.reserve(as(u), { liftId: lift.value.id, date: `2026-12-${14 + i}` })),
+        ]);
+
+        if (!change.ok) throw new Error(change.error.message);
+        const succeeded = reserves.flatMap((r) => (r.ok ? [r.value.id] : []));
+        // 先成立的預約都被連帶取消；晚到的預約被擋下，原因是維修中
+        expect(change.value.cancelled.map((c) => c.id).sort()).toEqual(succeeded.sort());
+        for (const r of reserves) if (!r.ok) expect(r.error.code).toBe("lift_unavailable");
+        const active = await createMariaDbStore(db.pool).reservations.listActive({ from: "2026-12-13", to: "2026-12-31" });
+        expect(active.filter((r) => r.liftId === lift.value.id)).toEqual([]);
+        await rules.commands.setLiftStatus(admin, lift.value.id, "retired");
+      }
+    });
+
+    it("使用者同時取消自己的預約時，每筆預約只被取消一次，不會出錯", async () => {
+      const users = await activeUsers(["王小明", "李小華", "陳大文", "林小美"]);
+      const lift = await rules.commands.createLift(admin, { code: "A-01", name: "一號車", note: "" });
+      if (!lift.ok) throw new Error("setup failed");
+      const reservations: Reservation[] = [];
+      for (const [i, u] of users.entries()) {
+        const r = await rules.commands.reserve(as(u), { liftId: lift.value.id, date: `2026-12-${14 + i}` });
+        if (!r.ok) throw new Error("setup failed");
+        reservations.push(r.value);
+      }
+
+      const [change, ...cancels] = await Promise.all([
+        rules.commands.setLiftStatus(admin, lift.value.id, "maintenance"),
+        ...users.map((u, i) => rules.commands.cancelReservation(as(u), reservations[i].id)),
+      ]);
+
+      if (!change.ok) throw new Error(change.error.message);
+      const byUser = cancels.filter((c) => c.ok).length;
+      expect(change.value.cancelled.length + byUser).toBe(4);
+      for (const c of cancels) if (!c.ok) expect(c.error.code).toBe("reservation_not_active");
+      const log = await rules.queries.listAuditLog();
+      expect(log.filter((e) => e.action === "reservation.cancelled")).toHaveLength(4);
+    });
   });
 });

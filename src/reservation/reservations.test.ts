@@ -175,11 +175,9 @@ describe("哪台車能預約", () => {
     ["maintenance", "自走車 A-01 維修中，不能預約"],
     ["retired", "自走車 A-01 已除役，不能預約"],
   ] as const)("狀態是 %s 的自走車不能預約", async (status, message) => {
-    const store = createMemoryStore();
-    rules = createReservationRules(store);
     const ming = await user("王小明");
-    // 設定維修中、除役的指令還沒有實作，直接把狀態寫進儲存
-    const a01 = await store.lifts.insert({ code: "A-01", name: "一號車", note: "", status });
+    const a01 = await lift("A-01", "一號車");
+    await rules.commands.setLiftStatus(admin, a01.id, status);
 
     expect(await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-14" })).toEqual({
       ok: false,
@@ -259,13 +257,11 @@ describe("一天一車一人", () => {
 
 describe("車況查詢", () => {
   async function setup() {
-    const store = createMemoryStore();
-    rules = createReservationRules(store);
     const a01 = await lift("A-01", "一號車");
     const b01 = await lift("B-01", "二號車");
-    // 設定維修中、除役的指令還沒有實作，直接把狀態寫進儲存
-    const c01 = await store.lifts.insert({ code: "C-01", name: "三號車", note: "", status: "maintenance" });
-    await store.lifts.insert({ code: "Z-99", name: "舊車", note: "", status: "retired" });
+    const c01 = await lift("C-01", "三號車");
+    await rules.commands.setLiftStatus(admin, c01.id, "maintenance");
+    await rules.commands.setLiftStatus(admin, (await lift("Z-99", "舊車")).id, "retired");
     const ming = await user("王小明");
     const hua = await user("李小華");
     await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-14" });

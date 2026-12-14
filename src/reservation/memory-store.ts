@@ -62,6 +62,11 @@ export function createMemoryStore(): Store {
         const lift = state.lifts.find((l) => l.id === id);
         return lift ? { ...lift } : null;
       },
+      // 交易本來就排隊執行，鎖住和一般讀取相同
+      async lock(id) {
+        const lift = state.lifts.find((l) => l.id === id);
+        return lift ? { ...lift } : null;
+      },
       async findByCode(code) {
         const lift = state.lifts.find((l) => l.code === code);
         return lift ? { ...lift } : null;
@@ -129,6 +134,12 @@ export function createMemoryStore(): Store {
       async listActiveForUser(userId, from) {
         return state.reservations
           .filter((r) => r.status === "active" && r.userId === userId && r.date >= from)
+          .map((r) => structuredClone(r))
+          .sort(byDateThenId);
+      },
+      async lockActiveForLift(liftId, from) {
+        return state.reservations
+          .filter((r) => r.status === "active" && r.liftId === liftId && r.date >= from)
           .map((r) => structuredClone(r))
           .sort(byDateThenId);
       },

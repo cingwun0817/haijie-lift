@@ -55,6 +55,8 @@ function notificationMessages(notification: Notification): LineMessage[] {
   switch (notification.kind) {
     case "user.activated":
       return [replies.activated()];
+    case "reservation.cancelled_by_lift":
+      return [replies.cancelledByLift(notification.lift, notification.liftStatus, notification.dates)];
   }
 }
 

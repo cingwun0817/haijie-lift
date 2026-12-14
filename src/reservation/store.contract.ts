@@ -52,6 +52,14 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         expect(await store.lifts.findById(lift.id)).toEqual({ ...lift, note: "y" });
         expect(await store.lifts.update(lift.id + 1000, { note: "z" })).toBeNull();
       });
+
+      it("在交易中鎖住並讀取一台自走車；找不到時回傳 null", async () => {
+        const lift = await store.lifts.insert({ code: "A-01", name: "a", note: "", status: "maintenance" });
+
+        const locked = await store.transaction(async (tx) => [await tx.lifts.lock(lift.id), await tx.lifts.lock(lift.id + 1000)]);
+
+        expect(locked).toEqual([lift, null]);
+      });
     });
 
     describe("使用者", () => {
@@ -230,6 +238,19 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         await store.reservations.cancel(cancelled.id, { at: createdAt, by: { type: "user", userId: user1 } });
 
         expect(await store.reservations.listActiveForUser(user1, "2026-12-13")).toEqual([d14, d16]);
+      });
+
+      it("列出並鎖住某台自走車某天以後的有效預約，依日期再依 id 排序", async () => {
+        const d16 = await store.reservations.insert(base(lift1, user1, "2026-12-16"));
+        const d14 = await store.reservations.insert(base(lift1, user2, "2026-12-14"));
+        await store.reservations.insert(base(lift1, user1, "2026-12-12"));
+        await store.reservations.insert(base(lift2, user2, "2026-12-15"));
+        const cancelled = await store.reservations.insert(base(lift1, user1, "2026-12-15"));
+        await store.reservations.cancel(cancelled.id, { at: createdAt, by: { type: "user", userId: user1 } });
+
+        const locked = await store.transaction((tx) => tx.reservations.lockActiveForLift(lift1, "2026-12-13"));
+
+        expect(locked).toEqual([d14, d16]);
       });
 
       it("交易撤回時，預約也一起撤回", async () => {

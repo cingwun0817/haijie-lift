@@ -48,6 +48,11 @@ export interface Store {
     /** 找不到時回傳 null */
     update(id: number, patch: LiftPatch): Promise<Lift | null>;
     findById(id: number): Promise<Lift | null>;
+    /**
+     * 在交易中讀取並鎖住這台自走車，直到交易結束；其他交易要鎖同一台時會等待。
+     * 用來讓「改狀態並連帶取消預約」和「預約這台車」不會交錯。找不到時回傳 null。
+     */
+    lock(id: number): Promise<Lift | null>;
     findByCode(code: string): Promise<Lift | null>;
     /** 依編號排序 */
     list(): Promise<Lift[]>;
@@ -82,6 +87,11 @@ export interface Store {
     listActive(range: DateRange): Promise<Reservation[]>;
     /** 某位使用者 from（含）以後的有效預約，依日期、再依 id 排序 */
     listActiveForUser(userId: number, from: string): Promise<Reservation[]>;
+    /**
+     * 某台自走車 from（含）以後的有效預約，依日期、再依 id 排序。
+     * 在交易中呼叫時鎖住這些預約直到交易結束，其他交易不能同時取消它們。
+     */
+    lockActiveForLift(liftId: number, from: string): Promise<Reservation[]>;
   };
 
   auditLog: {

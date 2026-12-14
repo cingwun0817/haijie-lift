@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import type { CreateLiftInput, UpdateLiftInput } from "@/reservation/rules";
-import type { RuleError } from "@/reservation/types";
+import type { LiftStatus, RuleError } from "@/reservation/types";
 import { app } from "@/server/app";
 import { adminContext, asString } from "../admin-context";
 
@@ -29,4 +29,30 @@ export async function updateLiftAction(liftId: number, input: UpdateLiftInput): 
   if (!result.ok) return result;
   revalidatePath("/admin/lifts");
   return { ok: true };
+}
+
+/** 因為狀態變更而被取消的一筆預約：畫面列出來，給管理者改派 */
+export type CancelledReservationItem = { id: number; date: string; userName: string };
+
+export type SetLiftStatusResult =
+  | {
+      ok: true;
+      cancelled: CancelledReservationItem[];
+      /** 推播失敗的通知則數；狀態變更和取消已經成立，不因推播失敗撤回 */
+      notifyFailed: number;
+    }
+  | { ok: false; error: RuleError };
+
+export async function setLiftStatusAction(liftId: number, status: LiftStatus): Promise<SetLiftStatusResult> {
+  const ctx = await adminContext();
+  const { rules, line } = app();
+  const result = await rules.commands.setLiftStatus(ctx, Number(liftId), asString(status) as LiftStatus);
+  if (!result.ok) return result;
+  const report = await line.deliverNotifications(result.notifications);
+  revalidatePath("/admin", "layout");
+  return {
+    ok: true,
+    cancelled: result.value.cancelled.map((r) => ({ id: r.id, date: r.date, userName: r.userName })),
+    notifyFailed: report.failed,
+  };
 }

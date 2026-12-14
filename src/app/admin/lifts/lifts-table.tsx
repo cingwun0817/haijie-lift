@@ -1,11 +1,22 @@
 "use client";
 
-import { EditOutlined, PlusOutlined, SearchOutlined } from "@ant-design/icons";
 import {
+  CheckCircleOutlined,
+  DownOutlined,
+  EditOutlined,
+  ExclamationCircleFilled,
+  PlusOutlined,
+  SearchOutlined,
+  StopOutlined,
+  ToolOutlined,
+} from "@ant-design/icons";
+import {
+  Alert,
   App,
   Button,
   Card,
   Col,
+  Dropdown,
   Empty,
   Flex,
   Form,
@@ -15,12 +26,21 @@ import {
   Table,
   Tag,
   Typography,
+  type MenuProps,
   type TableColumnsType,
 } from "antd";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState, useTransition, type ReactNode } from "react";
+import { formatDateLabel } from "@/lib/taipei-time";
 import { LIFT_STATUS_LABEL, type Lift, type LiftStatus } from "@/reservation/types";
-import { createLiftAction, updateLiftAction, type LiftActionResult } from "./actions";
+import {
+  createLiftAction,
+  setLiftStatusAction,
+  updateLiftAction,
+  type CancelledReservationItem,
+  type LiftActionResult,
+} from "./actions";
 
 const STATUS: Record<LiftStatus, { label: string; color: string; dot: string }> = {
   available: { label: LIFT_STATUS_LABEL.available, color: "success", dot: "#22c55e" },
@@ -30,6 +50,148 @@ const STATUS: Record<LiftStatus, { label: string; color: string; dot: string }> 
 const STATUS_ORDER: LiftStatus[] = ["available", "maintenance", "retired"];
 
 type LiftFormValues = { code: string; name: string; note?: string };
+
+/** 管理者可以做的狀態變更：設為維修中、解除維修中、除役 */
+const STATUS_CHANGE: Record<LiftStatus, { verb: string; icon: ReactNode; danger?: boolean; cascades: boolean }> = {
+  maintenance: { verb: "設為維修中", icon: <ToolOutlined />, cascades: true },
+  available: { verb: "解除維修中", icon: <CheckCircleOutlined />, cascades: false },
+  retired: { verb: "除役", icon: <StopOutlined />, danger: true, cascades: true },
+};
+
+/** 目前狀態可以改成哪些狀態；已除役是永久的 */
+const NEXT_STATUSES: Record<LiftStatus, LiftStatus[]> = {
+  available: ["maintenance", "retired"],
+  maintenance: ["available", "retired"],
+  retired: [],
+};
+
+/** 狀態變更對話框：先確認，完成後列出被取消的預約 */
+type StatusDialog =
+  | { step: "confirm"; lift: Lift; to: LiftStatus }
+  | { step: "done"; lift: Lift; to: LiftStatus; cancelled: CancelledReservationItem[]; notifyFailed: number };
+
+function StatusConfirm({
+  lift,
+  to,
+  upcoming,
+  onCancel,
+  onDone,
+}: {
+  lift: Lift;
+  to: LiftStatus;
+  upcoming: number;
+  onCancel: () => void;
+  onDone: (cancelled: CancelledReservationItem[], notifyFailed: number) => void;
+}) {
+  const { message } = App.useApp();
+  const [pending, startTransition] = useTransition();
+  const change = STATUS_CHANGE[to];
+
+  const confirm = () =>
+    startTransition(async () => {
+      const result = await setLiftStatusAction(lift.id, to);
+      if (!result.ok) {
+        message.error(result.error.message);
+        return;
+      }
+      onDone(result.cancelled, result.notifyFailed);
+    });
+
+  return (
+    <Flex vertical gap={16} style={{ marginTop: 16 }}>
+      {to === "maintenance" && (
+        <Typography.Paragraph style={{ margin: 0 }}>
+          維修中的自走車不能被預約，LINE 車況卡片和車況表會標示「維修中」。之後可以再解除維修中，重新開放預約。
+        </Typography.Paragraph>
+      )}
+      {to === "retired" && (
+        <Typography.Paragraph style={{ margin: 0 }}>
+          除役後這台車不再出現在 LINE 車況卡片和車況表上，<Typography.Text strong>而且不能復原</Typography.Text>
+          。過去的預約和操作紀錄會保留。
+        </Typography.Paragraph>
+      )}
+      {to === "available" && (
+        <Typography.Paragraph style={{ margin: 0 }}>
+          解除後這台車重新開放預約。維修期間被取消的預約不會恢復。
+        </Typography.Paragraph>
+      )}
+      {change.cascades &&
+        (upcoming > 0 ? (
+          <Alert
+            type="warning"
+            showIcon
+            icon={<ExclamationCircleFilled />}
+            title={`今天以後還有 ${upcoming} 筆有效預約，會全部取消`}
+            description="系統會推播通知每位受影響的使用者，完成後列出這些預約，方便你改派。"
+          />
+        ) : (
+          <Alert type="info" showIcon title="今天以後沒有這台車的預約，不會取消任何預約。" />
+        ))}
+      <Flex justify="flex-end" gap={8}>
+        <Button onClick={onCancel} disabled={pending}>
+          取消
+        </Button>
+        <Button type="primary" danger={change.danger} loading={pending} onClick={confirm}>
+          確定{change.verb}
+        </Button>
+      </Flex>
+    </Flex>
+  );
+}
+
+function StatusDone({
+  to,
+  cancelled,
+  notifyFailed,
+  onClose,
+}: {
+  to: LiftStatus;
+  cancelled: CancelledReservationItem[];
+  notifyFailed: number;
+  onClose: () => void;
+}) {
+  return (
+    <Flex vertical gap={16} style={{ marginTop: 16 }}>
+      <Typography.Paragraph style={{ margin: 0 }}>
+        已{STATUS_CHANGE[to].verb}，並取消了以下 {cancelled.length} 筆預約、推播通知預約人。
+        需要改派時，點日期查看那天還能預約的自走車。
+      </Typography.Paragraph>
+      {notifyFailed > 0 && (
+        <Alert type="error" showIcon title={`有 ${notifyFailed} 位使用者推播失敗，請另外通知他們`} />
+      )}
+      {/* 每筆一列：日期、預約人、查看當天可預約的車 */}
+      <Flex
+        vertical
+        style={{ border: "1px solid #e5e7eb", borderRadius: 8, maxHeight: 320, overflowY: "auto" }}
+      >
+        {cancelled.map((r, i) => (
+          <Flex
+            key={r.id}
+            align="center"
+            justify="space-between"
+            gap={12}
+            style={{ padding: "10px 16px", borderTop: i === 0 ? undefined : "1px solid #f1f5f9" }}
+          >
+            <Flex gap={12} align="center" style={{ minWidth: 0 }}>
+              <Typography.Text strong style={{ minWidth: 92 }}>
+                {formatDateLabel(r.date)}
+              </Typography.Text>
+              <Typography.Text ellipsis>{r.userName}</Typography.Text>
+            </Flex>
+            <Link href={`/admin?date=${r.date}`} style={{ flexShrink: 0 }}>
+              查看當天
+            </Link>
+          </Flex>
+        ))}
+      </Flex>
+      <Flex justify="flex-end">
+        <Button type="primary" onClick={onClose}>
+          完成
+        </Button>
+      </Flex>
+    </Flex>
+  );
+}
 
 /** 開啟中的對話框：新增，或編輯某一台 */
 type Editing = { mode: "create" } | { mode: "edit"; lift: Lift } | null;
@@ -122,8 +284,28 @@ function LiftForm({
   );
 }
 
-export function LiftsTable({ lifts }: { lifts: Lift[] }) {
+export function LiftsTable({ lifts, upcoming }: { lifts: Lift[]; upcoming: Record<number, number> }) {
+  const { message } = App.useApp();
   const router = useRouter();
+  const [statusDialog, setStatusDialog] = useState<StatusDialog | null>(null);
+  const [statusOpen, setStatusOpen] = useState(false);
+  const [statusCount, setStatusCount] = useState(0);
+
+  const openStatus = (lift: Lift, to: LiftStatus) => {
+    setStatusDialog({ step: "confirm", lift, to });
+    setStatusCount((n) => n + 1);
+    setStatusOpen(true);
+  };
+
+  const statusDone = (dialog: StatusDialog, cancelled: CancelledReservationItem[], notifyFailed: number) => {
+    router.refresh();
+    if (cancelled.length === 0) {
+      message.success(`${dialog.lift.code} 已${STATUS_CHANGE[dialog.to].verb}`);
+      setStatusOpen(false);
+      return;
+    }
+    setStatusDialog({ step: "done", lift: dialog.lift, to: dialog.to, cancelled, notifyFailed });
+  };
   // 關閉時保留 editing，讓對話框的關閉動畫期間內容不會消失；openCount 讓每次開啟都重新掛載表單
   const [editing, setEditing] = useState<Editing>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -179,13 +361,34 @@ export function LiftsTable({ lifts }: { lifts: Lift[] }) {
     {
       title: "",
       key: "actions",
-      width: 96,
+      width: 176,
       align: "right",
-      render: (_, lift) => (
-        <Button type="text" size="small" icon={<EditOutlined />} onClick={() => openDialog({ mode: "edit", lift })}>
-          編輯
-        </Button>
-      ),
+      render: (_, lift) => {
+        const items: MenuProps["items"] = NEXT_STATUSES[lift.status].map((to) => ({
+          key: to,
+          label: STATUS_CHANGE[to].verb,
+          icon: STATUS_CHANGE[to].icon,
+          danger: STATUS_CHANGE[to].danger,
+        }));
+        return (
+          <Flex justify="flex-end" gap={4}>
+            <Button type="text" size="small" icon={<EditOutlined />} onClick={() => openDialog({ mode: "edit", lift })}>
+              編輯
+            </Button>
+            {items.length > 0 && (
+              <Dropdown
+                trigger={["click"]}
+                placement="bottomRight"
+                menu={{ items, onClick: ({ key }) => openStatus(lift, key as LiftStatus) }}
+              >
+                <Button type="text" size="small" aria-label={`變更 ${lift.code} 的狀態`}>
+                  狀態 <DownOutlined style={{ fontSize: 10 }} />
+                </Button>
+              </Dropdown>
+            )}
+          </Flex>
+        );
+      },
     },
   ];
 
@@ -230,7 +433,7 @@ export function LiftsTable({ lifts }: { lifts: Lift[] }) {
           columns={columns}
           dataSource={visible}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
-          scroll={{ x: 760 }}
+          scroll={{ x: 840 }}
           locale={{
             emptyText: (
               <Empty
@@ -265,6 +468,39 @@ export function LiftsTable({ lifts }: { lifts: Lift[] }) {
               setDialogOpen(false);
               router.refresh();
             }}
+          />
+        )}
+      </Modal>
+
+      <Modal
+        title={
+          statusDialog &&
+          (statusDialog.step === "confirm"
+            ? `${STATUS_CHANGE[statusDialog.to].verb}：${statusDialog.lift.code}`
+            : `${statusDialog.lift.code} 已${STATUS_CHANGE[statusDialog.to].verb}`)
+        }
+        open={statusOpen}
+        onCancel={() => setStatusOpen(false)}
+        footer={null}
+        destroyOnHidden
+        mask={{ closable: statusDialog?.step !== "done" }}
+      >
+        {statusDialog?.step === "confirm" && (
+          <StatusConfirm
+            key={statusCount}
+            lift={statusDialog.lift}
+            to={statusDialog.to}
+            upcoming={upcoming[statusDialog.lift.id] ?? 0}
+            onCancel={() => setStatusOpen(false)}
+            onDone={(cancelled, notifyFailed) => statusDone(statusDialog, cancelled, notifyFailed)}
+          />
+        )}
+        {statusDialog?.step === "done" && (
+          <StatusDone
+            to={statusDialog.to}
+            cancelled={statusDialog.cancelled}
+            notifyFailed={statusDialog.notifyFailed}
+            onClose={() => setStatusOpen(false)}
           />
         )}
       </Modal>
