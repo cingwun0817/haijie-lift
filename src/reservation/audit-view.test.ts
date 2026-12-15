@@ -7,7 +7,7 @@ const lookups: AuditLookups = {
     [3, { name: "王小明" }],
     [4, { name: "陳主任" }],
   ]),
-  lifts: new Map([[7, { code: "A-01", siteId: 2 }]]),
+  lifts: new Map([[7, { code: "A-01", name: "一號車", siteId: 2 }]]),
   sites: new Map([
     [1, { name: "北廠" }],
     [2, { name: "南區廠" }],

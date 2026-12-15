@@ -1,4 +1,4 @@
-import { addDaysToDate, formatDateLabel, isDateString, taipeiDate, taipeiDayStart } from "@/lib/taipei-time";
+import { addDaysToDate, addMonthsToDate, formatDateLabel, isDateString, taipeiDate, taipeiDayStart } from "@/lib/taipei-time";
 import { describeAuditEntry, type AuditEntryView, type AuditLookups } from "./audit-view";
 import { can, canAssignRole, canManageUser, isRole, type Operator, type Permission } from "./permissions";
 import { normalizePhone, PHONE_FORMAT_MESSAGE } from "./phone";
@@ -369,6 +369,32 @@ export const AUDIT_LOG_PAGE_SIZE = 500;
 
 /** 操作紀錄頁的篩選條件：日期範圍是台灣時間的日期（YYYY-MM-DD，含頭尾），其他條件見 AuditFilter */
 export type AuditLogQuery = Omit<AuditFilter, "since" | "until" | "limit"> & { from?: string; to?: string };
+
+/** 把操作紀錄頁的篩選條件轉成儲存用的條件；格式不對的日期忽略。applied 是實際套用的條件（給匯出紀錄記下） */
+function auditFilterOf(query: AuditLogQuery): { filter: AuditFilter; applied: AuditLogQuery } {
+  const { from, to, ...rest } = query;
+  const conditions = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)) as typeof rest;
+  const applied: AuditLogQuery = { ...conditions };
+  const filter: AuditFilter = { ...conditions };
+  if (from !== undefined && isDateString(from)) {
+    applied.from = from;
+    filter.since = taipeiDayStart(from);
+  }
+  if (to !== undefined && isDateString(to)) {
+    applied.to = to;
+    filter.until = taipeiDayStart(addDaysToDate(to, 1));
+  }
+  return { filter, applied };
+}
+
+/** 自走車詳細頁的時間軸一次往前看幾個月 */
+export const LIFT_TIMELINE_MONTHS = 3;
+
+/**
+ * 自走車詳細頁的時間軸：since（台灣時間的日期，含）到現在這台車的操作紀錄，由新到舊。
+ * earlier 是「看更早」要帶的 since；沒有更早的紀錄時是 null。
+ */
+export type LiftTimeline = { rows: AuditEntryView[]; since: string; earlier: string | null };
 
 export type ReportRepairInput = { liftId: number; description: string };
 /** 管理者處理報修：處理說明（選填） */
@@ -1419,6 +1445,16 @@ export function createReservationRules(store: Store) {
     },
   };
 
+  /** 顯示操作紀錄用的目前資料（使用者、自走車、廠區目前的名字） */
+  async function auditLookups(): Promise<AuditLookups> {
+    const [users, lifts, sites] = await Promise.all([store.users.list(), store.lifts.list(), store.sites.list()]);
+    return {
+      users: new Map(users.map((u) => [u.id, u])),
+      lifts: new Map(lifts.map((l) => [l.id, l])),
+      sites: new Map(sites.map((x) => [x.id, x])),
+    };
+  }
+
   /** 報修清單：附上自走車、報修當時的廠區、報修人和處理人目前的名字 */
   async function repairViews(reports: RepairReport[]): Promise<RepairReportView[]> {
     if (reports.length === 0) return [];
@@ -1542,6 +1578,29 @@ export function createReservationRules(store: Store) {
       }));
     return { dates, rows };
   }
+
+  const auditCommands = {
+    /**
+     * 下載 CSV：依操作紀錄頁的篩選條件，回傳符合的全部紀錄（不受 AUDIT_LOG_PAGE_SIZE 限制），由新到舊；
+     * 不放電話等個人資料。同時寫一筆「匯出操作紀錄」，記下實際套用的篩選條件和筆數（這筆不在這次匯出的內容裡）。
+     * 權限同操作紀錄頁：管理者、最高管理者、系統管理員，而且只能在平台上。
+     */
+    async exportAuditLog(ctx: CommandContext, query: AuditLogQuery): Promise<CommandResult<AuditEntryView[]>> {
+      const op = await authorize(ctx, "platform.manage");
+      if ("code" in op) return fail(op);
+      const { filter, applied } = auditFilterOf(query);
+      const [entries, lookups] = await Promise.all([store.auditLog.list(filter), auditLookups()]);
+      // 篩選條件放在 filter 底下，這筆紀錄才不會被當成和那台車、那個廠區、那位使用者有關
+      await store.auditLog.append({
+        occurredAt: ctx.now,
+        ...auditActor(op),
+        action: "audit_log.exported",
+        target: { type: "audit_log", id: 0 },
+        summary: { filter: applied, count: entries.length },
+      });
+      return { ok: true, value: entries.map((e) => describeAuditEntry(e, lookups, { withPhone: false })), notifications: [] };
+    },
+  };
 
   const queries = {
     /** 某一天每台未除役自走車的車況，依廠區名稱、再依編號排序；可以只看某個廠區 */
@@ -1732,25 +1791,38 @@ export function createReservationRules(store: Store) {
      * 使用者、自走車、廠區顯示目前的名字。
      */
     async auditLogPage(query: AuditLogQuery = {}): Promise<{ rows: AuditEntryView[]; truncated: boolean }> {
-      const { from, to, ...rest } = query;
-      const filter: AuditFilter = { ...rest, limit: AUDIT_LOG_PAGE_SIZE + 1 };
-      if (from !== undefined && isDateString(from)) filter.since = taipeiDayStart(from);
-      if (to !== undefined && isDateString(to)) filter.until = taipeiDayStart(addDaysToDate(to, 1));
-      const [entries, users, lifts, sites] = await Promise.all([
-        store.auditLog.list(filter),
-        store.users.list(),
-        store.lifts.list(),
-        store.sites.list(),
-      ]);
-      const lookups: AuditLookups = {
-        users: new Map(users.map((u) => [u.id, u])),
-        lifts: new Map(lifts.map((l) => [l.id, l])),
-        sites: new Map(sites.map((x) => [x.id, x])),
-      };
+      const filter: AuditFilter = { ...auditFilterOf(query).filter, limit: AUDIT_LOG_PAGE_SIZE + 1 };
+      const [entries, lookups] = await Promise.all([store.auditLog.list(filter), auditLookups()]);
       return {
         rows: entries.slice(0, AUDIT_LOG_PAGE_SIZE).map((e) => describeAuditEntry(e, lookups)),
         truncated: entries.length > AUDIT_LOG_PAGE_SIZE,
       };
+    },
+
+    /**
+     * 自走車詳細頁的時間軸：這台車的操作紀錄（範圍同操作紀錄的自走車篩選：對這台車的操作，以及這台車的預約和報修）。
+     * 預設從台灣時間今天往前 LIFT_TIMELINE_MONTHS 個月起；since 格式不對或在今天之後時用預設值。
+     * 「看更早」再往前 LIFT_TIMELINE_MONTHS 個月；那段期間沒有紀錄時，直接往前到下一筆紀錄的那一天。
+     */
+    async liftTimeline(liftId: number, query: { now: Date; since?: string }): Promise<LiftTimeline> {
+      const today = taipeiDate(query.now);
+      const since =
+        query.since !== undefined && isDateString(query.since) && query.since <= today
+          ? query.since
+          : addMonthsToDate(today, -LIFT_TIMELINE_MONTHS);
+      const start = taipeiDayStart(since);
+      const [entries, [older], lookups] = await Promise.all([
+        store.auditLog.list({ liftId, since: start }),
+        store.auditLog.list({ liftId, until: start, limit: 1 }),
+        auditLookups(),
+      ]);
+      let earlier: string | null = null;
+      if (older) {
+        const back = addMonthsToDate(since, -LIFT_TIMELINE_MONTHS);
+        const olderDate = taipeiDate(older.occurredAt);
+        earlier = olderDate < back ? olderDate : back;
+      }
+      return { rows: entries.map((e) => describeAuditEntry(e, lookups)), since, earlier };
     },
 
     /**
@@ -1765,7 +1837,7 @@ export function createReservationRules(store: Store) {
     },
   };
 
-  return { commands: { ...siteCommands, ...commands, ...userCommands, ...adminUserCommands, ...reservationCommands, ...cancelCommands, ...repairCommands }, queries };
+  return { commands: { ...siteCommands, ...commands, ...userCommands, ...adminUserCommands, ...reservationCommands, ...cancelCommands, ...repairCommands, ...auditCommands }, queries };
 }
 
 export type ReservationRules = ReturnType<typeof createReservationRules>;

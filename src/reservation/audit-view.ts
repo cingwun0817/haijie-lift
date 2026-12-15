@@ -3,8 +3,12 @@
 
 import {
   ACTOR_ROLE_LABEL,
+  type ActorRole,
   AUDIT_ACTION_LABEL,
   CHANNEL_LABEL,
+  isActorRole,
+  isAuditAction,
+  isChannel,
   isTrade,
   liftLabel,
   ROLES,
@@ -19,7 +23,7 @@ import {
 /** 顯示操作紀錄時用到的目前資料 */
 export type AuditLookups = {
   users: Map<number, Pick<User, "name">>;
-  lifts: Map<number, Pick<Lift, "code" | "siteId">>;
+  lifts: Map<number, Pick<Lift, "code" | "name" | "siteId">>;
   sites: Map<number, Pick<Site, "name">>;
 };
 
@@ -38,6 +42,21 @@ export type AuditEntryView = {
   targetLabel: string;
   /** 補充說明，例如「名稱：舊 → 新」；沒有時是空字串 */
   detail: string;
+  /**
+   * 下載 CSV 的分欄，沒有時是空字串：
+   * 廠區（自走車和廠區用目前的廠區，預約和報修用當時的廠區）、自走車編號與名稱（目前的）、
+   * 預約日期（跟預約有關的紀錄才有）、對象使用者（被預約、被改派、被停用等的人，目前的名字）。
+   */
+  siteName: string;
+  liftCode: string;
+  liftName: string;
+  reservationDate: string;
+  subjectName: string;
+};
+
+export type DescribeOptions = {
+  /** 是否在補充說明裡放電話；下載 CSV 時不放個人資料 */
+  withPhone?: boolean;
 };
 
 const CANCEL_REASON_LABEL: Record<string, string> = {
@@ -48,6 +67,7 @@ const CANCEL_REASON_LABEL: Record<string, string> = {
 
 const FIELD_LABEL: Record<string, string> = { name: "名稱", note: "備註", phone: "電話", trade: "工種" };
 const USER_FIELD_LABEL: Record<string, string> = { ...FIELD_LABEL, name: "名字" };
+const { phone: _phone, ...USER_FIELD_LABEL_WITHOUT_PHONE } = USER_FIELD_LABEL;
 
 function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -87,7 +107,29 @@ function cancelledCount(summary: Record<string, unknown>): string {
   return Array.isArray(ids) && ids.length > 0 ? `連帶取消 ${ids.length} 筆預約` : "";
 }
 
-export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups): AuditEntryView {
+/** 匯出操作紀錄時記下的篩選條件，例如「日期 2026-12-01～2026-12-15、使用者 王小明」；沒有條件時是「全部」 */
+function exportFilterLabel(
+  filter: Record<string, unknown>,
+  names: { user: (id: number) => string; lift: (id: number) => string; site: (id: number) => string },
+): string {
+  const parts: string[] = [];
+  const from = str(filter.from);
+  const to = str(filter.to);
+  if (from || to) parts.push(`日期 ${from}～${to}`);
+  const userId = num(filter.userId);
+  if (userId !== null) parts.push(`使用者 ${names.user(userId)}`);
+  const liftId = num(filter.liftId);
+  if (liftId !== null) parts.push(`自走車 ${names.lift(liftId)}`);
+  const siteId = num(filter.siteId);
+  if (siteId !== null) parts.push(`廠區 ${names.site(siteId)}`);
+  if (isAuditAction(filter.action)) parts.push(`動作 ${AUDIT_ACTION_LABEL[filter.action]}`);
+  if (isActorRole(filter.actorRole)) parts.push(`角色 ${ACTOR_ROLE_LABEL[filter.actorRole as ActorRole]}`);
+  if (isChannel(filter.channel)) parts.push(`管道 ${CHANNEL_LABEL[filter.channel]}`);
+  return parts.length > 0 ? parts.join("、") : "全部";
+}
+
+export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, options: DescribeOptions = {}): AuditEntryView {
+  const withPhone = options.withPhone ?? true;
   const s = entry.summary;
   const userName = (id: number | null, fallback = "") =>
     (id !== null ? lookups.users.get(id)?.name : undefined) ?? (fallback || (id !== null ? `使用者 #${id}` : ""));
@@ -99,30 +141,49 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups): Au
   const actorName = entry.actor.type === "admin" ? ACTOR_ROLE_LABEL.system_admin : userName(entry.actor.userId);
 
   let targetLabel: string;
+  let site = "";
+  let code = "";
+  let liftName = "";
+  let reservationDate = "";
+  let subjectName = "";
   const id = entry.target.id;
   switch (entry.target.type) {
     case "site":
-      targetLabel = `廠區 ${siteName(id, str(s.name) || str(record(s.after).name))}`;
+      site = siteName(id, str(s.name) || str(record(s.after).name));
+      targetLabel = `廠區 ${site}`;
       break;
     case "lift": {
       const lift = lookups.lifts.get(id);
-      const site = lift ? siteName(lift.siteId) : siteName(num(s.siteId), str(s.siteName));
-      targetLabel = `自走車 ${liftLabel(site, lift?.code ?? str(s.code))}`;
+      site = lift ? siteName(lift.siteId) : siteName(num(s.siteId), str(s.siteName));
+      code = lift?.code ?? str(s.code);
+      liftName = lift?.name ?? str(s.name);
+      targetLabel = `自走車 ${liftLabel(site, code)}`;
       break;
     }
     case "user":
-      targetLabel = `使用者 ${userName(id, str(s.name))}`;
+      subjectName = userName(id, str(s.name));
+      targetLabel = `使用者 ${subjectName}`;
       break;
     case "reservation":
     case "repair": {
       // 預約和報修記的是當時的廠區
-      const label = liftLabel(siteName(num(s.siteId), str(s.siteName)), liftCode(num(s.liftId), str(s.liftCode)));
-      targetLabel =
-        entry.target.type === "reservation"
-          ? `預約 ${str(s.date)} ${label}（${userName(num(s.userId), str(s.userName))}）`
-          : `報修 ${label}`;
+      const liftId = num(s.liftId);
+      site = siteName(num(s.siteId), str(s.siteName));
+      code = liftCode(liftId, str(s.liftCode));
+      liftName = (liftId !== null ? lookups.lifts.get(liftId)?.name : undefined) ?? "";
+      const label = liftLabel(site, code);
+      if (entry.target.type === "reservation") {
+        reservationDate = str(s.date);
+        subjectName = userName(num(s.userId), str(s.userName));
+        targetLabel = `預約 ${reservationDate} ${label}（${subjectName}）`;
+      } else {
+        targetLabel = `報修 ${label}`;
+      }
       break;
     }
+    case "audit_log":
+      targetLabel = "操作紀錄";
+      break;
   }
 
   let detail = "";
@@ -147,7 +208,7 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups): Au
       break;
     }
     case "user.registered":
-      detail = [s.phone ? `電話：${str(s.phone)}` : "", isTrade(s.trade) ? `工種：${TRADE_LABEL[s.trade]}` : ""]
+      detail = [withPhone && s.phone ? `電話：${str(s.phone)}` : "", isTrade(s.trade) ? `工種：${TRADE_LABEL[s.trade]}` : ""]
         .filter(Boolean)
         .join("；");
       break;
@@ -155,10 +216,13 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups): Au
       detail = cancelledCount(s);
       break;
     case "user.updated":
-      detail = diff(s, USER_FIELD_LABEL);
+      detail = diff(s, withPhone ? USER_FIELD_LABEL : USER_FIELD_LABEL_WITHOUT_PHONE);
       break;
     case "user.role_changed":
       detail = `角色：${roleLabel(s.before)} → ${roleLabel(s.after)}`;
+      break;
+    case "reservation.created":
+      detail = str(s.note) ? `備註：${str(s.note)}` : "";
       break;
     case "reservation.cancelled":
       detail = CANCEL_REASON_LABEL[str(s.reason)] ? `原因：${CANCEL_REASON_LABEL[str(s.reason)]}` : "";
@@ -175,6 +239,18 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups): Au
     case "repair.resolved":
       detail = str(s.resolution) ? `處理說明：${str(s.resolution)}` : "";
       break;
+    case "audit_log.exported": {
+      const names = {
+        user: (userId: number) => userName(userId),
+        lift: (liftId: number) => {
+          const lift = lookups.lifts.get(liftId);
+          return lift ? liftLabel(siteName(lift.siteId), lift.code) : `#${liftId}`;
+        },
+        site: (siteId: number) => siteName(siteId, `#${siteId}`),
+      };
+      detail = `篩選：${exportFilterLabel(record(s.filter), names)}；共 ${num(s.count) ?? 0} 筆`;
+      break;
+    }
   }
 
   return {
@@ -185,5 +261,10 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups): Au
     actionLabel: AUDIT_ACTION_LABEL[entry.action],
     targetLabel,
     detail,
+    siteName: site,
+    liftCode: code,
+    liftName,
+    reservationDate,
+    subjectName,
   };
 }

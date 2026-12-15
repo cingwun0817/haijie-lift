@@ -1,7 +1,8 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { openTestDatabase } from "@/db/test-database";
 import { createMariaDbStore } from "./mariadb-store";
-import { createReservationRules, type ReservationRules } from "./rules";
+import { auditLogCsv } from "./audit-csv";
+import { AUDIT_LOG_PAGE_SIZE, createReservationRules, type ReservationRules } from "./rules";
 import type { Store } from "./store";
 import type { CommandContext, Reservation, User } from "./types";
 
@@ -909,6 +910,79 @@ describe("預約規則模組（MariaDB）", () => {
           expect(entry).toMatchObject({ target: { id }, summary: expect.objectContaining({ liftId: final.liftId }) });
         }
       });
+    });
+  });
+
+  describe("操作紀錄：自走車時間軸、下載 CSV（MariaDB）", () => {
+    const at = (s: string): CommandContext => ({ ...admin, now: new Date(`${s}+08:00`) });
+
+    async function lift(code: string, ctx: CommandContext = admin): Promise<number> {
+      const created = await rules.commands.createLift(ctx, { siteId, code, name: `${code} 號車`, note: "" });
+      if (!created.ok) throw new Error("setup failed");
+      return created.value.id;
+    }
+
+    it("時間軸只列這台車近 3 個月的紀錄（含改派出去的預約）；看更早往前載入，直到沒有更早的紀錄", async () => {
+      const registered = await rules.commands.registerUser(admin, { lineUserId: "U-ming", name: "王小明", phone: "0912345678", trade: "partition" });
+      if (!registered.ok) throw new Error("setup failed");
+      await rules.commands.activateUser(admin, registered.value.id);
+      const a01 = await lift("A-01", at("2026-01-05T08:00:00"));
+      const a02 = await lift("A-02", at("2026-01-05T08:00:01"));
+      await rules.commands.setLiftStatus(at("2026-09-14T23:59:59"), a01, "maintenance");
+      await rules.commands.setLiftStatus(at("2026-09-15T00:00:00"), a01, "available");
+      const reserved = await rules.commands.adminReserve(at("2026-12-10T08:00:00"), { userId: registered.value.id, liftId: a01, date: "2026-12-20" });
+      if (!reserved.ok) throw new Error(reserved.error.message);
+      const moved = await rules.commands.reassignReservation(at("2026-12-10T09:00:00"), reserved.value.id, a02);
+      if (!moved.ok) throw new Error(moved.error.message);
+
+      const now = new Date("2026-12-15T14:00:00+08:00");
+      const first = await rules.queries.liftTimeline(a01, { now });
+      expect(first.rows.map((r) => r.entry.action)).toEqual(["reservation.reassigned", "reservation.created", "lift.maintenance_ended"]);
+      expect(first.earlier).toBe("2026-06-15");
+
+      const second = await rules.queries.liftTimeline(a01, { now, since: first.earlier! });
+      expect(second.rows).toHaveLength(4);
+      expect(second.earlier).toBe("2026-01-05");
+
+      const last = await rules.queries.liftTimeline(a01, { now, since: second.earlier! });
+      expect(last.rows.map((r) => r.entry.action)).toEqual([
+        "reservation.reassigned",
+        "reservation.created",
+        "lift.maintenance_ended",
+        "lift.maintenance_started",
+        "lift.created",
+      ]);
+      expect(last.earlier).toBeNull();
+    });
+
+    it("下載 CSV 包含超過一頁的全部符合紀錄；匯出紀錄寫入資料庫並可讀回、可篩選，篩選條件裡的自走車和廠區不會讓它出現在那台車的紀錄裡", async () => {
+      const a01 = await lift("A-01", at("2026-12-01T08:00:00"));
+      const store = createMariaDbStore(db.pool);
+      const base = { actor: { type: "admin", adminId: 1 } as const, actorRole: "system_admin" as const, channel: "platform" as const };
+      for (let i = 0; i < AUDIT_LOG_PAGE_SIZE + 2; i++) {
+        await store.auditLog.append({ ...base, occurredAt: new Date(Date.UTC(2026, 11, 2, 0, 0, i)), action: "lift.maintenance_ended", target: { type: "lift", id: a01 }, summary: { siteId } });
+      }
+
+      const exported = await rules.commands.exportAuditLog(at("2026-12-15T14:03:22"), { from: "2026-12-02", liftId: a01, siteId });
+      if (!exported.ok) throw new Error(exported.error.message);
+      expect(exported.value).toHaveLength(AUDIT_LOG_PAGE_SIZE + 2);
+      const csv = auditLogCsv(exported.value);
+      expect(csv.startsWith("\uFEFF紀錄編號,時間,")).toBe(true);
+      expect(csv.split("\r\n")[1]).toMatch(/^\d+,2026-12-02 08:08:21,系統管理員,系統管理員,平台,解除維修中,北廠,A-01,A-01 號車,,,$/);
+
+      const [entry] = await rules.queries.listAuditLog({ action: "audit_log.exported" });
+      expect(entry).toMatchObject({
+        actor: admin.actor,
+        actorRole: "system_admin",
+        channel: "platform",
+        target: { type: "audit_log", id: 0 },
+        summary: { filter: { from: "2026-12-02", liftId: a01, siteId }, count: AUDIT_LOG_PAGE_SIZE + 2 },
+      });
+      expect((await rules.queries.auditLogPage({ action: "audit_log.exported", actorRole: "system_admin", channel: "platform" })).rows).toEqual([
+        expect.objectContaining({ actionLabel: "匯出操作紀錄", detail: `篩選：日期 2026-12-02～、自走車 北廠 A-01、廠區 北廠；共 ${AUDIT_LOG_PAGE_SIZE + 2} 筆` }),
+      ]);
+      expect(await rules.queries.listAuditLog({ action: "audit_log.exported", liftId: a01 })).toEqual([]);
+      expect(await rules.queries.listAuditLog({ action: "audit_log.exported", siteId })).toEqual([]);
     });
   });
 });

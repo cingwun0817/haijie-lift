@@ -1,6 +1,6 @@
 "use client";
 
-import { EnvironmentOutlined, HistoryOutlined } from "@ant-design/icons";
+import { DownloadOutlined, EnvironmentOutlined, HistoryOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, DatePicker, Empty, Flex, Select, Table, Tag, Typography, type TableColumnsType } from "antd";
 import dayjs from "dayjs";
 import { usePathname, useRouter } from "next/navigation";
@@ -54,17 +54,21 @@ const EMPTY_FILTER: AuditFilterValues = {
   channel: null,
 };
 
+/** 篩選條件的網址參數；操作紀錄頁和下載 CSV 共用 */
+function searchOf(filter: AuditFilterValues): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filter)) if (value !== null) params.set(key, String(value));
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
+
 /** 篩選條件寫在網址上，重新整理或分享連結時保留 */
 function useFilterNavigation(filter: AuditFilterValues) {
   const router = useRouter();
   const pathname = usePathname();
   const [pending, startTransition] = useTransition();
   const go = (patch: Partial<AuditFilterValues>) => {
-    const next = { ...filter, ...patch };
-    const params = new URLSearchParams();
-    for (const [key, value] of Object.entries(next)) if (value !== null) params.set(key, String(value));
-    const query = params.toString();
-    startTransition(() => router.push(query ? `${pathname}?${query}` : pathname, { scroll: false }));
+    startTransition(() => router.push(`${pathname}${searchOf({ ...filter, ...patch })}`, { scroll: false }));
   };
   return { go, pending };
 }
@@ -135,12 +139,18 @@ export function AuditLogTable({
 
   return (
     <Flex vertical gap={20}>
-      <div>
-        <Typography.Title level={3} style={{ margin: 0 }}>
-          操作紀錄
-        </Typography.Title>
-        <Typography.Text type="secondary">每個動作的紀錄，最新的在最前面；紀錄只能查看，不能修改或刪除</Typography.Text>
-      </div>
+      <Flex justify="space-between" align="flex-end" gap={12} wrap>
+        <div>
+          <Typography.Title level={3} style={{ margin: 0 }}>
+            操作紀錄
+          </Typography.Title>
+          <Typography.Text type="secondary">每個動作的紀錄，最新的在最前面；紀錄只能查看，不能修改或刪除</Typography.Text>
+        </div>
+        {/* 依目前的篩選條件下載符合的全部紀錄（不受一次列出的筆數限制）；下載本身也會留下一筆操作紀錄 */}
+        <Button icon={<DownloadOutlined />} href={`/admin/audit-log/export${searchOf(filter)}`} download>
+          下載 CSV
+        </Button>
+      </Flex>
 
       <Flex gap={8} wrap>
         <DatePicker.RangePicker
