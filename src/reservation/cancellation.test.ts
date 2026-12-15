@@ -188,6 +188,49 @@ describe("誰能取消", () => {
   });
 });
 
+describe("指定按下取消時的車：預約已被改派就不取消", () => {
+  it("預約已被管理者改派到別台車時不取消，回報已改派，預約維持有效、不寫操作紀錄", async () => {
+    const a01 = await lift("A-01");
+    const a02 = await lift("A-02");
+    const ming = await user("王小明");
+    const r = await reserve(ming, a01, "2026-12-14");
+    const moved = await rules.commands.reassignReservation(admin, r.id, a02.id);
+    if (!moved.ok) throw new Error(`setup failed: ${moved.error.message}`);
+
+    const result = await rules.commands.cancelReservation(as(ming), r.id, a01.id);
+
+    expect(result).toEqual({
+      ok: false,
+      error: { code: "reservation_reassigned", message: "這筆預約已被管理者改派到別台自走車" },
+    });
+    expect((await rules.queries.myReservations(ming.id, now)).map((i) => i.reservation)).toEqual([{ ...r, liftId: a02.id }]);
+    expect((await rules.queries.listAuditLog()).filter((e) => e.action === "reservation.cancelled")).toHaveLength(0);
+  });
+
+  it("車子沒變時照常取消", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+    const r = await reserve(ming, a01, "2026-12-14");
+
+    const result = await rules.commands.cancelReservation(as(ming), r.id, a01.id);
+
+    expect(result.ok && result.value.status).toBe("cancelled");
+  });
+
+  it("指定的是改派後的車時照常取消", async () => {
+    const a01 = await lift("A-01");
+    const a02 = await lift("A-02");
+    const ming = await user("王小明");
+    const r = await reserve(ming, a01, "2026-12-14");
+    const moved = await rules.commands.reassignReservation(admin, r.id, a02.id);
+    if (!moved.ok) throw new Error(`setup failed: ${moved.error.message}`);
+
+    const result = await rules.commands.cancelReservation(as(ming), r.id, a02.id);
+
+    expect(result.ok && result.value).toMatchObject({ status: "cancelled", liftId: a02.id });
+  });
+});
+
 describe("我的預約", () => {
   it("只列出自己今天以後的有效預約，依日期排序，附上自走車和能不能取消", async () => {
     const a01 = await lift("A-01", "一號車");

@@ -540,5 +540,98 @@ describe("預約規則模組（MariaDB）", () => {
       expect(sameDay.filter((r) => r.liftId === a03)).toHaveLength(1);
       expect(await rules.queries.listAuditLog({ action: "reservation.reassigned" })).toHaveLength(1);
     });
+
+    describe("使用者取消和管理者改派、取消同一筆預約同時發生（跑多輪）", () => {
+      const ROUNDS = 12;
+      /** 第 i 輪的預約日期：2026-12-15 起往後，都還在使用者的取消期限內 */
+      const dayOf = (i: number) => `2026-12-${String(15 + i).padStart(2, "0")}`;
+
+      it("使用者帶著原本的車確認取消、管理者同時改派：只有一個成功；改派後的預約不會被使用者取消", async () => {
+        const ming = await activeUser("王小明");
+        const [a01, a02] = [await lift("A-01"), await lift("A-02")];
+        const asMing: CommandContext = { actor: { type: "user", userId: ming.id }, now: admin.now };
+        let reassignedWins = 0;
+
+        for (let i = 0; i < ROUNDS; i++) {
+          const created = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: a01, date: dayOf(i) });
+          if (!created.ok) throw new Error(created.error.message);
+          const id = created.value.id;
+
+          const [moved, cancelled] = await Promise.all([
+            rules.commands.reassignReservation(admin, id, a02),
+            rules.commands.cancelReservation(asMing, id, a01),
+          ]);
+
+          const after = (await createMariaDbStore(db.pool).reservations.findById(id))!;
+          if (moved.ok) {
+            reassignedWins++;
+            expect(cancelled).toEqual({ ok: false, error: expect.objectContaining({ code: "reservation_reassigned" }) });
+            expect(after).toMatchObject({ status: "active", liftId: a02 });
+          } else {
+            expect(moved).toEqual({ ok: false, error: expect.objectContaining({ code: "reservation_not_active" }) });
+            expect(cancelled.ok).toBe(true);
+            expect(after).toMatchObject({ status: "cancelled", liftId: a01 });
+          }
+        }
+
+        const log = await rules.queries.listAuditLog();
+        expect(log.filter((e) => e.action === "reservation.reassigned")).toHaveLength(reassignedWins);
+        expect(log.filter((e) => e.action === "reservation.cancelled")).toHaveLength(ROUNDS - reassignedWins);
+      });
+
+      it("同一筆預約同時改派到兩台不同的車：不會丟出資料庫錯誤；後改派的操作紀錄和推播，原本的車是先改派後的車", async () => {
+        const ming = await activeUser("王小明");
+        const [a01, a02, a03] = [await lift("A-01"), await lift("A-02"), await lift("A-03")];
+
+        for (let i = 0; i < ROUNDS; i++) {
+          const created = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: a01, date: dayOf(i) });
+          if (!created.ok) throw new Error(created.error.message);
+          const id = created.value.id;
+
+          const results = await Promise.all([
+            rules.commands.reassignReservation(admin, id, a02),
+            rules.commands.reassignReservation(admin, id, a03),
+          ]);
+
+          expect(results.every((r) => r.ok)).toBe(true);
+          const final = (await createMariaDbStore(db.pool).reservations.findById(id))!;
+          // 依時間由新到舊：最後一次改派的 before 是第一次改派的 after，最後的車是最後一次改派的 after
+          const [last, first] = (await rules.queries.listAuditLog({ action: "reservation.reassigned" })).filter((e) => e.target.id === id);
+          expect(first.summary).toMatchObject({ before: { liftId: a01 } });
+          expect(last.summary).toMatchObject({
+            before: { liftId: (first.summary.after as { liftId: number }).liftId },
+            after: { liftId: final.liftId },
+          });
+          const lastResult = results.find((r) => r.ok && r.value.liftId === final.liftId)!;
+          expect(lastResult.ok && lastResult.notifications[0]).toMatchObject({
+            from: { id: (first.summary.after as { liftId: number }).liftId },
+          });
+        }
+      });
+
+      it("管理者同時取消和改派同一筆預約：不會丟出資料庫錯誤，預約最後是已取消；取消的操作紀錄記下取消當時的車", async () => {
+        const ming = await activeUser("王小明");
+        const [a01, a02] = [await lift("A-01"), await lift("A-02")];
+
+        for (let i = 0; i < ROUNDS; i++) {
+          const created = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: a01, date: dayOf(i) });
+          if (!created.ok) throw new Error(created.error.message);
+          const id = created.value.id;
+
+          const [moved, cancelled] = await Promise.all([
+            rules.commands.reassignReservation(admin, id, a02),
+            rules.commands.adminCancelReservation(admin, id),
+          ]);
+
+          // 先取消時改派回報已取消；先改派時取消的是改派後的預約
+          expect(cancelled.ok).toBe(true);
+          if (!moved.ok) expect(moved.error.code).toBe("reservation_not_active");
+          const final = (await createMariaDbStore(db.pool).reservations.findById(id))!;
+          expect(final).toMatchObject({ status: "cancelled", liftId: moved.ok ? a02 : a01 });
+          const [entry] = await rules.queries.listAuditLog({ action: "reservation.cancelled" });
+          expect(entry).toMatchObject({ target: { id }, summary: expect.objectContaining({ liftId: final.liftId }) });
+        }
+      });
+    });
   });
 });

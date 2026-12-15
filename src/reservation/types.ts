@@ -430,6 +430,7 @@ export type RuleErrorCode =
   | "user_has_reservation"
   | "reservation_not_found"
   | "reservation_not_active"
+  | "reservation_reassigned"
   | "cancel_deadline_passed"
   | "repair_not_found"
   | "repair_already_resolved"

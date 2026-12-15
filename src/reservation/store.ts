@@ -139,6 +139,11 @@ export interface Store {
     /** 找不到時回傳 null；已取消的預約也找得到 */
     findById(id: number): Promise<Reservation | null>;
     /**
+     * 在交易中讀取並鎖住這筆預約（含已取消的），直到交易結束；其他交易要鎖同一筆時會等待。
+     * 用來讓「使用者取消」和「管理者改派、取消」同一筆預約不會交錯。找不到時回傳 null。
+     */
+    lock(id: number): Promise<Reservation | null>;
+    /**
      * 把有效預約標示為已取消（軟刪除，紀錄保留）。
      * 回傳取消後的預約；找不到或已經取消時回傳 null，不做任何修改。
      */
