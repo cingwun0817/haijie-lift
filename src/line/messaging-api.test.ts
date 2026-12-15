@@ -88,4 +88,15 @@ describe("Messaging API 客戶端", () => {
 
     await expect(client.push("U123", messages)).rejects.toThrow(/push.*fetch failed/);
   });
+
+  it("access token 格式不對（例如貼上時多了換行）時丟出錯誤，錯誤訊息不含 token，也不送出請求", async () => {
+    const { fetch, calls } = fakeFetch();
+    const client = createMessagingApiClient({ accessToken: `${TOKEN}\nsecond-line`, fetch });
+
+    const error = await client.push("U123", messages).catch((e: unknown) => e);
+
+    expect(String(error)).toMatch(/push.*access token/);
+    expect(String(error)).not.toContain(TOKEN);
+    expect(calls).toEqual([]);
+  });
 });

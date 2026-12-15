@@ -41,6 +41,8 @@ docker compose up
 | `DB_HOST_PORT` | `3306` | MariaDB 對本機開放的埠 |
 | `APP_HOST_PORT` | `3000` | Next.js 對本機開放的埠 |
 
+`DEV_MODE=false` 時（例如透過 cloudflared 公開平台），`SESSION_SECRET` 還是預設值、或系統管理員的密碼還能用預設的 `admin-dev-password` 登入，平台會**拒絕啟動**並在 log 說明修法（`src/auth/insecure-defaults.ts`）。`ADMIN_PASSWORD` 只在第一次建立帳號時生效，已經建過的話要 `docker compose down -v` 重建（會清空開發資料），見 [`docs/line-setup.md`](docs/line-setup.md) 第 3 步。
+
 ### 開發模式：模擬 LINE 登入
 
 還沒有 LINE Login channel 前，登入頁會多一個「模擬 LINE 登入（開發模式）」，或直接開 <http://localhost:3000/dev/login>：選任何一位使用者，當作他用 LINE 登入平台，也可以模擬尚未加入的 LINE 帳號。登入後的流程和真正的 LINE Login 相同（`completeLineLogin`）。開發模式關閉時這一頁和它的 Server Action 一律 404。

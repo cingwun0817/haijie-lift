@@ -63,7 +63,12 @@ export async function callLineApi(
   { accessToken, fetch = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS }: LineApiConnection,
 ): Promise<Response> {
   const headers = new Headers(init.headers);
-  headers.set("Authorization", `Bearer ${accessToken}`);
+  try {
+    headers.set("Authorization", `Bearer ${accessToken}`);
+  } catch {
+    // Node 的錯誤訊息會帶出整個標頭值（也就是 token），不要往外傳
+    throw new LineApiError(`LINE API ${name} 失敗：access token 格式不正確（例如多了換行或空白），請重新複製`, null, null);
+  }
   let response: Response;
   try {
     response = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(timeoutMs) });
