@@ -6,6 +6,8 @@ import type { Store } from "./store";
 import type { CommandContext, Reservation, User } from "./types";
 
 const db = openTestDatabase();
+/** 並行壓力測試預設的輪數；驗收時用 STRESS_ROUNDS=500 以上跑 */
+const STRESS_ROUNDS_DEFAULT = 50;
 const admin: CommandContext = { actor: { type: "admin", adminId: 1 }, now: new Date("2026-12-13T01:00:00Z") };
 let rules: ReservationRules;
 let siteId: number;
@@ -114,6 +116,45 @@ describe("預約規則模組（MariaDB）", () => {
     expect((await rules.queries.listAuditLog()).filter((e) => e.action === "reservation.cancelled")).toHaveLength(1);
     const asHua: CommandContext = { actor: { type: "user", userId: hua.value.id }, now: admin.now };
     expect((await rules.commands.reserve(asHua, { liftId: lift.value.id, date: "2026-12-14" })).ok).toBe(true);
+  });
+
+  it("提交時遇到死結：整個交易撤回後重試，只取消一次、只寫一筆操作紀錄、只推播一次", async () => {
+    const lift = await rules.commands.createLift(admin, { siteId, code: "A-01", name: "一號車", note: "" });
+    const ming = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "王小明", phone: "0912345678", trade: "partition" });
+    if (!lift.ok || !ming.ok) throw new Error("setup failed");
+    await rules.commands.activateUser(admin, ming.value.id);
+    const reserved = await rules.commands.adminReserve(admin, { userId: ming.value.id, liftId: lift.value.id, date: "2026-12-14" });
+    if (!reserved.ok) throw new Error("setup failed");
+    // 連線池的第一次提交改成丟出死結（還沒提交，交易由儲存撤回）
+    let deadlocks = 1;
+    const pool = new Proxy(db.pool, {
+      get(target, prop) {
+        if (prop === "getConnection") {
+          return async () => {
+            const conn = await target.getConnection();
+            const commit = conn.commit.bind(conn);
+            return Object.assign(conn, {
+              commit: async () => {
+                if (deadlocks-- > 0) throw Object.assign(new Error("Deadlock found"), { errno: 1213, code: "ER_LOCK_DEADLOCK" });
+                return commit();
+              },
+            });
+          };
+        }
+        const value = Reflect.get(target, prop);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const auditBefore = (await rules.queries.listAuditLog()).length;
+
+    const result = await createReservationRules(createMariaDbStore(pool)).commands.adminCancelReservation(admin, reserved.value.id);
+
+    expect(deadlocks).toBe(-1);
+    expect(result.ok && result.notifications.map((n) => n.kind)).toEqual(["reservation.cancelled_by_manager"]);
+    const log = await rules.queries.listAuditLog();
+    expect(log).toHaveLength(auditBefore + 1);
+    expect(log[0].action).toBe("reservation.cancelled");
+    expect((await createMariaDbStore(db.pool).reservations.findById(reserved.value.id))?.status).toBe("cancelled");
   });
 
   it("調整角色後立刻生效，操作紀錄的角色與管道寫入資料庫並可讀回", async () => {
@@ -251,6 +292,242 @@ describe("預約規則模組（MariaDB）", () => {
       const log = await rules.queries.listAuditLog();
       expect(log.filter((e) => e.action === "reservation.cancelled")).toHaveLength(4);
     });
+  });
+
+  describe("鎖順序壓力測試（輪數預設 STRESS_ROUNDS_DEFAULT，可用環境變數 STRESS_ROUNDS 調高）", () => {
+    const rounds = Number(process.env.STRESS_ROUNDS ?? STRESS_ROUNDS_DEFAULT);
+    const timeout = 60_000 + rounds * 200;
+
+    // 關掉死結重試：只靠上鎖順序也不能出錯，重試不會掩蓋順序的問題
+    beforeEach(() => {
+      rules = createReservationRules(createMariaDbStore(db.pool, { transactionRetries: 0 }));
+    });
+
+    async function activeUsers(prefix: string, n: number): Promise<User[]> {
+      const users = [];
+      for (let i = 0; i < n; i++) {
+        const registered = await rules.commands.registerUser(admin, { lineUserId: `U-${prefix}-${i}`, name: `${prefix}${i}`, phone: "0912345678", trade: "partition" });
+        if (!registered.ok) throw new Error("setup failed");
+        await rules.commands.activateUser(admin, registered.value.id);
+        users.push(registered.value);
+      }
+      return users;
+    }
+
+    it(
+      "6 位使用者搶同一台車、管理者同時設成維修中／除役：管理者每輪都成功，先成立的預約都被連帶取消",
+      async () => {
+        const users = await activeUsers("搶車", 6);
+        const failures: string[] = [];
+
+        for (let i = 0; i < rounds; i++) {
+          const status = i % 2 === 0 ? "maintenance" : "retired";
+          const lift = await rules.commands.createLift(admin, { siteId, code: `H-${i}`, name: "車", note: "" });
+          if (!lift.ok) throw new Error(lift.error.message);
+
+          const [change, ...reserves] = await Promise.allSettled([
+            rules.commands.setLiftStatus(admin, lift.value.id, status),
+            ...users.map((u, d) =>
+              rules.commands.reserve({ actor: { type: "user", userId: u.id }, now: admin.now }, { liftId: lift.value.id, date: `2026-12-${14 + d}` }),
+            ),
+          ]);
+
+          if (change.status === "rejected") failures.push(`第 ${i} 輪${status}：${change.reason}`);
+          else if (!change.value.ok) failures.push(`第 ${i} 輪${status}：${change.value.error.message}`);
+          for (const r of reserves) {
+            if (r.status === "rejected") failures.push(`第 ${i} 輪預約：${r.reason}`);
+            else if (!r.value.ok && r.value.error.code !== "lift_unavailable") failures.push(`第 ${i} 輪預約：${r.value.error.message}`);
+          }
+          if (change.status === "fulfilled" && change.value.ok) {
+            const succeeded = reserves.flatMap((r) => (r.status === "fulfilled" && r.value.ok ? [r.value.value.id] : []));
+            const cancelled = change.value.value.cancelled.map((c) => c.id);
+            if (cancelled.sort().join() !== succeeded.sort().join()) failures.push(`第 ${i} 輪：連帶取消 ${cancelled}，成立的預約 ${succeeded}`);
+          }
+          if (status === "maintenance") await rules.commands.setLiftStatus(admin, lift.value.id, "retired");
+        }
+
+        expect(failures).toEqual([]);
+      },
+      timeout,
+    );
+
+    it(
+      "使用者同時預約 6 台車、管理者同時停用他：管理者每輪都成功，先成立的預約都被連帶取消",
+      async () => {
+        const liftIds: number[] = [];
+        for (let i = 0; i < 6; i++) {
+          const lift = await rules.commands.createLift(admin, { siteId, code: `D-${i}`, name: "車", note: "" });
+          if (!lift.ok) throw new Error("setup failed");
+          liftIds.push(lift.value.id);
+        }
+        const failures: string[] = [];
+
+        for (let i = 0; i < rounds; i++) {
+          const [ming] = await activeUsers(`停用${i}-`, 1);
+          const as: CommandContext = { actor: { type: "user", userId: ming.id }, now: admin.now };
+
+          const [change, ...reserves] = await Promise.allSettled([
+            rules.commands.disableUser(admin, ming.id),
+            ...liftIds.map((liftId, d) => rules.commands.reserve(as, { liftId, date: `2026-12-${14 + d}` })),
+          ]);
+
+          if (change.status === "rejected") failures.push(`第 ${i} 輪停用：${change.reason}`);
+          else if (!change.value.ok) failures.push(`第 ${i} 輪停用：${change.value.error.message}`);
+          for (const r of reserves) {
+            if (r.status === "rejected") failures.push(`第 ${i} 輪預約：${r.reason}`);
+            else if (!r.value.ok && r.value.error.code !== "user_not_active") failures.push(`第 ${i} 輪預約：${r.value.error.message}`);
+          }
+          if (change.status === "fulfilled" && change.value.ok) {
+            const succeeded = reserves.flatMap((r) => (r.status === "fulfilled" && r.value.ok ? [r.value.value.id] : []));
+            const cancelled = change.value.value.cancelled.map((c) => c.id);
+            if (cancelled.sort().join() !== succeeded.sort().join()) failures.push(`第 ${i} 輪：連帶取消 ${cancelled}，成立的預約 ${succeeded}`);
+          }
+        }
+
+        expect(failures).toEqual([]);
+      },
+      timeout,
+    );
+
+    it(
+      "使用者取消和同一台車設成維修中／除役同時發生：每輪都不會出錯，預約只被取消一次",
+      async () => {
+        const registered = await rules.commands.registerUser(admin, { lineUserId: "U-ming", name: "王小明", phone: "0912345678", trade: "partition" });
+        if (!registered.ok) throw new Error("setup failed");
+        await rules.commands.activateUser(admin, registered.value.id);
+        const asMing: CommandContext = { actor: { type: "user", userId: registered.value.id }, now: admin.now };
+        const failures: string[] = [];
+
+        for (let i = 0; i < rounds; i++) {
+          const status = i % 2 === 0 ? "maintenance" : "retired";
+          const lift = await rules.commands.createLift(admin, { siteId, code: `S-${i}`, name: "車", note: "" });
+          if (!lift.ok) throw new Error(lift.error.message);
+          const reserved = await rules.commands.reserve(asMing, { liftId: lift.value.id, date: "2026-12-14" });
+          if (!reserved.ok) throw new Error(reserved.error.message);
+
+          const [cancelled, changed] = await Promise.allSettled([
+            rules.commands.cancelReservation(asMing, reserved.value.id),
+            rules.commands.setLiftStatus(admin, lift.value.id, status),
+          ]);
+
+          if (cancelled.status === "rejected") failures.push(`第 ${i} 輪取消：${cancelled.reason}`);
+          if (changed.status === "rejected") failures.push(`第 ${i} 輪${status}：${changed.reason}`);
+          if (cancelled.status === "fulfilled" && changed.status === "fulfilled") {
+            if (!changed.value.ok) failures.push(`第 ${i} 輪${status}：${changed.value.error.message}`);
+            const byLift = changed.value.ok ? changed.value.value.cancelled.length : 0;
+            const byUser = cancelled.value.ok ? 1 : 0;
+            if (byLift + byUser !== 1) failures.push(`第 ${i} 輪取消了 ${byLift + byUser} 次`);
+            if (!cancelled.value.ok && cancelled.value.error.code !== "reservation_not_active") {
+              failures.push(`第 ${i} 輪取消：${cancelled.value.error.message}`);
+            }
+          }
+          // 維修中的車也除役，騰出廠區的名額
+          if (status === "maintenance") await rules.commands.setLiftStatus(admin, lift.value.id, "retired");
+        }
+
+        expect(failures).toEqual([]);
+        const log = await rules.queries.listAuditLog();
+        expect(log.filter((e) => e.action === "reservation.cancelled")).toHaveLength(rounds);
+      },
+      timeout,
+    );
+
+    it(
+      "使用者取消自己在兩台車上的預約和管理者停用他同時發生：每輪都不會出錯，每筆預約只被取消一次",
+      async () => {
+        const liftIds: number[] = [];
+        for (const code of ["A-01", "A-02"]) {
+          const lift = await rules.commands.createLift(admin, { siteId, code, name: "車", note: "" });
+          if (!lift.ok) throw new Error("setup failed");
+          liftIds.push(lift.value.id);
+        }
+        const failures: string[] = [];
+        let cancelledTotal = 0;
+
+        for (let i = 0; i < rounds; i++) {
+          const registered = await rules.commands.registerUser(admin, { lineUserId: `U-${i}`, name: `使用者${i}`, phone: "0912345678", trade: "partition" });
+          if (!registered.ok) throw new Error(registered.error.message);
+          await rules.commands.activateUser(admin, registered.value.id);
+          const as: CommandContext = { actor: { type: "user", userId: registered.value.id }, now: admin.now };
+          const reservations: Reservation[] = [];
+          for (const [d, liftId] of liftIds.entries()) {
+            // 每輪用不同的日期，前幾輪取消的預約不會擋到
+            const date = new Date(Date.UTC(2026, 11, 14 + (i % 300) + d * 300)).toISOString().slice(0, 10);
+            const r = await rules.commands.adminReserve(admin, { userId: registered.value.id, liftId, date });
+            if (!r.ok) throw new Error(r.error.message);
+            reservations.push(r.value);
+          }
+
+          const [disabled, ...cancels] = await Promise.allSettled([
+            rules.commands.disableUser(admin, registered.value.id),
+            ...reservations.map((r) => rules.commands.adminCancelReservation(admin, r.id)),
+            rules.commands.cancelReservation(as, reservations[0].id),
+          ]);
+
+          if (disabled.status === "rejected") failures.push(`第 ${i} 輪停用：${disabled.reason}`);
+          else if (!disabled.value.ok) failures.push(`第 ${i} 輪停用：${disabled.value.error.message}`);
+          else cancelledTotal += disabled.value.value.cancelled.length;
+          for (const c of cancels) {
+            if (c.status === "rejected") failures.push(`第 ${i} 輪取消：${c.reason}`);
+            else if (c.value.ok) cancelledTotal++;
+            else if (!["reservation_not_active", "cancel_deadline_passed"].includes(c.value.error.code)) {
+              failures.push(`第 ${i} 輪取消：${c.value.error.message}`);
+            }
+          }
+        }
+
+        expect(failures).toEqual([]);
+        expect(cancelledTotal).toBe(rounds * 2);
+        const log = await rules.queries.listAuditLog();
+        expect(log.filter((e) => e.action === "reservation.cancelled")).toHaveLength(rounds * 2);
+      },
+      timeout,
+    );
+
+    it(
+      "管理者改派到某台車、同時那台車設成維修中／除役、使用者也同時取消：每輪都不會出錯，不會留下那台車的有效預約",
+      async () => {
+        const registered = await rules.commands.registerUser(admin, { lineUserId: "U-ming", name: "王小明", phone: "0912345678", trade: "partition" });
+        if (!registered.ok) throw new Error("setup failed");
+        await rules.commands.activateUser(admin, registered.value.id);
+        const asMing: CommandContext = { actor: { type: "user", userId: registered.value.id }, now: admin.now };
+        const from = await rules.commands.createLift(admin, { siteId, code: "FROM", name: "車", note: "" });
+        if (!from.ok) throw new Error("setup failed");
+        const failures: string[] = [];
+        const expected = ["reservation_not_active", "reservation_reassigned", "lift_unavailable"];
+
+        for (let i = 0; i < rounds; i++) {
+          const status = i % 2 === 0 ? "maintenance" : "retired";
+          const target = await rules.commands.createLift(admin, { siteId, code: `T-${i}`, name: "車", note: "" });
+          if (!target.ok) throw new Error(target.error.message);
+          const date = new Date(Date.UTC(2026, 11, 14 + (i % 300))).toISOString().slice(0, 10);
+          const reserved = await rules.commands.adminReserve(admin, { userId: registered.value.id, liftId: from.value.id, date });
+          if (!reserved.ok) throw new Error(reserved.error.message);
+
+          const results = await Promise.allSettled([
+            rules.commands.reassignReservation(admin, reserved.value.id, target.value.id),
+            rules.commands.setLiftStatus(admin, target.value.id, status),
+            rules.commands.cancelReservation(asMing, reserved.value.id, from.value.id),
+          ]);
+
+          for (const r of results) {
+            if (r.status === "rejected") failures.push(`第 ${i} 輪：${r.reason}`);
+            else if (!r.value.ok && !expected.includes(r.value.error.code)) failures.push(`第 ${i} 輪：${r.value.error.message}`);
+          }
+          const active = await createMariaDbStore(db.pool).reservations.listActive({ from: date, to: date });
+          if (active.some((r) => r.liftId === target.value.id)) failures.push(`第 ${i} 輪：${status}的車還有有效預約`);
+          // 還有效（被改派又被連帶取消之外的情況）就取消，下一輪同一天可以再預約
+          if (active.some((r) => r.id === reserved.value.id)) await rules.commands.adminCancelReservation(admin, reserved.value.id);
+          if (status === "maintenance") await rules.commands.setLiftStatus(admin, target.value.id, "retired");
+        }
+
+        expect(failures).toEqual([]);
+        // 每輪的預約最後都剛好被取消一次（使用者取消、連帶取消或上面補的取消）
+        const log = await rules.queries.listAuditLog();
+        expect(log.filter((e) => e.action === "reservation.cancelled")).toHaveLength(rounds);
+      },
+      timeout,
+    );
   });
 
   it("首次加入依序存名字、電話，選工種後建立使用者並刪除草稿；電話和工種寫入資料庫", async () => {
