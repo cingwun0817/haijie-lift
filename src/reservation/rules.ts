@@ -1115,16 +1115,43 @@ export function createReservationRules(store: Store) {
     }
   }
 
+  /**
+   * 在交易內鎖住預約、再確認仍然有效（和 expectedLiftId 有給時車子沒變），才取消並寫入操作紀錄。
+   * 使用者取消、管理者取消共用；鎖住同一筆預約，和管理者改派互斥。
+   * 回傳取消後的預約和取消當時的車、廠區（可能剛被改派，推播和操作紀錄以這個為準）。
+   */
+  async function cancelLocked(
+    ctx: CommandContext,
+    op: ResolvedOperator,
+    user: User | null,
+    reservationId: number,
+    expectedLiftId?: number,
+  ): Promise<{ cancelled: Reservation; lift: Lift | null; site: Site | null } | RuleError> {
+    return store.transaction(async (tx) => {
+      // 第一個讀取就是鎖定讀取，MariaDB 的 snapshot isolation 不會因並發修改報錯
+      const current = await tx.reservations.lock(reservationId);
+      if (!current || current.status !== "active") return reservationNotActive();
+      if (expectedLiftId !== undefined && current.liftId !== expectedLiftId) return reservationReassigned();
+      const [lift, site] = await Promise.all([tx.lifts.findById(current.liftId), tx.sites.findById(current.siteId)]);
+      const cancelled = await tx.reservations.cancel(reservationId, { at: ctx.now, by: ctx.actor });
+      if (!cancelled) return reservationNotActive();
+      await tx.auditLog.append({
+        occurredAt: ctx.now,
+        ...auditActor(op),
+        action: "reservation.cancelled",
+        target: { type: "reservation", id: cancelled.id },
+        summary: reservationSummary(cancelled, lift, site, user),
+      });
+      return { cancelled, lift, site };
+    });
+  }
+
   const cancelCommands = {
     /**
      * 使用者取消自己的預約；只能在期限前取消。取消採軟刪除，預約仍然保留。
-     * expected.liftId 是使用者按下取消時看到的車：預約已被管理者改派到別台時不取消，回報 reservation_reassigned。
+     * expectedLiftId 是使用者按下取消時看到的車：預約已被管理者改派到別台時不取消，回報 reservation_reassigned。
      */
-    async cancelReservation(
-      ctx: CommandContext,
-      reservationId: number,
-      expected: { liftId?: number } = {},
-    ): Promise<CommandResult<Reservation>> {
+    async cancelReservation(ctx: CommandContext, reservationId: number, expectedLiftId?: number): Promise<CommandResult<Reservation>> {
       if (ctx.actor.type !== "user") return fail({ code: "forbidden", message: "只有使用者可以取消自己的預約" });
       const actor = ctx.actor;
       // 交易外先讀一次，及早回報找不到、不是自己的、已取消、已過期限；
@@ -1139,25 +1166,9 @@ export function createReservationRules(store: Store) {
       const op = await resolveOperator(ctx);
       if ("code" in op) return fail(op);
       const user = await store.users.findById(before.userId);
-      const outcome = await store.transaction(async (tx): Promise<Reservation | RuleError> => {
-        // 先鎖住預約再比對（第一個讀取就是鎖定讀取，MariaDB 的 snapshot isolation 不會因並發修改報錯）
-        const current = await tx.reservations.lock(reservationId);
-        if (!current || current.status !== "active") return reservationNotActive();
-        if (expected.liftId !== undefined && current.liftId !== expected.liftId) return reservationReassigned();
-        const [lift, site] = await Promise.all([tx.lifts.findById(current.liftId), tx.sites.findById(current.siteId)]);
-        const after = await tx.reservations.cancel(reservationId, { at: ctx.now, by: actor });
-        if (!after) return reservationNotActive();
-        await tx.auditLog.append({
-          occurredAt: ctx.now,
-          ...auditActor(op),
-          action: "reservation.cancelled",
-          target: { type: "reservation", id: after.id },
-          summary: reservationSummary(after, lift, site, user),
-        });
-        return after;
-      });
+      const outcome = await cancelLocked(ctx, op, user, reservationId, expectedLiftId);
       if ("code" in outcome) return fail(outcome);
-      return { ok: true, value: outcome, notifications: [] };
+      return { ok: true, value: outcome.cancelled, notifications: [] };
     },
 
     /**
@@ -1172,23 +1183,8 @@ export function createReservationRules(store: Store) {
       if (!before) return fail(reservationNotFound());
       if (before.status !== "active") return fail(reservationNotActive());
       const user = await store.users.findById(before.userId);
-      const outcome = await store.transaction(async (tx) => {
-        const current = await tx.reservations.lock(reservationId);
-        if (!current || current.status !== "active") return null;
-        // 可能剛被改派：推播和操作紀錄用取消當時的車
-        const [lift, site] = await Promise.all([tx.lifts.findById(current.liftId), tx.sites.findById(current.siteId)]);
-        const after = await tx.reservations.cancel(reservationId, { at: ctx.now, by: ctx.actor });
-        if (!after) return null;
-        await tx.auditLog.append({
-          occurredAt: ctx.now,
-          ...auditActor(op),
-          action: "reservation.cancelled",
-          target: { type: "reservation", id: after.id },
-          summary: reservationSummary(after, lift, site, user),
-        });
-        return { cancelled: after, lift, site };
-      });
-      if (!outcome) return fail(reservationNotActive());
+      const outcome = await cancelLocked(ctx, op, user, reservationId);
+      if ("code" in outcome) return fail(outcome);
       const { cancelled, lift, site } = outcome;
       const notifications = lift ? managerCancelNotifications(cancelled, lift, site, op.userId) : [];
       return { ok: true, value: cancelled, notifications };
@@ -1218,7 +1214,7 @@ export function createReservationRules(store: Store) {
       if (target.id === before.liftId) return fail(reassignSameLift(target, targetSite));
       if (target.status !== "available") return fail(liftUnavailable(target, targetSite));
       const outcome = await (async (): Promise<
-        { reservation: Reservation; lift: Lift; site: Site | null; from: { lift: Lift | null; site: Site | null } } | RuleError
+        { reservation: Reservation; lift: Lift; site: Site | null; previous: { lift: Lift | null; site: Site | null } } | RuleError
       > => {
         try {
           return await store.transaction(async (tx) => {
@@ -1229,8 +1225,8 @@ export function createReservationRules(store: Store) {
             if (!current) return liftNotFound();
             const reservation = await tx.reservations.lock(reservationId);
             if (!reservation || reservation.status !== "active") return reservationNotActive();
-            if (reservation.liftId === current.id) return reassignSameLift(current, targetSite);
             const site = current.siteId === target.siteId ? targetSite : await tx.sites.findById(current.siteId);
+            if (reservation.liftId === current.id) return reassignSameLift(current, site);
             if (current.status !== "available") return liftUnavailable(current, site);
             // 交易外讀到之後可能剛被別人改派過：原本的車以鎖住後的預約為準
             const [prevLift, prevSite] =
@@ -1239,7 +1235,7 @@ export function createReservationRules(store: Store) {
                 : await Promise.all([tx.lifts.findById(reservation.liftId), tx.sites.findById(reservation.siteId)]);
             const after = await tx.reservations.reassign(reservationId, { liftId: current.id, siteId: current.siteId });
             if (!after) return reservationNotActive();
-            const from = {
+            const beforeSummary = {
               liftId: reservation.liftId,
               liftCode: prevLift?.code ?? "",
               siteId: reservation.siteId,
@@ -1251,9 +1247,9 @@ export function createReservationRules(store: Store) {
               ...auditActor(op),
               action: "reservation.reassigned",
               target: { type: "reservation", id: after.id },
-              summary: { ...reservationSummary(after, current, site, user), before: from, after: to },
+              summary: { ...reservationSummary(after, current, site, user), before: beforeSummary, after: to },
             });
-            return { reservation: after, lift: current, site, from: { lift: prevLift, site: prevSite } };
+            return { reservation: after, lift: current, site, previous: { lift: prevLift, site: prevSite } };
           });
         } catch (err) {
           if (!(err instanceof UniqueViolationError)) throw err;
@@ -1264,9 +1260,9 @@ export function createReservationRules(store: Store) {
         }
       })();
       if ("code" in outcome) return fail(outcome);
-      const { lift: prevLift, site: prevSite } = outcome.from;
-      const notifications = prevLift
-        ? reassignNotifications(outcome.reservation, { lift: prevLift, site: prevSite }, { lift: outcome.lift, site: outcome.site }, op.userId)
+      const { previous } = outcome;
+      const notifications = previous.lift
+        ? reassignNotifications(outcome.reservation, { lift: previous.lift, site: previous.site }, { lift: outcome.lift, site: outcome.site }, op.userId)
         : [];
       return { ok: true, value: outcome.reservation, notifications };
     },

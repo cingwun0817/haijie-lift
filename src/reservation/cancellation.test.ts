@@ -197,7 +197,7 @@ describe("指定按下取消時的車：預約已被改派就不取消", () => {
     const moved = await rules.commands.reassignReservation(admin, r.id, a02.id);
     if (!moved.ok) throw new Error(`setup failed: ${moved.error.message}`);
 
-    const result = await rules.commands.cancelReservation(as(ming), r.id, { liftId: a01.id });
+    const result = await rules.commands.cancelReservation(as(ming), r.id, a01.id);
 
     expect(result).toEqual({
       ok: false,
@@ -212,7 +212,7 @@ describe("指定按下取消時的車：預約已被改派就不取消", () => {
     const ming = await user("王小明");
     const r = await reserve(ming, a01, "2026-12-14");
 
-    const result = await rules.commands.cancelReservation(as(ming), r.id, { liftId: a01.id });
+    const result = await rules.commands.cancelReservation(as(ming), r.id, a01.id);
 
     expect(result.ok && result.value.status).toBe("cancelled");
   });
@@ -222,29 +222,12 @@ describe("指定按下取消時的車：預約已被改派就不取消", () => {
     const a02 = await lift("A-02");
     const ming = await user("王小明");
     const r = await reserve(ming, a01, "2026-12-14");
-    await rules.commands.reassignReservation(admin, r.id, a02.id);
+    const moved = await rules.commands.reassignReservation(admin, r.id, a02.id);
+    if (!moved.ok) throw new Error(`setup failed: ${moved.error.message}`);
 
-    const result = await rules.commands.cancelReservation(as(ming), r.id, { liftId: a02.id });
+    const result = await rules.commands.cancelReservation(as(ming), r.id, a02.id);
 
     expect(result.ok && result.value).toMatchObject({ status: "cancelled", liftId: a02.id });
-  });
-
-  it("同時改派和帶著原本的車取消：改派成功時預約不會被取消", async () => {
-    const a01 = await lift("A-01");
-    const a02 = await lift("A-02");
-    const ming = await user("王小明");
-    const r = await reserve(ming, a01, "2026-12-14");
-
-    const [moved, cancelled] = await Promise.all([
-      rules.commands.reassignReservation(admin, r.id, a02.id),
-      rules.commands.cancelReservation(as(ming), r.id, { liftId: a01.id }),
-    ]);
-
-    // 兩個只會有一個成功
-    expect([moved.ok, cancelled.ok].filter(Boolean)).toHaveLength(1);
-    const mine = (await rules.queries.myReservations(ming.id, now)).map((i) => i.reservation);
-    if (moved.ok) expect(mine).toEqual([{ ...r, liftId: a02.id }]);
-    else expect(mine).toEqual([]);
   });
 });
 

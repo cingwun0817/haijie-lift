@@ -559,7 +559,7 @@ describe("預約規則模組（MariaDB）", () => {
 
           const [moved, cancelled] = await Promise.all([
             rules.commands.reassignReservation(admin, id, a02),
-            rules.commands.cancelReservation(asMing, id, { liftId: a01 }),
+            rules.commands.cancelReservation(asMing, id, a01),
           ]);
 
           const after = (await createMariaDbStore(db.pool).reservations.findById(id))!;

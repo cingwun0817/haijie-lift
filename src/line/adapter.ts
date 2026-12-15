@@ -505,7 +505,7 @@ export function createLineAdapter({
     const reassigned = item ? reassignedSince(item, params) : null;
     if (reassigned) return reassigned;
     const liftId = idParam(params, "lift");
-    const result = await rules.commands.cancelReservation(asUser(user), reservationId, liftId === null ? {} : { liftId });
+    const result = await rules.commands.cancelReservation(asUser(user), reservationId, liftId ?? undefined);
     if (!result.ok) {
       if (result.error.code === "reservation_reassigned") {
         const moved = await findMine(user, reservationId);
