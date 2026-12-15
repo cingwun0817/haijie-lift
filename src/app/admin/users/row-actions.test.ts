@@ -19,6 +19,19 @@ describe("使用者列的操作", () => {
     expect(userRowActions(user).slots).toEqual(slots);
   });
 
+  it("已停用的列，按鈕寫「重新啟用」，確認框說明停用時取消的預約不會恢復", () => {
+    const confirm = userRowActions({ ...pending, status: "disabled" }).activateConfirm;
+    expect(confirm?.label).toBe("重新啟用");
+    expect(confirm?.title).toBe("重新啟用 王小明？");
+    expect(confirm?.description).toContain("停用時取消的預約不會恢復");
+  });
+
+  it("待啟用的列，按鈕寫「啟用」", () => {
+    const confirm = userRowActions(pending).activateConfirm;
+    expect(confirm?.label).toBe("啟用");
+    expect(confirm?.title).toBe("啟用 王小明？");
+  });
+
   describe("停用前要先確認", () => {
     it("確認框寫出停用的是誰，並說明今天以後的預約會被取消", () => {
       const confirm = userRowActions({ ...pending, status: "active" }).disableConfirm;

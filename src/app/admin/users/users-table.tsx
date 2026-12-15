@@ -37,7 +37,7 @@ import {
   type UserStatus,
 } from "@/reservation/types";
 import { USER_ROLE, USER_STATUS, USER_STATUS_ORDER } from "../../user-status";
-import { userRowActions } from "./row-actions";
+import { userRowActions, type RowActionSlot } from "./row-actions";
 import { activateUserAction, changeUserRoleAction, disableUserAction, updateUserAction } from "./actions";
 
 /**
@@ -52,6 +52,12 @@ export type UserRow = User & {
 };
 
 const CANNOT_MANAGE_HINT = "管理者只能處理角色為使用者的人";
+
+/** 操作欄：按鈕間距和啟用、停用位置的寬度（放得下「重新啟用」） */
+const ACTION_GAP = 12;
+const ACTIVATE_SLOT_WIDTH = 104;
+const DISABLE_SLOT_WIDTH = 72;
+const DIVIDER_WIDTH = 1;
 
 
 type Filter = UserStatus | "all";
@@ -198,8 +204,8 @@ function EditUserForm({ user, onCancel, onSaved }: { user: User; onCancel: () =>
 }
 
 /**
- * 一列的操作按鈕。啟用、編輯、停用各佔固定寬度的位置，沒有的按鈕留空，
- * 不同狀態的列按鈕都對齊在同一欄；停用和其他按鈕用分隔線隔開（#58）。
+ * 一列的操作按鈕，依 userRowActions 的順序排列。啟用和停用各佔固定寬度，沒有停用的列在右邊留同樣寬的空白，
+ * 不同狀態的列「編輯」都對齊在同一個位置（#58）。
  */
 function RowActions({
   user,
@@ -216,58 +222,63 @@ function RowActions({
   onDisable: () => void;
   onEdit: () => void;
 }) {
-  const { slots, disableConfirm } = userRowActions(user);
-  const reactivate = user.status === "disabled";
+  const { slots, activateConfirm, disableConfirm } = userRowActions(user);
+  const render = (slot: RowActionSlot) => {
+    switch (slot) {
+      case "activate":
+        return (
+          activateConfirm && (
+            <div key={slot} style={{ width: ACTIVATE_SLOT_WIDTH, textAlign: "right" }}>
+              <Popconfirm
+                title={activateConfirm.title}
+                description={activateConfirm.description}
+                okText="啟用"
+                cancelText="取消"
+                onConfirm={onActivate}
+              >
+                <Button type="primary" ghost size="small" icon={<CheckCircleOutlined />} loading={activating}>
+                  {activateConfirm.label}
+                </Button>
+              </Popconfirm>
+            </div>
+          )
+        );
+      case "edit":
+        return (
+          <Button key={slot} type="text" size="small" icon={<EditOutlined />} onClick={onEdit}>
+            編輯
+          </Button>
+        );
+      case "divider":
+        return <Divider key={slot} orientation="vertical" style={{ margin: 0 }} />;
+      case "disable":
+        return (
+          disableConfirm && (
+            <div key={slot} style={{ width: DISABLE_SLOT_WIDTH }}>
+              <Popconfirm
+                title={disableConfirm.title}
+                description={disableConfirm.description}
+                okText={disableConfirm.okText}
+                okButtonProps={{ danger: disableConfirm.danger }}
+                cancelText="取消"
+                onConfirm={onDisable}
+              >
+                <Button danger type="text" size="small" icon={<StopOutlined />} loading={disabling}>
+                  停用
+                </Button>
+              </Popconfirm>
+            </div>
+          )
+        );
+    }
+  };
   return (
     <Flex justify="flex-end" align="center" gap={ACTION_GAP}>
-      <div style={{ width: ACTIVATE_SLOT_WIDTH, textAlign: "right" }}>
-        {slots.includes("activate") && (
-          <Popconfirm
-            title={`${reactivate ? "重新啟用" : "啟用"} ${user.name}？`}
-            description={
-              reactivate
-                ? "重新啟用後他就能再預約，系統會推播通知他；停用時取消的預約不會恢復。"
-                : "啟用後他就能預約，系統會推播通知他。"
-            }
-            okText="啟用"
-            cancelText="取消"
-            onConfirm={onActivate}
-          >
-            <Button type="primary" ghost size="small" icon={<CheckCircleOutlined />} loading={activating}>
-              {reactivate ? "重新啟用" : "啟用"}
-            </Button>
-          </Popconfirm>
-        )}
-      </div>
-      <Button type="text" size="small" icon={<EditOutlined />} onClick={onEdit}>
-        編輯
-      </Button>
-      <Flex align="center" gap={ACTION_GAP} style={{ width: DISABLE_SLOT_WIDTH }}>
-        {disableConfirm && (
-          <>
-            <Divider orientation="vertical" style={{ margin: 0 }} />
-            <Popconfirm
-              title={disableConfirm.title}
-              description={disableConfirm.description}
-              okText={disableConfirm.okText}
-              okButtonProps={{ danger: disableConfirm.danger }}
-              cancelText="取消"
-              onConfirm={onDisable}
-            >
-              <Button danger type="text" size="small" icon={<StopOutlined />} loading={disabling}>
-                停用
-              </Button>
-            </Popconfirm>
-          </>
-        )}
-      </Flex>
+      {slots.map(render)}
+      {!slots.includes("disable") && <div style={{ width: DIVIDER_WIDTH + ACTION_GAP + DISABLE_SLOT_WIDTH }} />}
     </Flex>
   );
 }
-
-const ACTION_GAP = 12;
-const ACTIVATE_SLOT_WIDTH = 96;
-const DISABLE_SLOT_WIDTH = 88;
 
 export function UsersTable({
   users,
@@ -449,9 +460,9 @@ export function UsersTable({
     {
       title: "",
       key: "actions",
-      width: 300,
+      width: 320,
       align: "right",
-      // 小螢幕表格要左右捲動；啟用按鈕固定在右邊，不用捲動就按得到
+      // 小螢幕表格要左右捲動；操作欄固定在右邊，不用捲動就按得到
       fixed: "right",
       render: (_, user) =>
         !user.canManage ? (
@@ -510,7 +521,7 @@ export function UsersTable({
           dataSource={visible}
           loading={filtering}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
-          scroll={{ x: 1620 }}
+          scroll={{ x: 1640 }}
           locale={{
             emptyText: (
               <Empty
