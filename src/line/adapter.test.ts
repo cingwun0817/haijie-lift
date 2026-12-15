@@ -1447,7 +1447,7 @@ describe("報修", () => {
     expect(cards[0].texts).toContain("已有人報修");
     expect(cards[1].texts).toContain("維修中");
     expect(cards[1].texts).not.toContain("已有人報修");
-    expect(cards[0].buttons).toEqual([expect.objectContaining({ label: "報修這台", displayText: "報修 北廠 A-01" })]);
+    expect(cards[0].buttons).toEqual([expect.objectContaining({ label: "報修", displayText: "報修 北廠 A-01" })]);
   });
 
   it("故障描述必填：傳貼圖或空白時請他重新輸入，之後再傳文字仍會建立報修", async () => {

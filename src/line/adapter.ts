@@ -130,7 +130,7 @@ function idParam(params: URLSearchParams, name: string): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
-/** 車況卡片上的「預約」；label 用列表的短稱呼（listLiftLabel），30 列的 displayText 才不會撐大泡泡 */
+/** 車況卡片上的「預約」；按鈕文字要在 LIST_BUTTON_LABEL_MAX 字內，label 用列表的短稱呼（listLiftLabel），30 列的 displayText 才不會撐大泡泡 */
 export function bookAction(liftId: number, label: string, date: string): PostbackAction {
   return {
     type: "postback",
@@ -158,11 +158,11 @@ function repairSiteAction(site: Site, label: string): PostbackAction {
   };
 }
 
-/** 報修選車列表上的「報修這台」；label 同樣用列表的短稱呼 */
+/** 報修選車列表上的「報修」；按鈕文字要在 LIST_BUTTON_LABEL_MAX 字內，label 同樣用列表的短稱呼 */
 export function repairLiftAction(liftId: number, label: string): PostbackAction {
   return {
     type: "postback",
-    label: "報修這台",
+    label: "報修",
     data: new URLSearchParams({ action: REPAIR_LIFT_ACTION, lift: String(liftId) }).toString(),
     displayText: `報修 ${label}`,
   };
@@ -320,7 +320,7 @@ export function createLineAdapter({
     return [replies.repairPickSite(groups.map(({ site, days }) => ({ site, lifts: days.length })), repairSiteAction)];
   }
 
-  /** 選好廠區：列出這個廠區每台未除役的自走車，各附一個「報修這台」按鈕 */
+  /** 選好廠區：列出這個廠區每台未除役的自走車，各附一個「報修」按鈕 */
   async function onRepairSite(params: URLSearchParams): Promise<LineMessage[]> {
     const siteId = idParam(params, "site");
     const [days, openRepairs] = await Promise.all([

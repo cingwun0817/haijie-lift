@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { RESERVATION_NOTE_MAX_LENGTH, SITE_NAME_MAX_LENGTH, type Lift, type LiftDay, type MyReservation, type ReservationView, type Site } from "@/reservation/types";
 import type { FlexBox, FlexBubble, FlexButton, FlexMessage, FlexText, LineMessage, PostbackAction } from "./client";
 import { bookAction, cancelAction, repairLiftAction } from "./adapter";
-import { COLOR, jsonBytes, LINE_LIMITS, listLiftLabel } from "./flex";
+import { COLOR, jsonBytes, LINE_LIMITS, LIST_BUTTON_LABEL_MAX, listLiftLabel } from "./flex";
 import { replies } from "./replies";
 
 // 訊息組裝（Flex JSON、快速回覆）的單元測試：結構、顏色、按鈕，以及 LINE 的大小和數量上限。
@@ -389,7 +389,7 @@ describe("替代文字（altText）", () => {
     const my = action("我的預約");
     const flexMessages: LineMessage[] = [
       replies.dayCards(DATE, [day(l)], 7, book),
-      replies.repairPickLift([day(l)], {}, () => action("報修這台")),
+      replies.repairPickLift([day(l)], {}, () => action("報修")),
       replies.reserved(DATE, l, site(), "", my),
       replies.repairReported(DATE, l, site(), "壞".repeat(500)),
       ...replies.myReservations(
@@ -413,10 +413,10 @@ describe("替代文字（altText）", () => {
 });
 
 describe("報修選車（Flex）", () => {
-  it("一張泡泡列出全部的車，各附「報修這台」；維修中紅、已有人報修黃", () => {
+  it("一張泡泡列出全部的車，各附「報修」；維修中紅、已有人報修黃", () => {
     const days = Array.from({ length: 3 }, (_, i) => day({ ...lift(i + 1, `A-${i}`), status: i === 0 ? "maintenance" : "available" }));
 
-    const message = replies.repairPickLift(days, { 2: 1 }, (d) => action("報修這台", `action=repair-lift&lift=${d.lift.id}`));
+    const message = replies.repairPickLift(days, { 2: 1 }, (d) => action("報修", `action=repair-lift&lift=${d.lift.id}`));
 
     const rows = rowsOf(message);
     expect(rows).toHaveLength(3);
@@ -440,5 +440,60 @@ describe("報修選車（Flex）", () => {
     expect(rowsOf(message)).toHaveLength(30);
     expect(jsonBytes(message.contents)).toBeLessThanOrEqual(WORST_CASE_BUDGET);
     expectWithinLimits(message);
+  });
+});
+
+/**
+ * 列表列（車況卡片、報修選車）右邊按鈕的版面。LINE 手機版在按鈕欄太窄時把文字截成「…」（模擬器不會），
+ * 見 issue #56：mega 泡泡的按鈕欄約 71px，「報修這台」放不下，只顯示「報…」；「預約」兩個字放得下。
+ */
+describe("列表列的按鈕版面（手機 LINE 不截斷）", () => {
+  const longLift = (id: number) => lift(id, `JLG-1930ES-A-${"0".repeat(60)}${id}`, "我是一台自走車".repeat(30));
+  const longSite = site("第一工區北棟地下二樓停車場北棟地下二樓");
+
+  const cases: [string, () => FlexMessage][] = [
+    [
+      "報修選車卡片",
+      () =>
+        replies.repairPickLift(
+          [day(longLift(1), "available", null, longSite), day({ ...longLift(2), status: "maintenance" }, "maintenance", null, longSite)],
+          { 1: 1, 2: 1 },
+          (d) => repairLiftAction(d.lift.id, listLiftLabel(d.site.name, d.lift.code)),
+        ),
+    ],
+    [
+      "預約車況卡片",
+      () =>
+        replies.dayCards(
+          DATE,
+          [day(longLift(1), "available", null, longSite), day(longLift(2), "available", null, longSite)],
+          7,
+          (d) => bookAction(d.lift.id, listLiftLabel(d.site.name, d.lift.code), DATE),
+          { 1: 1 },
+        ),
+    ],
+  ];
+
+  it.each(cases)("%s：每列的按鈕文字最多 2 個字，不會被截成「…」", (_, build) => {
+    const labels = buttons(build().contents).map((b) => b.action.label);
+    expect(labels.length).toBeGreaterThan(0);
+    for (const label of labels) {
+      expect([...label].length).toBeLessThanOrEqual(LIST_BUTTON_LABEL_MAX);
+      expect(label).not.toContain("…");
+    }
+    expect(LIST_BUTTON_LABEL_MAX).toBe(2);
+  });
+
+  it.each(cases)("%s：車名、說明再長，每列仍是左 4、中 4、按鈕 3 的比例（按鈕欄寬度固定），左邊的文字換行", (_, build) => {
+    for (const row of rowsOf(build())) {
+      const [left, middle, right] = (row as FlexBox).contents;
+      expect([left, middle, right].map((c) => (c as FlexBox | FlexButton).flex)).toEqual([4, 4, 3]);
+      expect(right.type).toBe("button");
+      expect(texts(left).every((t) => t.wrap === true)).toBe(true);
+    }
+  });
+
+  it("報修按鈕的文字是「報修」，displayText 仍帶出是哪一台", () => {
+    expect(repairLiftAction(1, "北廠 A-01")).toMatchObject({ label: "報修", displayText: "報修 北廠 A-01" });
   });
 });
