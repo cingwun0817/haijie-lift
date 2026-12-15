@@ -179,37 +179,76 @@ describe("交易外讀到的預約在交易開始前剛被改派：以改派後�
   });
 });
 
-describe("交易外讀到的資料在交易開始前一直被別人改掉：管理者的操作仍然完成", () => {
-  /** 每個交易開始前都先執行一次 race（模擬別的交易一直剛好搶在前面完成） */
-  function raceBeforeEveryTransaction(inner: Store, race: (store: Store) => Promise<void>) {
-    return { ...inner, transaction: async (fn) => (await race(inner), inner.transaction(fn)) } satisfies Store;
-  }
-
-  /** 新的使用者預約這台車的下一天，像排在前面的預約先完成 */
-  function newReservationOn(liftId: number, siteId: number) {
-    let n = 0;
-    return async (store: Store) => {
-      n++;
-      const u = await store.users.insert({ lineUserId: `U-race-${n}`, name: `插隊${n}`, status: "active", role: "user", note: "", createdAt: now });
-      await store.reservations.insert({ date: `2026-12-${20 + n}`, liftId, siteId, userId: u.id, createdAt: now, createdBy: { type: "user", userId: u.id } });
+describe("交易外讀到的資料在交易開始前剛被別人改掉：以鎖住後讀到的為準完成", () => {
+  /** 下一個交易開始前先執行 race 一次（模擬別的交易剛好搶在前面完成） */
+  function raceBeforeNextTransaction(inner: Store, race: (store: Store) => Promise<void>): Store {
+    let pending: typeof race | null = race;
+    return {
+      ...inner,
+      async transaction(fn) {
+        const next = pending;
+        pending = null;
+        if (next) await next(inner);
+        return inner.transaction(fn);
+      },
     };
   }
 
-  it("設成維修中：交易開始前每次都多一筆別人的預約，仍然設定成功，連帶取消鎖住車時已經成立的所有預約", async () => {
+  it("設成維修中：多了一筆別人的預約，仍然設定成功，連帶取消也包含那筆", async () => {
     const inner = createMemoryStore();
     rules = createReservationRules(inner);
-    const { lift, reservations } = await setup();
-    const racing = newReservationOn(lift.id, lift.siteId);
-    rules = createReservationRules(raceBeforeEveryTransaction(inner, async (s) => {
-      // 只在設定狀態的交易前插隊；8 次比上鎖計畫能重來的次數還多
-      if ((await s.reservations.list({ liftId: lift.id })).length < reservations.length + 8) await racing(s);
-    }));
+    const { lift } = await setup();
+    rules = createReservationRules(
+      raceBeforeNextTransaction(inner, async (s) => {
+        const u = await s.users.insert({ lineUserId: "U-race", name: "插隊", status: "active", role: "user", note: "", createdAt: now });
+        await s.reservations.insert({ date: "2026-12-21", liftId: lift.id, siteId: lift.siteId, userId: u.id, createdAt: now, createdBy: { type: "user", userId: u.id } });
+      }),
+    );
 
     const result = await rules.commands.setLiftStatus(admin, lift.id, "maintenance");
 
     if (!result.ok) throw new Error(result.error.message);
     const all = await inner.reservations.list({ liftId: lift.id });
+    expect(all).toHaveLength(3);
     expect(result.value.cancelled.map((r) => r.id).sort()).toEqual(all.map((r) => r.id).sort());
     expect(all.every((r) => r.status === "cancelled")).toBe(true);
+  });
+
+  /** 在同一個交易之外直接把車換到另一個廠區 */
+  async function moveDirectly(s: Store, liftId: number, siteId: number) {
+    await s.lifts.update(liftId, { siteId });
+  }
+
+  it("預約：車子剛換到別的廠區，預約記下新的廠區", async () => {
+    const inner = createMemoryStore();
+    rules = createReservationRules(inner);
+    const { lift, users } = await setup();
+    const south = await rules.commands.createSite(admin, { name: "南廠" });
+    if (!south.ok) throw new Error("setup failed");
+    rules = createReservationRules(raceBeforeNextTransaction(inner, (s) => moveDirectly(s, lift.id, south.value.id)));
+
+    const result = await rules.commands.reserve({ actor: { type: "user", userId: users[0].id }, now }, { liftId: lift.id, date: "2026-12-20" });
+
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.siteId).toBe(south.value.id);
+    const [entry] = await rules.queries.listAuditLog();
+    expect(entry).toMatchObject({ action: "reservation.created", summary: expect.objectContaining({ siteId: south.value.id, siteName: "南廠" }) });
+  });
+
+  it("改派：新的車剛換到別的廠區，預約記下新車現在的廠區", async () => {
+    const inner = createMemoryStore();
+    rules = createReservationRules(inner);
+    const { reservations } = await setup();
+    const sites = await rules.queries.listSites();
+    const b = await rules.commands.createLift(admin, { siteId: sites[0].id, code: "B-01", name: "二號車", note: "" });
+    const south = await rules.commands.createSite(admin, { name: "南廠" });
+    if (!b.ok || !south.ok) throw new Error("setup failed");
+    rules = createReservationRules(raceBeforeNextTransaction(inner, (s) => moveDirectly(s, b.value.id, south.value.id)));
+
+    const result = await rules.commands.reassignReservation(admin, reservations[0].id, b.value.id);
+
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value).toMatchObject({ liftId: b.value.id, siteId: south.value.id });
+    expect(result.notifications).toEqual([expect.objectContaining({ to: expect.objectContaining({ code: "B-01", siteName: "南廠" }) })]);
   });
 });
