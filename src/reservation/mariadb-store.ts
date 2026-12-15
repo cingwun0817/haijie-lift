@@ -8,6 +8,7 @@ import {
   type UniqueField,
   type UserPatch,
 } from "./store";
+import { withTransactionRetry } from "./transaction-retry";
 import type {
   Actor,
   ActorRole,
@@ -635,9 +636,12 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
   return { transaction, sites, lifts, users, registrationDrafts, reservations, repairReports, auditLog, admins };
 }
 
-/** MariaDB 版儲存，正式與開發環境使用。 */
+/**
+ * MariaDB 版儲存，正式與開發環境使用。
+ * 交易遇到死結或鎖等待逾時時整個交易撤回後重試（見 withTransactionRetry）。
+ */
 export function createMariaDbStore(pool: Pool): Store {
-  return bind(pool, async (fn) => {
+  return withTransactionRetry(bind(pool, async (fn) => {
     const conn = await pool.getConnection();
     try {
       await conn.beginTransaction();
@@ -652,5 +656,5 @@ export function createMariaDbStore(pool: Pool): Store {
     } finally {
       conn.release();
     }
-  });
+  }));
 }

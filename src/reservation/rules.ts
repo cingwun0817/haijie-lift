@@ -384,6 +384,22 @@ export type UpdateLiftInput = { name: string; note: string };
  * 預約規則模組：封裝全部規則，介面分成「指令」與「查詢」兩類。
  * 指令都帶上 CommandContext（操作者與現在時間），並在同一個交易中寫入操作紀錄。
  */
+/** 交易外讀到的上鎖計畫在鎖住之後已經不成立：撤回交易，重新讀計畫再執行（見 withLockPlan） */
+class StaleLockPlan extends Error {
+  constructor() {
+    super("lock plan is stale");
+    this.name = "StaleLockPlan";
+  }
+}
+
+/** 上鎖計畫過時時最多執行幾次；每次過時都要有別的交易剛好在這段期間改到同一筆資料 */
+const LOCK_PLAN_ATTEMPTS = 5;
+
+/** 依 id 由小到大、去掉重複 */
+function ascendingIds(ids: Iterable<number>): number[] {
+  return [...new Set(ids)].sort((a, b) => a - b);
+}
+
 export function createReservationRules(store: Store) {
   /**
    * 讀出操作者「目前」的角色和狀態。每個指令都重新讀，所以角色或狀態改變後，下一個請求就立刻生效。
@@ -411,6 +427,28 @@ export function createReservationRules(store: Store) {
   function cannotManage(op: ResolvedOperator, target: User): RuleError | null {
     if (canManageUser(op, target)) return null;
     return forbidden(`${ACTOR_ROLE_LABEL[op.role]}只能處理角色為使用者的人，${target.name}是${ACTOR_ROLE_LABEL[target.role]}`);
+  }
+
+  /**
+   * 上鎖順序：所有會寫預約或自走車的交易都依「廠區 → 自走車 → 使用者 → 預約」的順序先鎖再改，
+   * 同一種有好幾個時依 id 由小到大，避免兩個交易各拿一半的鎖互等（死結）。
+   * MariaDB 寫入預約時，外鍵檢查會對預約指到的自走車、使用者、廠區加共用鎖，所以這些也要先鎖好。
+   *
+   * 要鎖哪些列，常常要先讀過才知道（例如預約在哪台車上）。交易內不能先做一般讀取再鎖
+   * （MariaDB 的一般讀取會建立讀取快照，之後的鎖定讀取會衝突），所以在交易外先讀出計畫，
+   * 交易內照順序鎖住後再確認計畫還成立；不成立（例如預約剛被改派到別台車）就丟出 StaleLockPlan，
+   * 撤回交易、重新讀計畫再執行一次。first 是呼叫端已經讀到的計畫，replan 重新讀一次。
+   */
+  async function withLockPlan<P, T>(first: P, replan: () => Promise<P>, run: (tx: Store, plan: P) => Promise<T>): Promise<T> {
+    let plan = first;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await store.transaction((tx) => run(tx, plan));
+      } catch (err) {
+        if (!(err instanceof StaleLockPlan) || attempt >= LOCK_PLAN_ATTEMPTS) throw err;
+        plan = await replan();
+      }
+    }
   }
 
   const siteCommands = {
@@ -581,13 +619,14 @@ export function createReservationRules(store: Store) {
       const today = taipeiDate(ctx.now);
       try {
         const outcome = await store.transaction(async (tx): Promise<Lift | RuleError> => {
+          // 依上鎖順序先鎖住新廠區、自走車和它之後的有效預約，再做一般讀取
+          // （MariaDB 的一般讀取會建立讀取快照，之後的鎖定讀取會衝突）。
+          // 鎖住新廠區再確認狀態：和停用新廠區、把別的車放進新廠區不會交錯
+          const to = await tx.sites.lock(siteId);
           // 鎖住自走車：和預約、設定狀態不會交錯，預約記下的廠區一定是換之前或換之後的
-          // 先鎖住自走車和它之後的有效預約，再做一般讀取（MariaDB 的一般讀取會建立讀取快照，之後的鎖定讀取會衝突）
           const before = await tx.lifts.lock(liftId);
           if (!before) return liftNotFound();
           const upcoming = await tx.reservations.lockActiveForLift(liftId, today);
-          // 也鎖住新廠區再確認狀態：和停用新廠區、把別的車放進新廠區不會交錯
-          const to = await tx.sites.lock(siteId);
           if (!to) return siteNotFound();
           const from = before.siteId === to.id ? to : await tx.sites.findById(before.siteId);
           if (before.siteId === to.id) return invalid(`自走車 ${labelOf(before, from)} 已經在${to.name}`);
@@ -672,8 +711,13 @@ export function createReservationRules(store: Store) {
       if ("code" in op) return fail(op);
       if (!LIFT_STATUSES.includes(status)) return fail(invalid("自走車狀態不正確"));
       const today = taipeiDate(ctx.now);
-      const outcome = await store.transaction(async (tx): Promise<(LiftStatusChange & { site: Site | null }) | RuleError> => {
-        // 先鎖住自走車和它的有效預約，再做任何一般讀取：
+      // 上鎖計畫：這台車今天以後有效預約的使用者（連帶取消時外鍵檢查要鎖使用者，見 withLockPlan）
+      const planUsers = async () =>
+        status === "available"
+          ? []
+          : (await store.reservations.list({ liftId, from: today })).filter((r) => r.status === "active").map((r) => r.userId);
+      const outcome = await withLockPlan(await planUsers(), planUsers, async (tx, userIds): Promise<(LiftStatusChange & { site: Site | null }) | RuleError> => {
+        // 依上鎖順序先鎖住自走車、預約的使用者和有效預約，再做任何一般讀取：
         // 鎖住自走車後，別人不能同時預約這台車；鎖住預約後，使用者不能同時取消它們
         const before = await tx.lifts.lock(liftId);
         if (!before) return liftNotFound();
@@ -686,7 +730,10 @@ export function createReservationRules(store: Store) {
             message: `自走車 ${labelOf(before, await tx.sites.findById(before.siteId))} 已經是${LIFT_STATUS_LABEL[status]}`,
           };
         }
+        for (const id of ascendingIds(userIds)) await tx.users.lock(id);
         const toCancel = status === "available" ? [] : await tx.reservations.lockActiveForLift(liftId, today);
+        // 計畫之後這台車又多了別人的預約：缺了那位使用者的鎖，重新規劃
+        if (toCancel.some((r) => !userIds.includes(r.userId))) throw new StaleLockPlan();
         // 一般讀取放在鎖定之後。有之後的有效預約時不能換廠區，所以要取消的預約記的都是車子現在的廠區
         const site = await tx.sites.findById(before.siteId);
         const after = await tx.lifts.update(liftId, { status });
@@ -889,9 +936,12 @@ export function createReservationRules(store: Store) {
       if ("code" in op) return fail(op);
       if (op.userId === userId) return fail(forbidden("不能停用自己"));
       const today = taipeiDate(ctx.now);
-      const outcome = await store.transaction(async (tx): Promise<UserDisableOutcome | RuleError> => {
-        // 先鎖住使用者和他的有效預約，再做任何一般讀取：
+      // 上鎖計畫：他今天以後有效預約的車（連帶取消時外鍵檢查要鎖車，見 withLockPlan）
+      const planLifts = async () => (await store.reservations.listActiveForUser(userId, today)).map((r) => r.liftId);
+      const outcome = await withLockPlan(await planLifts(), planLifts, async (tx, liftIds): Promise<UserDisableOutcome | RuleError> => {
+        // 依上鎖順序先鎖住預約的車、使用者和他的有效預約，再做任何一般讀取：
         // 鎖住使用者後，他不能同時預約；鎖住預約後，他不能同時取消它們
+        for (const id of ascendingIds(liftIds)) await tx.lifts.lock(id);
         const before = await tx.users.lock(userId);
         if (!before) return userNotFound();
         const denied = cannotManage(op, before);
@@ -900,6 +950,8 @@ export function createReservationRules(store: Store) {
           return { code: "user_already_disabled", message: `${before.name}已經停用` };
         }
         const toCancel = await tx.reservations.lockActiveForUser(userId, today);
+        // 計畫之後有預約被改派到別台車：缺了那台車的鎖，重新規劃
+        if (toCancel.some((r) => !liftIds.includes(r.liftId))) throw new StaleLockPlan();
         const after = await tx.users.update(userId, { status: "disabled" });
         if (!after) return userNotFound();
         const cancelled: Reservation[] = [];
@@ -1060,7 +1112,7 @@ export function createReservationRules(store: Store) {
   }
 
   /**
-   * 在交易中建立預約並寫入操作紀錄：鎖住自走車和使用者再確認一次狀態。
+   * 在交易中建立預約並寫入操作紀錄：依上鎖順序鎖住廠區、自走車和使用者，再確認一次狀態。
    * disabledMessage 是使用者已不是已啟用時的說明（null 時用給管理者的說明）；who 是衝突訊息裡稱呼使用者的方式。
    */
   async function insertReservation(
@@ -1073,11 +1125,17 @@ export function createReservationRules(store: Store) {
     const { user, lift, site, date } = input;
     const userId = user.id;
     try {
-      const outcome = await store.transaction(async (tx): Promise<Reservation | RuleError> => {
+      // 上鎖計畫：車子所在的廠區（新增預約時外鍵檢查要鎖廠區，見 withLockPlan）
+      const replan = async () => (await store.lifts.findById(lift.id))?.siteId ?? lift.siteId;
+      const outcome = await withLockPlan(lift.siteId, replan, async (tx, siteId): Promise<Reservation | RuleError> => {
+        // 依上鎖順序：廠區 → 自走車 → 使用者
+        const currentSite = await tx.sites.lock(siteId);
         // 鎖住自走車再確認一次狀態：管理者可能剛好同時把這台車設成維修中或除役
         const current = await tx.lifts.lock(lift.id);
         if (!current) return liftNotFound();
-        if (current.status !== "available") return liftUnavailable(current, site);
+        // 計畫之後車子換了廠區：鎖錯了廠區，重新規劃
+        if (current.siteId !== siteId) throw new StaleLockPlan();
+        if (current.status !== "available") return liftUnavailable(current, currentSite);
         // 鎖住使用者再確認一次狀態：管理者可能剛好同時停用他（停用會連帶取消今天以後的預約）
         const me = await tx.users.lock(userId);
         if (!me) return userNotFound();
@@ -1085,7 +1143,6 @@ export function createReservationRules(store: Store) {
           return disabledMessage ? { code: "user_not_active", message: disabledMessage } : userNotActiveForManager(me);
         }
         // 記下預約當時的廠區（以鎖住後讀到的為準）：之後車子換廠區，這筆預約仍屬於原本的廠區
-        const currentSite = current.siteId === lift.siteId ? site : await tx.sites.findById(current.siteId);
         const reservation = await tx.reservations.insert({
           date,
           liftId: lift.id,
@@ -1116,34 +1173,45 @@ export function createReservationRules(store: Store) {
   }
 
   /**
-   * 在交易內鎖住預約、再確認仍然有效（和 expectedLiftId 有給時車子沒變），才取消並寫入操作紀錄。
-   * 使用者取消、管理者取消共用；鎖住同一筆預約，和管理者改派互斥。
+   * 在交易內依上鎖順序鎖住預約的車、使用者和預約本身，再確認仍然有效（和 expectedLiftId 有給時車子沒變），
+   * 才取消並寫入操作紀錄。使用者取消、管理者取消共用；鎖住同一筆預約，和管理者改派互斥。
+   * before 是交易外讀到的預約，用來決定要鎖哪台車。
    * 回傳取消後的預約和取消當時的車、廠區（可能剛被改派，推播和操作紀錄以這個為準）。
    */
   async function cancelLocked(
     ctx: CommandContext,
     op: ResolvedOperator,
     user: User | null,
-    reservationId: number,
+    before: Reservation,
     expectedLiftId?: number,
   ): Promise<{ cancelled: Reservation; lift: Lift | null; site: Site | null } | RuleError> {
-    return store.transaction(async (tx) => {
-      // 第一個讀取就是鎖定讀取，MariaDB 的 snapshot isolation 不會因並發修改報錯
-      const current = await tx.reservations.lock(reservationId);
-      if (!current || current.status !== "active") return reservationNotActive();
-      if (expectedLiftId !== undefined && current.liftId !== expectedLiftId) return reservationReassigned();
-      const [lift, site] = await Promise.all([tx.lifts.findById(current.liftId), tx.sites.findById(current.siteId)]);
-      const cancelled = await tx.reservations.cancel(reservationId, { at: ctx.now, by: ctx.actor });
-      if (!cancelled) return reservationNotActive();
-      await tx.auditLog.append({
-        occurredAt: ctx.now,
-        ...auditActor(op),
-        action: "reservation.cancelled",
-        target: { type: "reservation", id: cancelled.id },
-        summary: reservationSummary(cancelled, lift, site, user),
-      });
-      return { cancelled, lift, site };
-    });
+    const reservationId = before.id;
+    return withLockPlan<Reservation | null, { cancelled: Reservation; lift: Lift | null; site: Site | null } | RuleError>(
+      before,
+      () => store.reservations.findById(reservationId),
+      async (tx, planned) => {
+        if (!planned || planned.status !== "active") return reservationNotActive();
+        // 取消會改到含車和使用者的唯一索引，外鍵檢查要鎖車和使用者：先鎖住，順序是車 → 使用者 → 預約
+        const lift = await tx.lifts.lock(planned.liftId);
+        await tx.users.lock(planned.userId);
+        const current = await tx.reservations.lock(reservationId);
+        if (!current || current.status !== "active") return reservationNotActive();
+        if (expectedLiftId !== undefined && current.liftId !== expectedLiftId) return reservationReassigned();
+        // 交易外讀到之後剛被改派到別台車：鎖錯了車，重新規劃
+        if (current.liftId !== planned.liftId) throw new StaleLockPlan();
+        const site = await tx.sites.findById(current.siteId);
+        const cancelled = await tx.reservations.cancel(reservationId, { at: ctx.now, by: ctx.actor });
+        if (!cancelled) return reservationNotActive();
+        await tx.auditLog.append({
+          occurredAt: ctx.now,
+          ...auditActor(op),
+          action: "reservation.cancelled",
+          target: { type: "reservation", id: cancelled.id },
+          summary: reservationSummary(cancelled, lift, site, user),
+        });
+        return { cancelled, lift, site };
+      },
+    );
   }
 
   const cancelCommands = {
@@ -1166,7 +1234,7 @@ export function createReservationRules(store: Store) {
       const op = await resolveOperator(ctx);
       if ("code" in op) return fail(op);
       const user = await store.users.findById(before.userId);
-      const outcome = await cancelLocked(ctx, op, user, reservationId, expectedLiftId);
+      const outcome = await cancelLocked(ctx, op, user, before, expectedLiftId);
       if ("code" in outcome) return fail(outcome);
       return { ok: true, value: outcome.cancelled, notifications: [] };
     },
@@ -1183,7 +1251,7 @@ export function createReservationRules(store: Store) {
       if (!before) return fail(reservationNotFound());
       if (before.status !== "active") return fail(reservationNotActive());
       const user = await store.users.findById(before.userId);
-      const outcome = await cancelLocked(ctx, op, user, reservationId);
+      const outcome = await cancelLocked(ctx, op, user, before);
       if ("code" in outcome) return fail(outcome);
       const { cancelled, lift, site } = outcome;
       const notifications = lift ? managerCancelNotifications(cancelled, lift, site, op.userId) : [];
@@ -1217,15 +1285,19 @@ export function createReservationRules(store: Store) {
         { reservation: Reservation; lift: Lift; site: Site | null; previous: { lift: Lift | null; site: Site | null } } | RuleError
       > => {
         try {
-          return await store.transaction(async (tx) => {
-            // 鎖住新的車再確認一次狀態：管理者可能剛好同時把它設成維修中或除役。
-            // 先鎖車再鎖預約，和「改狀態並連帶取消預約」的順序一致；兩個鎖定讀取都在任何一般讀取之前，
-            // MariaDB 的 snapshot isolation 不會因並發修改報錯
+          // 上鎖計畫：新車所在的廠區（改派會改預約的廠區，外鍵檢查要鎖廠區，見 withLockPlan）
+          const replan = async () => (await store.lifts.findById(target.id))?.siteId ?? target.siteId;
+          return await withLockPlan(target.siteId, replan, async (tx, siteId) => {
+            // 依上鎖順序：新車的廠區 → 新車 → 預約；鎖定讀取都在任何一般讀取之前，
+            // MariaDB 的 snapshot isolation 不會因並發修改報錯。
+            // 鎖住新的車再確認一次狀態：管理者可能剛好同時把它設成維修中或除役
+            const site = await tx.sites.lock(siteId);
             const current = await tx.lifts.lock(target.id);
             if (!current) return liftNotFound();
+            // 計畫之後新車換了廠區：鎖錯了廠區，重新規劃
+            if (current.siteId !== siteId) throw new StaleLockPlan();
             const reservation = await tx.reservations.lock(reservationId);
             if (!reservation || reservation.status !== "active") return reservationNotActive();
-            const site = current.siteId === target.siteId ? targetSite : await tx.sites.findById(current.siteId);
             if (reservation.liftId === current.id) return reassignSameLift(current, site);
             if (current.status !== "available") return liftUnavailable(current, site);
             // 交易外讀到之後可能剛被別人改派過：原本的車以鎖住後的預約為準
