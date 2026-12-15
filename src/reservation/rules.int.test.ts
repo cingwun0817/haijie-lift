@@ -177,6 +177,24 @@ describe("預約規則模組（MariaDB）", () => {
     expect((await rules.commands.changeUserRole(asBoss, boss.value.id, "user")).ok).toBe(false);
   });
 
+  it("系統管理員把最高管理者降為使用者，角色寫入資料庫並留下操作紀錄", async () => {
+    const boss = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "老闆", phone: "0912345678", trade: "partition" });
+    if (!boss.ok) throw new Error("setup failed");
+    await rules.commands.activateUser(admin, boss.value.id);
+    await rules.commands.changeUserRole(admin, boss.value.id, "super_manager");
+
+    const changed = await rules.commands.changeUserRole(admin, boss.value.id, "user");
+
+    expect(changed.ok && changed.value.role).toBe("user");
+    expect((await createMariaDbStore(db.pool).users.findById(boss.value.id))?.role).toBe("user");
+    expect((await rules.queries.listAuditLog())[0]).toMatchObject({
+      action: "user.role_changed",
+      actorRole: "system_admin",
+      target: { type: "user", id: boss.value.id },
+      summary: { name: "老闆", before: "super_manager", after: "user" },
+    });
+  });
+
   describe("維修中與除役", () => {
     async function activeUsers(names: string[]): Promise<User[]> {
       const users = [];
