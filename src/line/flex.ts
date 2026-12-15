@@ -135,12 +135,15 @@ export function card({
   color,
   body,
   buttons = [],
+  stackButtons = false,
 }: {
   title: string;
   subtitle?: string;
   color: string;
   body: FlexComponent[];
   buttons?: Extract<FlexComponent, { type: "button" }>[];
+  /** 按鈕上下排列（例如收據的「我的預約」下面接「取消預約」）；預設左右並排 */
+  stackButtons?: boolean;
 }): FlexBubble {
   const header: FlexComponent[] = [{ type: "text", text: title, weight: "bold", size: "lg", color: COLOR.white, wrap: true }];
   if (subtitle) header.push({ type: "text", text: subtitle, size: "sm", color: COLOR.white, wrap: true });
@@ -151,7 +154,11 @@ export function card({
     styles: { header: { backgroundColor: color } },
     body: vbox(body, { spacing: "sm" }),
     ...(buttons.length > 0
-      ? { footer: vbox([{ type: "box", layout: "horizontal", spacing: "sm", contents: buttons }]) }
+      ? {
+          footer: stackButtons
+            ? vbox(buttons, { spacing: "sm" })
+            : vbox([{ type: "box", layout: "horizontal", spacing: "sm", contents: buttons }]),
+        }
       : {}),
   };
 }

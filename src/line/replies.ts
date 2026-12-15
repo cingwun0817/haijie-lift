@@ -263,8 +263,18 @@ export const replies = {
   reservationNoteInvalid: (reason: string, skip: PostbackAction) =>
     textWithQuickReply(`${reason}，請重新輸入備註；不用備註的話，按下方的「不用備註」。`, [skip]),
 
-  /** 預約成功的收據：日期、廠區、自走車、備註，附「我的預約」按鈕 */
-  reserved: (date: string, lift: Lift, site: Site, note: string, myReservations: PostbackAction): FlexMessage => {
+  /**
+   * 預約成功的收據：日期、廠區、自走車、備註，附「我的預約」按鈕；
+   * 還在取消期限內時（呼叫端判斷，給了 cancel），在下面再附「取消預約」按鈕
+   */
+  reserved: (
+    date: string,
+    lift: Lift,
+    site: Site,
+    note: string,
+    myReservations: PostbackAction,
+    cancel?: PostbackAction,
+  ): FlexMessage => {
     const rows = [
       field("日期", formatDateLabel(date)),
       field("廠區", site.name),
@@ -277,7 +287,11 @@ export const replies = {
         title: "預約成功",
         color: COLOR.ok,
         body: rows,
-        buttons: [button(myReservations, { style: "secondary" })],
+        buttons: [
+          button(myReservations, { style: "secondary" }),
+          ...(cancel ? [button(cancel, { style: "secondary", color: COLOR.danger })] : []),
+        ],
+        stackButtons: true,
       }),
     );
   },
@@ -313,6 +327,12 @@ export const replies = {
   cancelled: (reservation: Reservation, lift: Lift, site: Site) =>
     text(`已取消預約。\n日期：${formatDateLabel(reservation.date)}\n自走車：${fullLiftLabel(site.name, lift.code, lift.name)}`),
   cancelFailed: (reason: string) => text(`取消失敗：${reason}`),
+  /** 舊收據或舊卡片上的按鈕：這筆預約已被管理者改派到別台車，不取消 */
+  cancelReassigned: (date: string, lift: Pick<Lift, "code">, site: Pick<Site, "name">) =>
+    text(
+      `取消失敗：你 ${formatDateLabel(date)} 的預約已被管理者改派到 ${liftLabel(site.name, lift.code)}，` +
+        "這張卡片上的車已經不是你的預約。請到「我的預約」確認後再操作。",
+    ),
 
   /** 推播：預約的自走車被設成維修中或已除役，這些日期的預約已被取消 */
   cancelledByLift: (lift: NotifiedLift, status: "maintenance" | "retired", dates: string[]): FlexMessage => {

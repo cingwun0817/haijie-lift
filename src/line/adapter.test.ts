@@ -750,9 +750,10 @@ describe("預約自走車", () => {
     expect(receipt.texts).toEqual(
       expect.arrayContaining(["預約成功", "日期", "12/14（一）", "廠區", "北廠", "自走車", "A-01（一號車）", "備註", "早上 7 點到場"]),
     );
-    // 收據附「我的預約」按鈕，和圖文選單的「我的預約」相同
+    // 收據附「我的預約」按鈕，和圖文選單的「我的預約」相同；還在取消期限內，下面再附「取消預約」
     expect(receipt.buttons).toEqual([
       expect.objectContaining({ type: "postback", label: "我的預約", data: "action=my-reservations" }),
+      expect.objectContaining({ type: "postback", label: "取消預約" }),
     ]);
     await send(postback("U1", (receipt.buttons[0] as { data: string }).data));
     expect(bubbles(lastReply())[0].texts).toEqual(expect.arrayContaining(["北廠 A-01", "備註：早上 7 點到場"]));
@@ -1026,6 +1027,178 @@ describe("我的預約與取消", () => {
     expect(lastReplyText()).toMatch(/^取消失敗：.+/);
     await send(postback("U1", "action=cancel-confirm&reservation=abc"));
     expect(lastReplyText()).toMatch(/^取消失敗：.+/);
+  });
+});
+
+describe("預約收據上的「取消預約」", () => {
+  /** 用聊天室預約（選廠區 → 預約 → 不用備註），回傳收據卡片上的按鈕 */
+  async function reserveByChat(lineUserId: string, date: string, row = 0) {
+    await pickSite(lineUserId, date);
+    const book = rows(lastReply())[row].buttons[0] as { data: string };
+    await send(postback(lineUserId, book.data));
+    await send(postback(lineUserId, skipNoteButton().data));
+    const [receipt] = bubbles(lastReply());
+    if (!receipt) throw new Error("沒有收據");
+    return receipt.buttons as { label: string; data: string; displayText?: string }[];
+  }
+
+  /** 收據上的「取消預約」按鈕 */
+  async function receiptCancel(lineUserId: string, date: string, row = 0) {
+    const button = (await reserveByChat(lineUserId, date, row)).find((b) => b.label === "取消預約");
+    if (!button) throw new Error("收據上沒有「取消預約」");
+    return button;
+  }
+
+  async function reservationOf(userId: number, date: string) {
+    return (await rules.queries.myReservations(userId, now)).find((i) => i.reservation.date === date);
+  }
+
+  it("期限內的收據在「我的預約」下面附「取消預約」，帶這筆預約和當時的車", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const u1 = await activeUser("U1", "王小明");
+
+    const buttons = await reserveByChat("U1", "2026-12-14");
+
+    expect(buttons.map((b) => b.label)).toEqual(["我的預約", "取消預約"]);
+    const mine = await reservationOf(u1.id, "2026-12-14");
+    const params = new URLSearchParams(buttons[1].data);
+    expect(params.get("action")).toBe("cancel");
+    expect(params.get("reservation")).toBe(String(mine!.reservation.id));
+    expect(params.get("lift")).toBe(String(a01.id));
+    expect(buttons[1].displayText).toBe("取消預約 北廠 A-01 · 12/14（一）");
+  });
+
+  it("預約當天的收據沒有「取消預約」按鈕", async () => {
+    await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+
+    const buttons = await reserveByChat("U1", "2026-12-13");
+
+    expect(buttons.map((b) => b.label)).toEqual(["我的預約"]);
+  });
+
+  it("按「取消預約」後先問「確定取消？」，還不取消；按「算了」也不會取消", async () => {
+    await createLift("A-01", "一號車");
+    const u1 = await activeUser("U1", "王小明");
+    const cancel = await receiptCancel("U1", "2026-12-14");
+
+    await send(postback("U1", cancel.data));
+
+    expect(lastReply()).toEqual([expect.objectContaining({ type: "flex", altText: "確定取消 12/14（一） 北廠 A-01 的預約？" })]);
+    const [confirm, keep] = bubbles(lastReply())[0].buttons as { label: string; data: string }[];
+    expect([confirm.label, keep.label]).toEqual(["確認", "算了"]);
+    expect(await reservationOf(u1.id, "2026-12-14")).toBeDefined();
+
+    await send(postback("U1", keep.data));
+
+    expect(lastReplyText()).toContain("預約保留");
+    expect(await reservationOf(u1.id, "2026-12-14")).toBeDefined();
+  });
+
+  it("確認後取消的是收據上那筆預約，其他預約保留，並寫入操作紀錄", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    await createLift("A-02", "二號車");
+    const u1 = await activeUser("U1", "王小明");
+    const cancel = await receiptCancel("U1", "2026-12-14");
+    await reserveByChat("U1", "2026-12-15", 1);
+    const target = (await reservationOf(u1.id, "2026-12-14"))!.reservation;
+
+    await send(postback("U1", cancel.data));
+    const [confirm] = bubbles(lastReply())[0].buttons as { data: string }[];
+    await send(postback("U1", confirm.data));
+
+    expect(lastReplyText()).toContain("已取消預約");
+    expect(lastReplyText()).toContain("12/14（一）");
+    expect(await reservationOf(u1.id, "2026-12-14")).toBeUndefined();
+    expect(await reservationOf(u1.id, "2026-12-15")).toBeDefined();
+    expect((await rules.queries.listAuditLog())[0]).toEqual(
+      expect.objectContaining({
+        actor: { type: "user", userId: u1.id },
+        channel: "chat",
+        action: "reservation.cancelled",
+        target: { type: "reservation", id: target.id },
+        summary: expect.objectContaining({ date: "2026-12-14", liftId: a01.id }),
+      }),
+    );
+  });
+
+  it("舊收據：預約已經取消了，回覆原因，不問確認也不取消任何預約", async () => {
+    await createLift("A-01", "一號車");
+    const u1 = await activeUser("U1", "王小明");
+    const cancel = await receiptCancel("U1", "2026-12-14");
+    const r = (await reservationOf(u1.id, "2026-12-14"))!.reservation;
+    await rules.commands.cancelReservation({ actor: { type: "user", userId: u1.id }, now }, r.id);
+    // 同一天又重新預約了一筆（新的 id）
+    await reserveByChat("U1", "2026-12-14");
+    const logs = (await rules.queries.listAuditLog()).length;
+
+    await send(postback("U1", cancel.data));
+
+    expect(lastReplyText()).toBe("取消失敗：找不到這筆預約，可能已經取消了");
+    expect(await reservationOf(u1.id, "2026-12-14")).toBeDefined();
+    expect(await rules.queries.listAuditLog()).toHaveLength(logs);
+  });
+
+  it("舊收據：預約日期已經過了，回覆原因，不取消任何預約", async () => {
+    await createLift("A-01", "一號車");
+    const u1 = await activeUser("U1", "王小明");
+    const cancel = await receiptCancel("U1", "2026-12-14");
+    const later = new Date("2026-12-15T09:00:00+08:00");
+    const tomorrow = createLineAdapter({ rules, client, channelSecret: SECRET, now: () => later });
+    const logs = (await rules.queries.listAuditLog()).length;
+
+    await tomorrow.handleEvent(postback("U1", cancel.data));
+
+    expect(lastReplyText()).toBe("取消失敗：這筆預約的日期已經過了");
+    expect(await rules.queries.listAuditLog()).toHaveLength(logs);
+    expect((await rules.queries.dayStatus("2026-12-14"))[0].reservation?.userId).toBe(u1.id);
+  });
+
+  it("舊收據：到了預約當天才按，說明當天不能取消，不問確認", async () => {
+    await createLift("A-01", "一號車");
+    const u1 = await activeUser("U1", "王小明");
+    const cancel = await receiptCancel("U1", "2026-12-14");
+    const sameDay = createLineAdapter({ rules, client, channelSecret: SECRET, now: () => new Date("2026-12-14T08:00:00+08:00") });
+
+    await sameDay.handleEvent(postback("U1", cancel.data));
+
+    expect(lastReplyText()).toBe("取消失敗：預約當天不能取消，如需更改請聯絡管理者");
+    expect((await rules.queries.dayStatus("2026-12-14"))[0].reservation?.userId).toBe(u1.id);
+  });
+
+  it("舊收據：預約已被改派到別台車（同一筆預約 id），回覆改派的原因，不取消", async () => {
+    await createLift("A-01", "一號車");
+    const b02 = await createLift("B-02", "南廠二號", "南廠");
+    const u1 = await activeUser("U1", "王小明");
+    const cancel = await receiptCancel("U1", "2026-12-14");
+    const r = (await reservationOf(u1.id, "2026-12-14"))!.reservation;
+    const moved = await rules.commands.reassignReservation(admin, r.id, b02.id);
+    if (!moved.ok) throw new Error("setup failed");
+    const logs = (await rules.queries.listAuditLog()).length;
+
+    await send(postback("U1", cancel.data));
+
+    expect(lastReplyText()).toContain("已被管理者改派到 南廠 B-02");
+    expect(lastReplyText()).toMatch(/^取消失敗：/);
+    expect((await reservationOf(u1.id, "2026-12-14"))?.reservation).toEqual(expect.objectContaining({ id: r.id, liftId: b02.id }));
+    expect(await rules.queries.listAuditLog()).toHaveLength(logs);
+  });
+
+  it("問「確定取消？」之後才被改派，再按「確認」也不取消", async () => {
+    await createLift("A-01", "一號車");
+    const b02 = await createLift("B-02", "南廠二號", "南廠");
+    const u1 = await activeUser("U1", "王小明");
+    const cancel = await receiptCancel("U1", "2026-12-14");
+    await send(postback("U1", cancel.data));
+    const [confirm] = bubbles(lastReply())[0].buttons as { data: string }[];
+    const r = (await reservationOf(u1.id, "2026-12-14"))!.reservation;
+    const moved = await rules.commands.reassignReservation(admin, r.id, b02.id);
+    if (!moved.ok) throw new Error("setup failed");
+
+    await send(postback("U1", confirm.data));
+
+    expect(lastReplyText()).toContain("已被管理者改派到 南廠 B-02");
+    expect((await reservationOf(u1.id, "2026-12-14"))?.reservation.liftId).toBe(b02.id);
   });
 });
 
