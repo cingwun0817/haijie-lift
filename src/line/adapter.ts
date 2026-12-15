@@ -494,15 +494,25 @@ export function createLineAdapter({
     return [replies.confirmCancel(item, cancelConfirmAction(item.reservation), CANCEL_KEEP)];
   }
 
-  /** 按下「確認」：真的取消；問確認之後才被改派的，同樣不取消 */
+  /**
+   * 按下「確認」：真的取消；問確認之後才被改派的，同樣不取消。
+   * 按鈕上的車交給規則模組在鎖住預約後再比對一次，管理者在這段期間改派的也不會被取消。
+   */
   async function onCancel(user: User, params: URLSearchParams): Promise<LineMessage[]> {
     const reservationId = idParam(params, "reservation");
     if (reservationId === null) return [replies.cancelFailed("找不到這筆預約")];
     const item = await findMine(user, reservationId);
     const reassigned = item ? reassignedSince(item, params) : null;
     if (reassigned) return reassigned;
-    const result = await rules.commands.cancelReservation(asUser(user), reservationId);
-    if (!result.ok) return [replies.cancelFailed(result.error.message)];
+    const liftId = idParam(params, "lift");
+    const result = await rules.commands.cancelReservation(asUser(user), reservationId, liftId === null ? {} : { liftId });
+    if (!result.ok) {
+      if (result.error.code === "reservation_reassigned") {
+        const moved = await findMine(user, reservationId);
+        if (moved) return [replies.cancelReassigned(moved.reservation.date, moved.lift, moved.site)];
+      }
+      return [replies.cancelFailed(result.error.message)];
+    }
     const [lift, site] = await Promise.all([
       rules.queries.findLift(result.value.liftId),
       rules.queries.findSite(result.value.siteId),

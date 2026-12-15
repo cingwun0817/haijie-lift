@@ -412,6 +412,20 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         expect(locked).toEqual([d14, d16]);
       });
 
+      it("在交易中鎖住並讀取一筆預約（已取消的也讀得到）；找不到時回傳 null", async () => {
+        const active = await store.reservations.insert({ ...base(lift1, user1, "2026-12-14"), note: "備註" });
+        const other = await store.reservations.insert(base(lift2, user2, "2026-12-14"));
+        const cancelled = await store.reservations.cancel(other.id, { at: createdAt, by: { type: "user", userId: user2 } });
+
+        const locked = await store.transaction(async (tx) => [
+          await tx.reservations.lock(active.id),
+          await tx.reservations.lock(other.id),
+          await tx.reservations.lock(active.id + 1000),
+        ]);
+
+        expect(locked).toEqual([active, cancelled, null]);
+      });
+
       it("改派到另一台車：改成那台車和廠區，其他欄位不變", async () => {
         const south = (await store.sites.insert({ name: "南廠", status: "active" })).id;
         const lift3 = (await store.lifts.insert({ siteId: south, code: "C-01", name: "c", note: "", status: "available" })).id;

@@ -394,6 +394,10 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
       const [rows] = await db.query<ReservationRow[]>(`SELECT ${RESERVATION_COLUMNS} FROM reservations WHERE id = ?`, [id]);
       return rows[0] ? toReservation(rows[0]) : null;
     },
+    async lock(id) {
+      const [rows] = await db.query<ReservationRow[]>(`SELECT ${RESERVATION_COLUMNS} FROM reservations WHERE id = ? FOR UPDATE`, [id]);
+      return rows[0] ? toReservation(rows[0]) : null;
+    },
     async cancel(id, { at, by }) {
       // 條件裡帶 status = 'active'：同時取消兩次時，後到的一次影響 0 列
       const [res] = await db.query<ResultSetHeader>(

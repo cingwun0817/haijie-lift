@@ -1200,6 +1200,50 @@ describe("預約收據上的「取消預約」", () => {
     expect(lastReplyText()).toContain("已被管理者改派到 南廠 B-02");
     expect((await reservationOf(u1.id, "2026-12-14"))?.reservation.liftId).toBe(b02.id);
   });
+
+  it("按「確認」後，在比對車子和實際取消之間被改派：不取消，回覆改派的原因", async () => {
+    await createLift("A-01", "一號車");
+    const b02 = await createLift("B-02", "南廠二號", "南廠");
+    const u1 = await activeUser("U1", "王小明");
+    const cancel = await receiptCancel("U1", "2026-12-14");
+    await send(postback("U1", cancel.data));
+    const [confirm] = bubbles(lastReply())[0].buttons as { data: string }[];
+    const r = (await reservationOf(u1.id, "2026-12-14"))!.reservation;
+    // 管理者剛好在 adapter 比對完、規則模組取消之前改派
+    const racing: ReservationRules = {
+      ...rules,
+      commands: {
+        ...rules.commands,
+        async cancelReservation(...args) {
+          const moved = await rules.commands.reassignReservation(admin, r.id, b02.id);
+          if (!moved.ok) throw new Error("setup failed");
+          return rules.commands.cancelReservation(...args);
+        },
+      },
+    };
+    const racingLine = createLineAdapter({ rules: racing, client, channelSecret: SECRET, now: () => now });
+
+    await racingLine.handleEvent(postback("U1", confirm.data));
+
+    expect(lastReplyText()).toContain("已被管理者改派到 南廠 B-02");
+    expect((await reservationOf(u1.id, "2026-12-14"))?.reservation).toEqual(expect.objectContaining({ id: r.id, liftId: b02.id }));
+    expect((await rules.queries.listAuditLog()).filter((e) => e.action === "reservation.cancelled")).toHaveLength(0);
+  });
+
+  it("我的預約的「取消」→「確認」：車子沒被改派時照常取消", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const u1 = await activeUser("U1", "王小明");
+    await rules.commands.reserve({ actor: { type: "user", userId: u1.id }, now }, { liftId: a01.id, date: "2026-12-14" });
+    await send(menu("U1", "my-reservations"));
+    const cancelButton = bubbles(lastReply())[0].buttons.find((b) => b.label === "取消") as { data: string };
+    await send(postback("U1", cancelButton.data));
+    const [confirm] = bubbles(lastReply())[0].buttons as { data: string }[];
+
+    await send(postback("U1", confirm.data));
+
+    expect(await reservationOf(u1.id, "2026-12-14")).toBeUndefined();
+    expect((await rules.queries.listAuditLog()).filter((e) => e.action === "reservation.cancelled")).toHaveLength(1);
+  });
 });
 
 describe("維修中與除役", () => {

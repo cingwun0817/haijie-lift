@@ -192,6 +192,9 @@ export function createMemoryStore(): Store {
         const r = state.reservations.find((x) => x.id === id);
         return r ? structuredClone(r) : null;
       },
+      async lock(id) {
+        return inTx.reservations.findById(id);
+      },
       async cancel(id, { at, by }) {
         const r = state.reservations.find((x) => x.id === id && x.status === "active");
         if (!r) return null;
