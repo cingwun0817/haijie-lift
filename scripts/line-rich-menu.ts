@@ -4,8 +4,7 @@
 
 import { readFileSync } from "node:fs";
 import { platformUrl } from "@/lib/app-url";
-import { setupRichMenu } from "@/line/rich-menu-setup";
-import { RICH_MENU_IMAGE_PATH } from "@/line/rich-menu";
+import { RICH_MENU_IMAGE_PATH, setupRichMenu } from "@/line/rich-menu-setup";
 
 async function main(): Promise<void> {
   const accessToken = process.env.LINE_CHANNEL_ACCESS_TOKEN?.trim();

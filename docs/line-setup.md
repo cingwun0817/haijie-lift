@@ -55,7 +55,7 @@ brew install cloudflared
 
 ### 3A. 固定網域（建議）
 
-1. 到 [Cloudflare Zero Trust](https://one.dash.cloudflare.com/) →「Networks」→「Tunnels」→「Create a tunnel」→ 選「Cloudflared」→ 取一個名字（例如 `haijie-lift-dev`）。
+1. 到 [Cloudflare Zero Trust](https://one.dash.cloudflare.com/) →「Networks」→「Tunnels」（新版後台是「Networks」→「Connectors」→「Cloudflare Tunnels」）→「Create a tunnel」→ 選「Cloudflared」→ 取一個名字（例如 `haijie-lift-dev`）。
 2. 安裝步驟的畫面會顯示一行含有 token 的指令（`cloudflared service install <TOKEN>` 之類），**只複製 token**，不用照它安裝成系統服務。
 3. 下一步設定公開主機名稱（Public hostname／Published application route）：
    - Subdomain：`lift`，Domain：你在 Cloudflare 上的網域 → 合起來就是範例裡的 `lift.example.com`。

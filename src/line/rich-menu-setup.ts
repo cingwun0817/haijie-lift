@@ -3,20 +3,25 @@
 // 重複執行時只會留下一個，換選單的過程中也不會出現沒有選單的空檔。
 // https://developers.line.biz/en/reference/messaging-api/#rich-menu
 
-import { callLineApi, type LineFetch } from "./messaging-api";
+import { fileURLToPath } from "node:url";
+import { callLineApi, LINE_API_BASE, type LineApiConnection } from "./messaging-api";
 import { richMenuDefinition } from "./rich-menu";
 
-const API = "https://api.line.me/v2/bot";
+/**
+ * 圖文選單的圖片（assets/line/rich-menu.png），尺寸和 richMenuDefinition() 相同。
+ * 原稿是同一個資料夾的 rich-menu.svg；改了選單的格子或文字，也要重新產生這張圖。
+ */
+export const RICH_MENU_IMAGE_PATH = fileURLToPath(new URL("../../assets/line/rich-menu.png", import.meta.url));
+
+const API = `${LINE_API_BASE}/v2/bot`;
 /** 上傳圖片用另一個網域 */
 const DATA_API = "https://api-data.line.me/v2/bot";
 
-export type RichMenuSetupOptions = {
-  accessToken: string;
+export type RichMenuSetupOptions = Pick<LineApiConnection, "accessToken" | "fetch"> & {
   /** 「開啟平台」要開的平台網址 */
   platformUrl: string;
   /** 圖文選單的 PNG 圖片 */
   image: Uint8Array<ArrayBuffer>;
-  fetch?: LineFetch;
   log?: (message: string) => void;
 };
 
@@ -27,7 +32,8 @@ export async function setupRichMenu({
   fetch,
   log = console.log,
 }: RichMenuSetupOptions): Promise<{ richMenuId: string; deleted: string[] }> {
-  const api = { accessToken, fetch, timeoutMs: 30_000 };
+  // 上傳圖片比較久，時限放寬
+  const api: LineApiConnection = { accessToken, fetch, timeoutMs: 30_000 };
   const call = (name: string, url: string, init: RequestInit) => callLineApi(name, url, init, api);
   const postJson = (name: string, url: string, body?: unknown) =>
     call(name, url, {
@@ -66,10 +72,17 @@ export async function setupRichMenu({
     throw err;
   }
 
+  // 一個刪不掉不影響其他的；沒刪掉的下次執行時會再刪
+  const deleted: string[] = [];
   for (const id of old) {
-    await call("delete rich menu", `${API}/richmenu/${id}`, { method: "DELETE" });
-    log(`已刪除舊的圖文選單 ${id}`);
+    try {
+      await call("delete rich menu", `${API}/richmenu/${id}`, { method: "DELETE" });
+      deleted.push(id);
+      log(`已刪除舊的圖文選單 ${id}`);
+    } catch (err) {
+      log(`刪除舊的圖文選單 ${id} 失敗，下次執行時會再試：${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
-  return { richMenuId, deleted: old };
+  return { richMenuId, deleted };
 }

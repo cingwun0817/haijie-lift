@@ -31,22 +31,41 @@ const unconfiguredLineClient: LineClient = {
   },
 };
 
-// 開發模式的熱重載會重新執行模組。連線池、假客戶端記錄的訊息、模擬器的身分和報修到一半的狀態要跨過熱重載保留，
+// 開發模式的熱重載會重新執行模組。連線池、LINE 客戶端（假客戶端記錄的訊息）、模擬器的身分和報修到一半的狀態要跨過熱重載保留，
 // 掛在 globalThis；規則模組和轉接層則每次重新建立，才會用到最新的程式碼。
 type Persistent = {
   pool: Pool;
   simulator: LineSimulator | null;
-  recording: RecordingLineClient | null;
+  /** 回覆和推播送到哪裡，見 lineClient() */
+  lineClient: LineClient;
   repairDrafts: RepairDrafts;
 };
 const globalForApp = globalThis as unknown as { __haijiePersistent?: Persistent };
 let instance: App | undefined;
 
+/**
+ * 開發模式：回覆和推播都送到記錄用的假客戶端（recording），給模擬器頁面顯示；
+ * 非開發模式且設定了 access token：真正的 Messaging API。
+ */
+function lineClient(): { client: LineClient; recording: RecordingLineClient | null } {
+  const choice = chooseLineClient();
+  switch (choice.kind) {
+    case "recording": {
+      const recording = createRecordingLineClient();
+      return { client: recording, recording };
+    }
+    case "messaging-api":
+      return { client: createMessagingApiClient({ accessToken: choice.accessToken }), recording: null };
+    case "unconfigured":
+      return { client: unconfiguredLineClient, recording: null };
+  }
+}
+
 function persistent(): Persistent {
   if (!globalForApp.__haijiePersistent) {
     const url = process.env.DATABASE_URL;
     if (!url) throw new Error("DATABASE_URL 必須設定");
-    const recording = chooseLineClient().kind === "recording" ? createRecordingLineClient() : null;
+    const { client, recording } = lineClient();
     const simulator = recording
       ? createLineSimulator({
           // 透過 app() 取得目前的轉接層，熱重載之後也會用到最新的程式碼
@@ -55,30 +74,20 @@ function persistent(): Persistent {
           now: () => new Date(),
         })
       : null;
-    globalForApp.__haijiePersistent = { pool: createPool(url), simulator, recording, repairDrafts: createMemoryRepairDrafts() };
+    globalForApp.__haijiePersistent = { pool: createPool(url), simulator, lineClient: client, repairDrafts: createMemoryRepairDrafts() };
   }
   return globalForApp.__haijiePersistent;
-}
-
-/**
- * 開發模式：回覆和推播都送到記錄用的假客戶端，給模擬器頁面顯示；
- * 非開發模式且設定了 access token：真正的 Messaging API。
- */
-function lineClient(recording: RecordingLineClient | null): LineClient {
-  if (recording) return recording;
-  const choice = chooseLineClient();
-  return choice.kind === "messaging-api" ? createMessagingApiClient({ accessToken: choice.accessToken }) : unconfiguredLineClient;
 }
 
 /** 應用程式共用的儲存、預約規則模組（MariaDB 版）和 LINE 轉接層。 */
 export function app(): App {
   if (!instance) {
-    const { pool, simulator, recording, repairDrafts } = persistent();
+    const { pool, simulator, lineClient: client, repairDrafts } = persistent();
     const store = createMariaDbStore(pool);
     const rules = createReservationRules(store);
     const line = createLineAdapter({
       rules,
-      client: lineClient(recording),
+      client,
       channelSecret: process.env.LINE_CHANNEL_SECRET ?? "",
       now: () => new Date(),
       repairDrafts,

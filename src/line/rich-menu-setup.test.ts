@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { richMenuDefinition } from "./rich-menu";
-import { setupRichMenu } from "./rich-menu-setup";
+import { RICH_MENU_IMAGE_PATH, setupRichMenu } from "./rich-menu-setup";
 
 const TOKEN = "test-access-token";
 const PLATFORM = "https://lift.example.com/";
@@ -121,5 +122,36 @@ describe("建立圖文選單", () => {
 
     expect(line.menus).toEqual([{ richMenuId: "old-1", name: MENU_NAME }]);
     expect(line.defaultId()).toBe("old-1");
+  });
+
+  it("某個舊選單刪不掉時，照樣刪其他的，新的維持預設；回傳實際刪掉的", async () => {
+    const line = fakeLine({
+      existing: [
+        { richMenuId: "old-1", name: MENU_NAME },
+        { richMenuId: "old-2", name: MENU_NAME },
+      ],
+      fail: "DELETE /v2/bot/richmenu/old-1",
+    });
+
+    const result = await setup(line);
+
+    expect(result).toEqual({ richMenuId: "new-1", deleted: ["old-2"] });
+    expect(line.menus.map((m) => m.richMenuId)).toEqual(["old-1", "new-1"]);
+    expect(line.defaultId()).toBe("new-1");
+  });
+
+  it("附上的圖片是 PNG，尺寸和選單定義相同，符合 LINE 的規格（1 MB 以內、寬 800–2500、高 250 以上、寬高比 1.45 以上）", () => {
+    const png = readFileSync(RICH_MENU_IMAGE_PATH);
+    // PNG 簽章後第一個區塊是 IHDR，寬和高各 4 bytes
+    expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    expect(png.subarray(12, 16).toString("ascii")).toBe("IHDR");
+    const size = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+
+    expect(size).toEqual(richMenuDefinition("https://lift.example.com/").size);
+    expect(png.length).toBeLessThanOrEqual(1024 * 1024);
+    expect(size.width).toBeGreaterThanOrEqual(800);
+    expect(size.width).toBeLessThanOrEqual(2500);
+    expect(size.height).toBeGreaterThanOrEqual(250);
+    expect(size.width / size.height).toBeGreaterThanOrEqual(1.45);
   });
 });

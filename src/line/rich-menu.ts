@@ -29,12 +29,6 @@ export type RichMenuDefinition = {
   areas: { bounds: { x: number; y: number; width: number; height: number }; action: RichMenuAction }[];
 };
 
-/**
- * 圖文選單的圖片（相對於 repo 根目錄），尺寸和 richMenuDefinition() 相同。
- * 原稿是同一個資料夾的 rich-menu.svg；改了選單的格子或文字，也要重新產生這張圖。
- */
-export const RICH_MENU_IMAGE_PATH = "assets/line/rich-menu.png";
-
 /** LINE 圖文選單的大尺寸：2500 × 1686，切成 2 × 2 四格 */
 const WIDTH = 2500;
 const HEIGHT = 1686;

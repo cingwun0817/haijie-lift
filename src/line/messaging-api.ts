@@ -7,13 +7,15 @@
 
 import type { LineClient, LineMessage } from "./client";
 
-const API_BASE = "https://api.line.me";
+/** Messaging API 的網域（上傳圖文選單圖片另外用 api-data.line.me） */
+export const LINE_API_BASE = "https://api.line.me";
 /** LINE 處理 webhook 的時限很短，回覆和推播都不要等太久 */
 const DEFAULT_TIMEOUT_MS = 10_000;
 
 export type LineFetch = (input: string, init: RequestInit) => Promise<Response>;
 
-export type MessagingApiClientOptions = {
+/** 呼叫 LINE API 需要的連線設定 */
+export type LineApiConnection = {
   /** Messaging API channel 的 Channel access token（長期） */
   accessToken: string;
   /** 測試時換成假的 fetch */
@@ -21,6 +23,8 @@ export type MessagingApiClientOptions = {
   /** 等 LINE 回應的時限（毫秒） */
   timeoutMs?: number;
 };
+
+export type MessagingApiClientOptions = LineApiConnection;
 
 /** 呼叫 LINE API 失敗。訊息裡有 API、狀態碼、LINE 的錯誤說明和 request ID，不含 access token。 */
 export class LineApiError extends Error {
@@ -56,15 +60,13 @@ export async function callLineApi(
   name: string,
   url: string,
   init: RequestInit,
-  { accessToken, fetch = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS }: MessagingApiClientOptions,
+  { accessToken, fetch = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS }: LineApiConnection,
 ): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bearer ${accessToken}`);
   let response: Response;
   try {
-    response = await fetch(url, {
-      ...init,
-      headers: { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${accessToken}` },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    response = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(timeoutMs) });
   } catch (err) {
     const timedOut = err instanceof DOMException && (err.name === "TimeoutError" || err.name === "AbortError");
     const reason = timedOut ? `逾時（${timeoutMs} ms 內沒有回應）` : err instanceof Error ? err.message : String(err);
@@ -86,7 +88,7 @@ export function createMessagingApiClient(options: MessagingApiClientOptions): Li
   async function post(name: string, path: string, body: unknown): Promise<void> {
     const response = await callLineApi(
       name,
-      `${API_BASE}${path}`,
+      `${LINE_API_BASE}${path}`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
       options,
     );
