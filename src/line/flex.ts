@@ -58,6 +58,18 @@ export const COLOR = {
 export const LIST_TEXT_MAX = { site: 10, code: 15, name: 20, user: 10 } as const;
 
 /**
+ * 列表列右邊按鈕的文字最多幾個字。mega 泡泡扣掉左右邊距約 260px，按鈕欄佔 3/11 約 71px，
+ * 手機 LINE 上只放得下 2 個中文字；放不下時 LINE 會把文字截成「…」（模擬器不會），見 issue #56。
+ */
+export const LIST_BUTTON_LABEL_MAX = 2;
+
+/**
+ * 佔滿一列的按鈕（例如廠區超過 13 個時的選廠區卡片）的文字最多幾個字。
+ * mega 泡泡的按鈕寬約 260px，手機 LINE 上大約放得下 15 個中文字；再多會被截成「…」（模擬器不會），見 issue #56。
+ */
+export const FULL_WIDTH_BUTTON_LABEL_MAX = 15;
+
+/**
  * 列表裡和列表按鈕的 displayText 用的「廠區＋編號」；太長時從中間截斷，
  * 保留開頭和結尾（例如 JLG-1930ES-A-001 → JLG-193…S-A-001），前段相同的編號仍能區分。
  */
@@ -200,6 +212,7 @@ export function listRow({
         { flex: 4 },
       ),
       vbox(right, { flex: 4 }),
+      // 按鈕欄的寬度只放得下 LIST_BUTTON_LABEL_MAX 個字；不加 adjustMode: "shrink-to-fit"，30 列會多約 0.8 KB，超出最壞情況的預算
       action ? button(action, { style: "primary", color: actionColor, flex: 3 }) : vbox([], { flex: 3 }),
     ],
   };
