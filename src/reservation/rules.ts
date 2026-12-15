@@ -380,10 +380,6 @@ export type CreateLiftInput = { siteId: number; code: string; name: string; note
 /** 只能修改名稱和備註；編號建立後不變 */
 export type UpdateLiftInput = { name: string; note: string };
 
-/**
- * 預約規則模組：封裝全部規則，介面分成「指令」與「查詢」兩類。
- * 指令都帶上 CommandContext（操作者與現在時間），並在同一個交易中寫入操作紀錄。
- */
 /** 交易外讀到的上鎖計畫在鎖住之後已經不成立：撤回交易，重新讀計畫再執行（見 withLockPlan） */
 class StaleLockPlan extends Error {
   constructor() {
@@ -400,6 +396,10 @@ function ascendingIds(ids: Iterable<number>): number[] {
   return [...new Set(ids)].sort((a, b) => a - b);
 }
 
+/**
+ * 預約規則模組：封裝全部規則，介面分成「指令」與「查詢」兩類。
+ * 指令都帶上 CommandContext（操作者與現在時間），並在同一個交易中寫入操作紀錄。
+ */
 export function createReservationRules(store: Store) {
   /**
    * 讀出操作者「目前」的角色和狀態。每個指令都重新讀，所以角色或狀態改變後，下一個請求就立刻生效。

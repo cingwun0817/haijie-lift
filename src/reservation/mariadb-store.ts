@@ -8,7 +8,7 @@ import {
   type UniqueField,
   type UserPatch,
 } from "./store";
-import { withTransactionRetry } from "./transaction-retry";
+import { TRANSACTION_RETRIES, withTransactionRetry } from "./transaction-retry";
 import type {
   Actor,
   ActorRole,
@@ -638,23 +638,34 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
 
 /**
  * MariaDB 版儲存，正式與開發環境使用。
- * 交易遇到死結或鎖等待逾時時整個交易撤回後重試（見 withTransactionRetry）。
+ * 交易遇到死結或鎖等待逾時時整個交易撤回後重試，最多 transactionRetries 次（見 withTransactionRetry）；
+ * 測試設成 0 可以確認上鎖順序本身不會死結。
  */
-export function createMariaDbStore(pool: Pool): Store {
-  return withTransactionRetry(bind(pool, async (fn) => {
-    const conn = await pool.getConnection();
-    try {
-      await conn.beginTransaction();
-      // 交易內再呼叫 transaction 時，直接沿用同一個連線
-      const tx: Store = bind(conn, (inner) => inner(tx));
-      const result = await fn(tx);
-      await conn.commit();
-      return result;
-    } catch (err) {
-      await conn.rollback();
-      throw err;
-    } finally {
-      conn.release();
-    }
-  }));
+export function createMariaDbStore(pool: Pool, { transactionRetries = TRANSACTION_RETRIES } = {}): Store {
+  return withTransactionRetry(
+    bind(pool, async (fn) => {
+      const conn = await pool.getConnection();
+      let broken = false;
+      try {
+        await conn.beginTransaction();
+        // 交易內再呼叫 transaction 時，直接沿用同一個連線
+        const tx: Store = bind(conn, (inner) => inner(tx));
+        const result = await fn(tx);
+        await conn.commit();
+        return result;
+      } catch (err) {
+        try {
+          await conn.rollback();
+        } catch {
+          // 撤回失敗時連線狀態不明，丟掉不放回連線池；丟出原本的錯誤，死結時才會重試
+          broken = true;
+        }
+        throw err;
+      } finally {
+        if (broken) conn.destroy();
+        else conn.release();
+      }
+    }),
+    transactionRetries,
+  );
 }

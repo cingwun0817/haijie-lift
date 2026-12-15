@@ -3,6 +3,10 @@ import type { Store } from "./store";
 /** 交易遇到死結或鎖等待逾時時，最多再重試幾次 */
 export const TRANSACTION_RETRIES = 2;
 
+/** 重試前等待的毫秒數：固定的最短時間加上隨次數變長的隨機時間，讓對方的交易先完成、雙方不會同時再撞一次 */
+const RETRY_DELAY_MIN_MS = 5;
+const RETRY_DELAY_JITTER_MS = 20;
+
 /** MariaDB 的死結（1213）和鎖等待逾時（1205） */
 const LOCK_CONFLICT_ERRNOS = new Set([1213, 1205]);
 
@@ -25,8 +29,8 @@ export function withTransactionRetry(store: Store, retries = TRANSACTION_RETRIES
           return await store.transaction(fn);
         } catch (err) {
           if (attempt >= retries || !isLockConflict(err)) throw err;
-          // 稍等一下再重試，讓對方的交易先完成
-          await new Promise((resolve) => setTimeout(resolve, 5 + Math.random() * 20 * (attempt + 1)));
+          const delay = RETRY_DELAY_MIN_MS + Math.random() * RETRY_DELAY_JITTER_MS * (attempt + 1);
+          await new Promise((resolve) => setTimeout(resolve, delay));
         }
       }
     },
