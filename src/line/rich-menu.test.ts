@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { RICH_MENU_ITEMS, richMenuDefinition } from "./rich-menu";
+import { RICH_MENU_IMAGE_PATH, RICH_MENU_ITEMS, richMenuDefinition } from "./rich-menu";
 
 describe("圖文選單", () => {
   it("有 4 格：預約自走車、我的預約、報修、開啟平台", () => {
@@ -27,5 +28,20 @@ describe("圖文選單", () => {
       { x: 0, y: 843, width: 1250, height: 843 },
       { x: 1250, y: 843, width: 1250, height: 843 },
     ]);
+  });
+
+  it("附上的圖片是 PNG，尺寸和選單定義相同，符合 LINE 的規格（1 MB 以內、寬 800–2500、高 250 以上、寬高比 1.45 以上）", () => {
+    const png = readFileSync(RICH_MENU_IMAGE_PATH);
+    // PNG 簽章後第一個區塊是 IHDR，寬和高各 4 bytes
+    expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    expect(png.subarray(12, 16).toString("ascii")).toBe("IHDR");
+    const size = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+
+    expect(size).toEqual(richMenuDefinition("https://lift.example.com/").size);
+    expect(png.length).toBeLessThanOrEqual(1024 * 1024);
+    expect(size.width).toBeGreaterThanOrEqual(800);
+    expect(size.width).toBeLessThanOrEqual(2500);
+    expect(size.height).toBeGreaterThanOrEqual(250);
+    expect(size.width / size.height).toBeGreaterThanOrEqual(1.45);
   });
 });

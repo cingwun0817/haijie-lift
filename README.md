@@ -2,6 +2,8 @@
 
 自走車預約管理系統。規格見 [`docs/spec.md`](docs/spec.md)，名詞見 [`GLOSSARY.md`](GLOSSARY.md)。
 
+接上真正的 LINE 官方帳號（Messaging API、LINE Login、cloudflared、圖文選單、手機驗收）：見 [`docs/line-setup.md`](docs/line-setup.md)。
+
 > ⚠️ **以下是開發環境，僅限開發使用。**
 > `docker-compose.yml` 使用固定的開發用密碼、把資料庫埠開放到本機，並以 `next dev` 執行。
 > 不要拿來部署正式環境。
@@ -31,6 +33,7 @@ docker compose up
 | `SESSION_SECRET` | 開發用固定字串 | 簽署登入 session 的金鑰，至少 32 字元 |
 | `DEV_MODE` | `true` | 開發模式：開啟 LINE 模擬器（<http://localhost:3000/dev/line>）。`NODE_ENV=production` 時一定關閉，設定了會拒絕啟動 |
 | `LINE_CHANNEL_SECRET` | （空） | 驗證 LINE webhook 簽章；留空時 `/api/line/webhook` 一律回應 503 |
+| `LINE_CHANNEL_ACCESS_TOKEN` | （空） | Messaging API 的 Channel access token（長期），用來真正送出回覆和推播。**開發模式一律用記錄用的假客戶端**（送到 LINE 模擬器），不會用到它；`DEV_MODE=false` 且設定了這個值時才送到 LINE；`DEV_MODE=false` 又沒有設定時，回覆和推播只記錄錯誤。呼叫 LINE 失敗（4xx/5xx、10 秒逾時）時記錄錯誤，webhook 仍回應 200，LINE 不會重送 |
 | `LINE_LOGIN_CHANNEL_ID` | （空） | 平台 LINE Login 的 channel ID。LINE Login channel 必須和 Messaging API channel 在同一個 provider 底下 |
 | `LINE_LOGIN_CHANNEL_SECRET` | （空） | 平台 LINE Login 的 channel secret |
 | `APP_BASE_URL` | （空） | 平台對外的網址，例如 `https://lift.example.com`；LINE Login 的 callback 是 `<APP_BASE_URL>/api/auth/line/callback`，要在 LINE Developers 後台登記。三個 LINE Login 變數沒有都設定時，登入頁的「用 LINE 登入」會停用。使用者被啟用時的推播也會附上這個平台網址（沒有設定時不附連結） |
@@ -52,7 +55,13 @@ docker compose up
 
 ### 圖文選單（正式的官方帳號）
 
-圖文選單的定義在 `src/line/rich-menu.ts`：`richMenuDefinition(<平台網址>)` 產生 Messaging API [建立圖文選單](https://developers.line.biz/en/reference/messaging-api/#create-rich-menu) 用的 JSON（2500 × 1686，2 × 2 四格）。前三格送出 postback（`action=reserve`、`action=my-reservations`、`action=repair`），「開啟平台」是開啟平台網址的 URI 動作（v1 不使用 LIFF）。建立後再上傳對應的圖片並設為預設選單。
+圖文選單的定義在 `src/line/rich-menu.ts`：`richMenuDefinition(<平台網址>)` 產生 Messaging API [建立圖文選單](https://developers.line.biz/en/reference/messaging-api/#create-rich-menu) 用的 JSON（2500 × 1686，2 × 2 四格）。前三格送出 postback（`action=reserve`、`action=my-reservations`、`action=repair`），「開啟平台」是開啟平台網址（`APP_BASE_URL`）的 URI 動作（v1 不使用 LIFF）。
+
+```sh
+npm run line:rich-menu
+```
+
+讀 `.env`（或環境變數）的 `LINE_CHANNEL_ACCESS_TOKEN` 和 `APP_BASE_URL`，建立圖文選單、上傳圖片 `assets/line/rich-menu.png`、設為預設，再刪掉同名（「自走車預約」）的舊選單，所以可以重複執行；上傳或設為預設失敗時會刪掉這次建立的選單，舊的維持原狀。改了 `APP_BASE_URL` 要重新執行。圖片的原稿是 `assets/line/rich-menu.svg`，修改後用 `rsvg-convert -w 2500 -h 1686 assets/line/rich-menu.svg -o assets/line/rich-menu.png` 重新產生。
 
 模擬的對話記錄只存在記憶體，伺服器重新啟動後會清空；系統裡已有的使用者仍會列在模擬器中。
 
@@ -128,7 +137,9 @@ bash scripts/worktree-setup.sh
 | `src/reservation/memory-store.ts` | 記憶體版儲存（單元測試用） |
 | `src/reservation/mariadb-store.ts` | MariaDB 版儲存 |
 | `src/reservation/store.contract.ts` | 兩種儲存共用的儲存測試 |
-| `src/line/` | **LINE 轉接層**（簽章驗證、事件轉成指令、回覆與推播）、訊息組裝（`replies.ts`；快速回覆與 Flex 的小工具和 LINE 的上限在 `flex.ts`）、LINE 客戶端介面與記錄用的假客戶端、開發模式與模擬器 |
+| `src/line/` | **LINE 轉接層**（簽章驗證、事件轉成指令、回覆與推播）、訊息組裝（`replies.ts`；快速回覆與 Flex 的小工具和 LINE 的上限在 `flex.ts`）、LINE 客戶端介面與記錄用的假客戶端、真正的 Messaging API 客戶端（`messaging-api.ts`；選用哪一個在 `client-choice.ts`）、圖文選單的定義與建立（`rich-menu.ts`、`rich-menu-setup.ts`）、開發模式與模擬器 |
+| `scripts/` | `worktree-setup.sh`（多 worktree 開發）、`line-rich-menu.ts`（`npm run line:rich-menu`） |
+| `assets/line/` | 圖文選單圖片（PNG 與 SVG 原稿） |
 | `src/lib/taipei-time.ts` | 台灣時間的日期與顯示格式 |
 | `src/db/` | 連線池、資料表結構（migrations） |
 | `src/auth/` | 密碼雜湊、系統管理員建立與登入、平台 session（7 天）、LINE Login、平台存取判斷（`platform.ts`：每次請求重新讀角色和狀態） |

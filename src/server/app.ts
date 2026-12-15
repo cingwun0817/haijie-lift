@@ -4,7 +4,8 @@ import { createPool } from "@/db/pool";
 import { createLineAdapter, type LineAdapter } from "@/line/adapter";
 import { platformUrl } from "@/lib/app-url";
 import { createRecordingLineClient, type LineClient, type RecordingLineClient } from "@/line/client";
-import { devModeEnabled } from "@/line/dev-mode";
+import { chooseLineClient } from "@/line/client-choice";
+import { createMessagingApiClient } from "@/line/messaging-api";
 import { createMemoryRepairDrafts, type RepairDrafts } from "@/line/repair-drafts";
 import { createLineSimulator, type LineSimulator } from "@/line/simulator";
 import { createMariaDbStore } from "@/reservation/mariadb-store";
@@ -20,13 +21,13 @@ type App = {
   simulator: LineSimulator | null;
 };
 
-/** 還沒接上真正的 Messaging API 前使用：送出時丟出錯誤，由轉接層記錄下來。 */
+/** 非開發模式又沒有設定 LINE_CHANNEL_ACCESS_TOKEN 時使用：送出時丟出錯誤，由轉接層記錄下來。 */
 const unconfiguredLineClient: LineClient = {
   async reply() {
-    throw new Error("LINE 客戶端尚未設定");
+    throw new Error("LINE 客戶端尚未設定：請設定 LINE_CHANNEL_ACCESS_TOKEN");
   },
   async push() {
-    throw new Error("LINE 客戶端尚未設定");
+    throw new Error("LINE 客戶端尚未設定：請設定 LINE_CHANNEL_ACCESS_TOKEN");
   },
 };
 
@@ -45,7 +46,7 @@ function persistent(): Persistent {
   if (!globalForApp.__haijiePersistent) {
     const url = process.env.DATABASE_URL;
     if (!url) throw new Error("DATABASE_URL 必須設定");
-    const recording = devModeEnabled() ? createRecordingLineClient() : null;
+    const recording = chooseLineClient().kind === "recording" ? createRecordingLineClient() : null;
     const simulator = recording
       ? createLineSimulator({
           // 透過 app() 取得目前的轉接層，熱重載之後也會用到最新的程式碼
@@ -59,16 +60,25 @@ function persistent(): Persistent {
   return globalForApp.__haijiePersistent;
 }
 
+/**
+ * 開發模式：回覆和推播都送到記錄用的假客戶端，給模擬器頁面顯示；
+ * 非開發模式且設定了 access token：真正的 Messaging API。
+ */
+function lineClient(recording: RecordingLineClient | null): LineClient {
+  if (recording) return recording;
+  const choice = chooseLineClient();
+  return choice.kind === "messaging-api" ? createMessagingApiClient({ accessToken: choice.accessToken }) : unconfiguredLineClient;
+}
+
 /** 應用程式共用的儲存、預約規則模組（MariaDB 版）和 LINE 轉接層。 */
 export function app(): App {
   if (!instance) {
     const { pool, simulator, recording, repairDrafts } = persistent();
     const store = createMariaDbStore(pool);
     const rules = createReservationRules(store);
-    // 開發模式：LINE 的回覆和推播都送到記錄用的假客戶端，給模擬器頁面顯示
     const line = createLineAdapter({
       rules,
-      client: recording ?? unconfiguredLineClient,
+      client: lineClient(recording),
       channelSecret: process.env.LINE_CHANNEL_SECRET ?? "",
       now: () => new Date(),
       repairDrafts,
