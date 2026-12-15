@@ -108,6 +108,18 @@ describe("操作紀錄下載 CSV", () => {
     );
   });
 
+  it("內容以 = + - @ 開頭時前面加上單引號，Excel 開啟時不會當成公式", async () => {
+    const north = await site("北廠");
+    const a01 = await lift(north, "A-01");
+    const ming = await user("=HYPERLINK(\"http://x\")");
+    ok(await rules.commands.reserve(chat(ming), { liftId: a01.id, date: "2026-12-16", note: "@SUM(1+1)" }));
+    ok(await rules.commands.updateLift(admin(), a01.id, { name: "+1", note: "" }));
+
+    const csv = await exportCsv(admin(), { action: "reservation.created" });
+
+    expect(lines(csv)[1]).toMatch(/^\d+,2026-12-15 14:03:22,"'=HYPERLINK\(""http:\/\/x""\)",使用者,聊天室,預約,北廠,A-01,'\+1,2026-12-16,"'=HYPERLINK\(""http:\/\/x""\)",備註：@SUM\(1\+1\)$/);
+  });
+
   it("依畫面上的篩選條件輸出符合的全部紀錄，不受每頁筆數限制", async () => {
     const north = await site("北廠", at("2026-11-01T08:00:00"));
     const a01 = await lift(north, "A-01", at("2026-11-01T09:00:00"));

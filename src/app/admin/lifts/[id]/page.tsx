@@ -25,10 +25,9 @@ export default async function LiftDetailPage({
   const lift = await rules.queries.findLift(Number(id));
   if (!lift) notFound();
   const now = new Date();
-  const [site, openRepairs, upcoming, timeline] = await Promise.all([
+  const [site, openRepairs, timeline] = await Promise.all([
     rules.queries.findSite(lift.siteId),
     rules.queries.openRepairCounts(),
-    rules.queries.upcomingReservationCounts(now),
     rules.queries.liftTimeline(lift.id, { now, since: typeof since === "string" ? since : undefined }),
   ]);
   // 只把畫面用得到的欄位傳給瀏覽器
@@ -50,7 +49,6 @@ export default async function LiftDetailPage({
       label={liftLabel(site?.name ?? "", lift.code)}
       siteName={site?.name ?? ""}
       openRepairs={openRepairs[lift.id] ?? 0}
-      upcoming={upcoming[lift.id] ?? 0}
       rows={rows}
       since={timeline.since}
       earlier={timeline.earlier}

@@ -23,30 +23,22 @@ export type TimelineRow = {
 
 const STATUS_COLOR: Record<LiftStatus, string> = { available: "success", maintenance: "warning", retired: "default" };
 
-/** 時間軸上的顏色：取消、維修中、除役、報修用醒目的顏色 */
-function colorOf(action: AuditAction): string {
-  switch (action) {
-    case "reservation.created":
-    case "lift.maintenance_ended":
-    case "repair.resolved":
-      return "green";
-    case "reservation.cancelled":
-    case "lift.retired":
-      return "gray";
-    case "lift.maintenance_started":
-    case "repair.reported":
-      return "red";
-    default:
-      return "blue";
-  }
-}
+/** 時間軸上的顏色：恢復可用是綠色，維修中和報修是紅色，取消和除役是灰色，其他是藍色 */
+const ACTION_COLOR: Partial<Record<AuditAction, string>> = {
+  "reservation.created": "green",
+  "lift.maintenance_ended": "green",
+  "repair.resolved": "green",
+  "lift.maintenance_started": "red",
+  "repair.reported": "red",
+  "reservation.cancelled": "gray",
+  "lift.retired": "gray",
+};
 
 export function LiftDetail({
   lift,
   label,
   siteName,
   openRepairs,
-  upcoming,
   rows,
   since,
   earlier,
@@ -57,8 +49,6 @@ export function LiftDetail({
   siteName: string;
   /** 待處理報修件數 */
   openRepairs: number;
-  /** 今天以後的有效預約筆數 */
-  upcoming: number;
   rows: TimelineRow[];
   /** 時間軸從哪一天（台灣時間）開始 */
   since: string;
@@ -93,7 +83,6 @@ export function LiftDetail({
             { key: "code", label: "編號", children: lift.code },
             { key: "name", label: "名稱或描述", children: lift.name || "—" },
             { key: "status", label: "狀態", children: LIFT_STATUS_LABEL[lift.status] },
-            { key: "upcoming", label: "今天以後的有效預約", children: `${upcoming} 筆` },
             { key: "repairs", label: "待處理報修", children: `${openRepairs} 件` },
             {
               key: "note",
@@ -120,7 +109,7 @@ export function LiftDetail({
           <Timeline
             items={rows.map((r) => ({
               key: r.id,
-              color: colorOf(r.action),
+              color: ACTION_COLOR[r.action] ?? "blue",
               title: <span style={{ whiteSpace: "nowrap" }}>{r.occurredAt}</span>,
               content: (
                 <Flex vertical gap={2}>

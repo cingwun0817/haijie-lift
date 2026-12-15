@@ -3,7 +3,6 @@
 
 import {
   ACTOR_ROLE_LABEL,
-  type ActorRole,
   AUDIT_ACTION_LABEL,
   CHANNEL_LABEL,
   isActorRole,
@@ -123,7 +122,7 @@ function exportFilterLabel(
   const siteId = num(filter.siteId);
   if (siteId !== null) parts.push(`廠區 ${names.site(siteId)}`);
   if (isAuditAction(filter.action)) parts.push(`動作 ${AUDIT_ACTION_LABEL[filter.action]}`);
-  if (isActorRole(filter.actorRole)) parts.push(`角色 ${ACTOR_ROLE_LABEL[filter.actorRole as ActorRole]}`);
+  if (isActorRole(filter.actorRole)) parts.push(`角色 ${ACTOR_ROLE_LABEL[filter.actorRole]}`);
   if (isChannel(filter.channel)) parts.push(`管道 ${CHANNEL_LABEL[filter.channel]}`);
   return parts.length > 0 ? parts.join("、") : "全部";
 }

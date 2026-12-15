@@ -21,8 +21,12 @@ const COLUMNS: [header: string, value: (row: AuditEntryView) => string][] = [
   ["內容說明", (r) => r.detail],
 ];
 
-/** 含逗號、雙引號或換行的欄位用雙引號包起來，裡面的雙引號重複一次（RFC 4180） */
-function field(value: string): string {
+/**
+ * 以 = + - @（或 Tab、CR）開頭的內容前面加上單引號，Excel 開啟時不會當成公式（名字、備註是使用者自己輸入的）。
+ * 含逗號、雙引號或換行的欄位用雙引號包起來，裡面的雙引號重複一次（RFC 4180）。
+ */
+function field(raw: string): string {
+  const value = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   return /[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
 }
 
