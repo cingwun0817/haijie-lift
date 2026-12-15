@@ -298,7 +298,8 @@ export type AuditAction =
   | "reservation.cancelled"
   | "reservation.reassigned"
   | "repair.reported"
-  | "repair.resolved";
+  | "repair.resolved"
+  | "audit_log.exported";
 
 /** 動作類型的名稱，也是篩選選單的顯示順序 */
 export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
@@ -322,6 +323,7 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   "site.updated": "修改廠區",
   "site.disabled": "停用廠區",
   "site.enabled": "啟用廠區",
+  "audit_log.exported": "匯出操作紀錄",
 };
 
 export const AUDIT_ACTIONS = Object.keys(AUDIT_ACTION_LABEL) as AuditAction[];
@@ -345,7 +347,9 @@ export type AuditTarget =
   | { type: "lift"; id: number }
   | { type: "user"; id: number }
   | { type: "reservation"; id: number }
-  | { type: "repair"; id: number };
+  | { type: "repair"; id: number }
+  /** 匯出操作紀錄：對象是操作紀錄本身，沒有單一的一筆，id 固定是 0 */
+  | { type: "audit_log"; id: 0 };
 
 /** 操作紀錄：誰、以什麼角色、透過哪個管道、何時、對哪個目標、做了什麼。只能新增。 */
 export type AuditEntry = {

@@ -14,6 +14,7 @@ function parts(at: Date | string | number) {
     d: pad(d.getUTCDate()),
     hh: pad(d.getUTCHours()),
     mm: pad(d.getUTCMinutes()),
+    ss: pad(d.getUTCSeconds()),
   };
 }
 
@@ -33,6 +34,15 @@ export function isDateString(s: string): boolean {
 /** 日期（YYYY-MM-DD）加上天數 */
 export function addDaysToDate(date: string, days: number): string {
   return new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+}
+
+/** 日期（YYYY-MM-DD）加上月數；目標月份沒有那一天時取月底，例如 5/31 往前 3 個月是 2/28 */
+export function addMonthsToDate(date: string, months: number): string {
+  const [y, m, d] = date.split("-").map(Number);
+  const first = new Date(Date.UTC(y, m - 1 + months, 1));
+  const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  first.setUTCDate(Math.min(d, lastDay));
+  return first.toISOString().slice(0, 10);
 }
 
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
@@ -57,6 +67,12 @@ export function formatDateLabel(date: string): string {
 export function formatTaipeiDateTime(at: Date | string | number): string {
   const p = parts(at);
   return `${p.y}/${p.m}/${p.d} ${p.hh}:${p.mm}`;
+}
+
+/** 匯出用，到秒，例如 2026-12-15 14:03:22 */
+export function formatTaipeiDateTimeSeconds(at: Date | string | number): string {
+  const p = parts(at);
+  return `${p.y}-${p.m}-${p.d} ${p.hh}:${p.mm}:${p.ss}`;
 }
 
 /** 例如 09:05 */

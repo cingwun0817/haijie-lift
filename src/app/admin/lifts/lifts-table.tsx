@@ -460,10 +460,13 @@ export function LiftsTable({
       width: 220,
       ellipsis: true,
       render: (_, lift) => (
-        <span>
+        // 點車號進入這台車的詳細頁（基本資料、狀態和操作紀錄時間軸）
+        <Link href={`/admin/lifts/${lift.id}`} title="查看這台車的詳細資料與操作紀錄">
           <Typography.Text type="secondary">{sitesById.get(lift.siteId)?.name}</Typography.Text>{" "}
-          <Typography.Text strong>{lift.code}</Typography.Text>
-        </span>
+          <Typography.Text strong style={{ color: "inherit" }}>
+            {lift.code}
+          </Typography.Text>
+        </Link>
       ),
     },
     { title: "名稱或描述", dataIndex: "name", width: 240, ellipsis: true },
