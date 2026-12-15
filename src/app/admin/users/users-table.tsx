@@ -38,7 +38,7 @@ import {
 } from "@/reservation/types";
 import { USER_ROLE, USER_STATUS, USER_STATUS_ORDER } from "../../user-status";
 import { userRowActions, type RowActionSlot } from "./row-actions";
-import { ROLE_CHANGE_CANCELLED_MESSAGE, roleCellView, roleChangeConfirm } from "./role-change";
+import { roleCellView, roleChangeConfirm } from "./role-change";
 import { activateUserAction, changeUserRoleAction, disableUserAction, updateUserAction } from "./actions";
 
 /**
@@ -380,18 +380,10 @@ export function UsersTable({
   };
 
   const changeRole = (user: UserRow, role: Role) => {
-    const confirm = roleChangeConfirm(user, role);
-    if (!confirm) return;
-    setPendingRole({ userId: user.id, role });
-    modal.confirm({
-      ...confirm,
-      // 按取消或 Esc：選單回到原本的角色，並提示沒有調整
-      onCancel: () => {
-        setPendingRole(null);
-        message.info(ROLE_CHANGE_CANCELLED_MESSAGE);
-      },
-      onOk: () => {
-        setPendingRole(null);
+    const confirm = roleChangeConfirm(user, role, {
+      clearPending: () => setPendingRole(null),
+      notifyCancelled: (text) => message.info(text),
+      submit: () => {
         setRoleSavingId(user.id);
         // 送出和之後重新整理列表都在同一個 transition 裡，期間那一列的角色選單顯示讀取中
         startSavingRole(async () => {
@@ -402,6 +394,10 @@ export function UsersTable({
         });
       },
     });
+    if (!confirm) return;
+    // 確認框開著時，那一列的選單顯示新角色並標示待確認
+    setPendingRole({ userId: user.id, role });
+    modal.confirm(confirm);
   };
 
   const columns: TableColumnsType<UserRow> = [
