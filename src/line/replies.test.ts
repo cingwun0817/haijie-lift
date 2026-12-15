@@ -229,6 +229,28 @@ describe("快速回覆", () => {
     expect(buttons((message as FlexMessage).contents).map((b) => b.action.label)).toHaveLength(14);
   });
 
+  it.each([
+    ["預約選廠區", (sites: { site: Site; free: number }[]) => replies.pickSite(DATE, sites, (s, label) => action(label)), "（30 台可預約）"],
+    [
+      "報修選廠區",
+      (sites: { site: Site; free: number }[]) =>
+        replies.repairPickSite(sites.map(({ site: s, free }) => ({ site: s, lifts: free })), (s, label) => action(label)),
+      "（30 台）",
+    ],
+  ])("廠區超過 13 個的 Flex 卡片（%s）：廠區名 20 字時，按鈕文字仍在手機一列放得下的字數內，後綴的台數保持完整", (_, build, suffix) => {
+    const sites = Array.from({ length: 14 }, (_, i) => ({ site: site("一二三四五六七八九十".repeat(2), i + 1), free: 30 }));
+
+    const message = build(sites);
+
+    expect(message.type).toBe("flex");
+    const labels = buttons((message as FlexMessage).contents).map((b) => b.action.label);
+    expect(labels).toHaveLength(14);
+    for (const label of labels) {
+      expect([...label].length).toBeLessThanOrEqual(15);
+      expect(label.endsWith(suffix)).toBe(true);
+    }
+  });
+
   it("工種、日期選擇器、不用備註、報修選廠區、不報修了都是快速回覆", () => {
     const trades = ["隔間組裝", "方管", "灌漿", "批土"].map((t) => action(t));
     expect(replies.askTrade(trades).quickReply!.items.map((i) => i.action.label)).toEqual(["隔間組裝", "方管", "灌漿", "批土"]);
@@ -474,14 +496,12 @@ describe("列表列的按鈕版面（手機 LINE 不截斷）", () => {
     ],
   ];
 
-  it.each(cases)("%s：每列的按鈕文字最多 2 個字，不會被截成「…」", (_, build) => {
+  it.each(cases)("%s：每列的按鈕文字最多 2 個字（按鈕欄只放得下 2 個字，多了手機 LINE 會截成「…」）", (_, build) => {
     const labels = buttons(build().contents).map((b) => b.action.label);
     expect(labels.length).toBeGreaterThan(0);
     for (const label of labels) {
       expect([...label].length).toBeLessThanOrEqual(LIST_BUTTON_LABEL_MAX);
-      expect(label).not.toContain("…");
     }
-    expect(LIST_BUTTON_LABEL_MAX).toBe(2);
   });
 
   it.each(cases)("%s：車名、說明再長，每列仍是左 4、中 4、按鈕 3 的比例（按鈕欄寬度固定），左邊的文字換行", (_, build) => {

@@ -64,6 +64,12 @@ export const LIST_TEXT_MAX = { site: 10, code: 15, name: 20, user: 10 } as const
 export const LIST_BUTTON_LABEL_MAX = 2;
 
 /**
+ * 佔滿一列的按鈕（例如廠區超過 13 個時的選廠區卡片）的文字最多幾個字。
+ * mega 泡泡的按鈕寬約 260px，手機 LINE 上大約放得下 15 個中文字；再多會被截成「…」（模擬器不會），見 issue #56。
+ */
+export const FULL_WIDTH_BUTTON_LABEL_MAX = 15;
+
+/**
  * 列表裡和列表按鈕的 displayText 用的「廠區＋編號」；太長時從中間截斷，
  * 保留開頭和結尾（例如 JLG-1930ES-A-001 → JLG-193…S-A-001），前段相同的編號仍能區分。
  */

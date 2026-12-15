@@ -23,7 +23,7 @@ import type {
   TextMessage,
   UriAction,
 } from "./client";
-import { button, card, COLOR, field, flex, LINE_LIMITS, LIST_TEXT_MAX, listLiftLabel, listRow, textWithQuickReply, truncate, vbox } from "./flex";
+import { button, card, COLOR, field, flex, FULL_WIDTH_BUTTON_LABEL_MAX, LINE_LIMITS, LIST_TEXT_MAX, listLiftLabel, listRow, textWithQuickReply, truncate, vbox } from "./flex";
 
 // 官方帳號回覆和推播的訊息。集中在這裡，方便之後統一調整語氣。
 // 訊息型態見 docs/spec.md 4.4：選項用快速回覆，車況、收據、我的預約、推播用 Flex。
@@ -60,7 +60,7 @@ function carousels(altText: string, bubbles: FlexBubble[]): LineMessage[] {
 
 /**
  * 從幾個選項裡選一個（選廠區）：不超過 13 個時用快速回覆；
- * 超過時改用一張附按鈕的 Flex 卡片，免得有選項放不下。
+ * 超過時改用一張附按鈕的 Flex 卡片，免得有選項放不下；卡片上的按鈕文字截在 FULL_WIDTH_BUTTON_LABEL_MAX 字內。
  * label 依按鈕種類的上限組好文字。
  */
 function choose<T>(
@@ -79,12 +79,13 @@ function choose<T>(
   }
   return flex(altText, {
     type: "bubble",
-    size: "kilo",
+    size: "mega",
     body: vbox([{ type: "text", text: prompt, size: "sm", color: COLOR.text, wrap: true }]),
     footer: vbox(
       options.map((o) => {
         const s = style(o);
-        return button(action(o, label(o, LINE_LIMITS.buttonLabel)), { style: s, ...(s === "primary" ? { color: COLOR.primary } : {}) });
+        // 不用 LINE 的 40 字上限：按鈕寬度放不下時，手機 LINE 會把結尾的台數截成「…」
+        return button(action(o, label(o, FULL_WIDTH_BUTTON_LABEL_MAX)), { style: s, ...(s === "primary" ? { color: COLOR.primary } : {}) });
       }),
       { spacing: "sm" },
     ),
