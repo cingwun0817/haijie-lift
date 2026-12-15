@@ -129,7 +129,7 @@ describe("交易遇到死結或鎖等待逾時時自動重試", () => {
   });
 });
 
-describe("交易外讀到的預約在交易開始前剛被改派：鎖住改派後的車再執行", () => {
+describe("交易外讀到的預約在交易開始前剛被改派：以改派後的車為準完成", () => {
   /** 下一個交易開始前，先把預約直接改派到另一台車（模擬別的交易剛好在這段期間完成） */
   function reassignBeforeNextTransaction(inner: Store) {
     const pending: { id: number; liftId: number; siteId: number }[] = [];
@@ -176,5 +176,40 @@ describe("交易外讀到的預約在交易開始前剛被改派：鎖住改派�
 
     if (!result.ok) throw new Error(result.error.message);
     expect(result.value.cancelled).toEqual([expect.objectContaining({ id: reservations[0].id, liftId: b.value.id })]);
+  });
+});
+
+describe("交易外讀到的資料在交易開始前一直被別人改掉：管理者的操作仍然完成", () => {
+  /** 每個交易開始前都先執行一次 race（模擬別的交易一直剛好搶在前面完成） */
+  function raceBeforeEveryTransaction(inner: Store, race: (store: Store) => Promise<void>) {
+    return { ...inner, transaction: async (fn) => (await race(inner), inner.transaction(fn)) } satisfies Store;
+  }
+
+  /** 新的使用者預約這台車的下一天，像排在前面的預約先完成 */
+  function newReservationOn(liftId: number, siteId: number) {
+    let n = 0;
+    return async (store: Store) => {
+      n++;
+      const u = await store.users.insert({ lineUserId: `U-race-${n}`, name: `插隊${n}`, status: "active", role: "user", note: "", createdAt: now });
+      await store.reservations.insert({ date: `2026-12-${20 + n}`, liftId, siteId, userId: u.id, createdAt: now, createdBy: { type: "user", userId: u.id } });
+    };
+  }
+
+  it("設成維修中：交易開始前每次都多一筆別人的預約，仍然設定成功，連帶取消鎖住車時已經成立的所有預約", async () => {
+    const inner = createMemoryStore();
+    rules = createReservationRules(inner);
+    const { lift, reservations } = await setup();
+    const racing = newReservationOn(lift.id, lift.siteId);
+    rules = createReservationRules(raceBeforeEveryTransaction(inner, async (s) => {
+      // 只在設定狀態的交易前插隊；8 次比上鎖計畫能重來的次數還多
+      if ((await s.reservations.list({ liftId: lift.id })).length < reservations.length + 8) await racing(s);
+    }));
+
+    const result = await rules.commands.setLiftStatus(admin, lift.id, "maintenance");
+
+    if (!result.ok) throw new Error(result.error.message);
+    const all = await inner.reservations.list({ liftId: lift.id });
+    expect(result.value.cancelled.map((r) => r.id).sort()).toEqual(all.map((r) => r.id).sort());
+    expect(all.every((r) => r.status === "cancelled")).toBe(true);
   });
 });

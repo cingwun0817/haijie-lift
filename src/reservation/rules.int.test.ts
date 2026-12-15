@@ -303,6 +303,92 @@ describe("預約規則模組（MariaDB）", () => {
       rules = createReservationRules(createMariaDbStore(db.pool, { transactionRetries: 0 }));
     });
 
+    async function activeUsers(prefix: string, n: number): Promise<User[]> {
+      const users = [];
+      for (let i = 0; i < n; i++) {
+        const registered = await rules.commands.registerUser(admin, { lineUserId: `U-${prefix}-${i}`, name: `${prefix}${i}`, phone: "0912345678", trade: "partition" });
+        if (!registered.ok) throw new Error("setup failed");
+        await rules.commands.activateUser(admin, registered.value.id);
+        users.push(registered.value);
+      }
+      return users;
+    }
+
+    it(
+      "6 位使用者搶同一台車、管理者同時設成維修中／除役：管理者每輪都成功，先成立的預約都被連帶取消",
+      async () => {
+        const users = await activeUsers("搶車", 6);
+        const failures: string[] = [];
+
+        for (let i = 0; i < rounds; i++) {
+          const status = i % 2 === 0 ? "maintenance" : "retired";
+          const lift = await rules.commands.createLift(admin, { siteId, code: `H-${i}`, name: "車", note: "" });
+          if (!lift.ok) throw new Error(lift.error.message);
+
+          const [change, ...reserves] = await Promise.allSettled([
+            rules.commands.setLiftStatus(admin, lift.value.id, status),
+            ...users.map((u, d) =>
+              rules.commands.reserve({ actor: { type: "user", userId: u.id }, now: admin.now }, { liftId: lift.value.id, date: `2026-12-${14 + d}` }),
+            ),
+          ]);
+
+          if (change.status === "rejected") failures.push(`第 ${i} 輪${status}：${change.reason}`);
+          else if (!change.value.ok) failures.push(`第 ${i} 輪${status}：${change.value.error.message}`);
+          for (const r of reserves) {
+            if (r.status === "rejected") failures.push(`第 ${i} 輪預約：${r.reason}`);
+            else if (!r.value.ok && r.value.error.code !== "lift_unavailable") failures.push(`第 ${i} 輪預約：${r.value.error.message}`);
+          }
+          if (change.status === "fulfilled" && change.value.ok) {
+            const succeeded = reserves.flatMap((r) => (r.status === "fulfilled" && r.value.ok ? [r.value.value.id] : []));
+            const cancelled = change.value.value.cancelled.map((c) => c.id);
+            if (cancelled.sort().join() !== succeeded.sort().join()) failures.push(`第 ${i} 輪：連帶取消 ${cancelled}，成立的預約 ${succeeded}`);
+          }
+          if (status === "maintenance") await rules.commands.setLiftStatus(admin, lift.value.id, "retired");
+        }
+
+        expect(failures).toEqual([]);
+      },
+      timeout,
+    );
+
+    it(
+      "使用者同時預約 6 台車、管理者同時停用他：管理者每輪都成功，先成立的預約都被連帶取消",
+      async () => {
+        const liftIds: number[] = [];
+        for (let i = 0; i < 6; i++) {
+          const lift = await rules.commands.createLift(admin, { siteId, code: `D-${i}`, name: "車", note: "" });
+          if (!lift.ok) throw new Error("setup failed");
+          liftIds.push(lift.value.id);
+        }
+        const failures: string[] = [];
+
+        for (let i = 0; i < rounds; i++) {
+          const [ming] = await activeUsers(`停用${i}-`, 1);
+          const as: CommandContext = { actor: { type: "user", userId: ming.id }, now: admin.now };
+
+          const [change, ...reserves] = await Promise.allSettled([
+            rules.commands.disableUser(admin, ming.id),
+            ...liftIds.map((liftId, d) => rules.commands.reserve(as, { liftId, date: `2026-12-${14 + d}` })),
+          ]);
+
+          if (change.status === "rejected") failures.push(`第 ${i} 輪停用：${change.reason}`);
+          else if (!change.value.ok) failures.push(`第 ${i} 輪停用：${change.value.error.message}`);
+          for (const r of reserves) {
+            if (r.status === "rejected") failures.push(`第 ${i} 輪預約：${r.reason}`);
+            else if (!r.value.ok && r.value.error.code !== "user_not_active") failures.push(`第 ${i} 輪預約：${r.value.error.message}`);
+          }
+          if (change.status === "fulfilled" && change.value.ok) {
+            const succeeded = reserves.flatMap((r) => (r.status === "fulfilled" && r.value.ok ? [r.value.value.id] : []));
+            const cancelled = change.value.value.cancelled.map((c) => c.id);
+            if (cancelled.sort().join() !== succeeded.sort().join()) failures.push(`第 ${i} 輪：連帶取消 ${cancelled}，成立的預約 ${succeeded}`);
+          }
+        }
+
+        expect(failures).toEqual([]);
+      },
+      timeout,
+    );
+
     it(
       "使用者取消和同一台車設成維修中／除役同時發生：每輪都不會出錯，預約只被取消一次",
       async () => {
