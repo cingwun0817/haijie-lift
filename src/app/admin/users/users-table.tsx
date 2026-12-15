@@ -5,6 +5,7 @@ import {
   App,
   Button,
   Card,
+  Divider,
   Empty,
   Flex,
   Form,
@@ -36,6 +37,7 @@ import {
   type UserStatus,
 } from "@/reservation/types";
 import { USER_ROLE, USER_STATUS, USER_STATUS_ORDER } from "../../user-status";
+import { userRowActions } from "./row-actions";
 import { activateUserAction, changeUserRoleAction, disableUserAction, updateUserAction } from "./actions";
 
 /**
@@ -194,6 +196,78 @@ function EditUserForm({ user, onCancel, onSaved }: { user: User; onCancel: () =>
     </Form>
   );
 }
+
+/**
+ * 一列的操作按鈕。啟用、編輯、停用各佔固定寬度的位置，沒有的按鈕留空，
+ * 不同狀態的列按鈕都對齊在同一欄；停用和其他按鈕用分隔線隔開（#58）。
+ */
+function RowActions({
+  user,
+  activating,
+  disabling,
+  onActivate,
+  onDisable,
+  onEdit,
+}: {
+  user: UserRow;
+  activating: boolean;
+  disabling: boolean;
+  onActivate: () => void;
+  onDisable: () => void;
+  onEdit: () => void;
+}) {
+  const { slots, disableConfirm } = userRowActions(user);
+  const reactivate = user.status === "disabled";
+  return (
+    <Flex justify="flex-end" align="center" gap={ACTION_GAP}>
+      <div style={{ width: ACTIVATE_SLOT_WIDTH, textAlign: "right" }}>
+        {slots.includes("activate") && (
+          <Popconfirm
+            title={`${reactivate ? "重新啟用" : "啟用"} ${user.name}？`}
+            description={
+              reactivate
+                ? "重新啟用後他就能再預約，系統會推播通知他；停用時取消的預約不會恢復。"
+                : "啟用後他就能預約，系統會推播通知他。"
+            }
+            okText="啟用"
+            cancelText="取消"
+            onConfirm={onActivate}
+          >
+            <Button type="primary" ghost size="small" icon={<CheckCircleOutlined />} loading={activating}>
+              {reactivate ? "重新啟用" : "啟用"}
+            </Button>
+          </Popconfirm>
+        )}
+      </div>
+      <Button type="text" size="small" icon={<EditOutlined />} onClick={onEdit}>
+        編輯
+      </Button>
+      <Flex align="center" gap={ACTION_GAP} style={{ width: DISABLE_SLOT_WIDTH }}>
+        {disableConfirm && (
+          <>
+            <Divider orientation="vertical" style={{ margin: 0 }} />
+            <Popconfirm
+              title={disableConfirm.title}
+              description={disableConfirm.description}
+              okText={disableConfirm.okText}
+              okButtonProps={{ danger: disableConfirm.danger }}
+              cancelText="取消"
+              onConfirm={onDisable}
+            >
+              <Button danger type="text" size="small" icon={<StopOutlined />} loading={disabling}>
+                停用
+              </Button>
+            </Popconfirm>
+          </>
+        )}
+      </Flex>
+    </Flex>
+  );
+}
+
+const ACTION_GAP = 12;
+const ACTIVATE_SLOT_WIDTH = 96;
+const DISABLE_SLOT_WIDTH = 88;
 
 export function UsersTable({
   users,
@@ -375,7 +449,7 @@ export function UsersTable({
     {
       title: "",
       key: "actions",
-      width: 230,
+      width: 300,
       align: "right",
       // 小螢幕表格要左右捲動；啟用按鈕固定在右邊，不用捲動就按得到
       fixed: "right",
@@ -387,48 +461,14 @@ export function UsersTable({
             </Typography.Text>
           </Tooltip>
         ) : (
-          <Space size={4}>
-            {user.status !== "active" && (
-              <Popconfirm
-                title={`${user.status === "disabled" ? "重新啟用" : "啟用"} ${user.name}？`}
-                description={
-                  user.status === "disabled"
-                    ? "重新啟用後他就能再預約，系統會推播通知他；停用時取消的預約不會恢復。"
-                    : "啟用後他就能預約，系統會推播通知他。"
-                }
-                okText="啟用"
-                cancelText="取消"
-                onConfirm={() => activate(user)}
-              >
-                <Button
-                  type="primary"
-                  ghost
-                  size="small"
-                  icon={<CheckCircleOutlined />}
-                  loading={activatingId === user.id}
-                >
-                  {user.status === "disabled" ? "重新啟用" : "啟用"}
-                </Button>
-              </Popconfirm>
-            )}
-            {user.status !== "disabled" && !user.isSelf && (
-              <Popconfirm
-                title={`停用 ${user.name}？`}
-                description="停用後他不能預約，今天以後的預約會全部取消，不會推播通知他。"
-                okText="停用"
-                okButtonProps={{ danger: true }}
-                cancelText="取消"
-                onConfirm={() => disable(user)}
-              >
-                <Button danger type="text" size="small" icon={<StopOutlined />} loading={disablingId === user.id}>
-                  停用
-                </Button>
-              </Popconfirm>
-            )}
-            <Button type="text" size="small" icon={<EditOutlined />} onClick={() => openEdit(user)}>
-              編輯
-            </Button>
-          </Space>
+          <RowActions
+            user={user}
+            activating={activatingId === user.id}
+            disabling={disablingId === user.id}
+            onActivate={() => activate(user)}
+            onDisable={() => disable(user)}
+            onEdit={() => openEdit(user)}
+          />
         ),
     },
   ];
@@ -470,7 +510,7 @@ export function UsersTable({
           dataSource={visible}
           loading={filtering}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
-          scroll={{ x: 1550 }}
+          scroll={{ x: 1620 }}
           locale={{
             emptyText: (
               <Empty
