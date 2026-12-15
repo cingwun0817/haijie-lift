@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { encodeIco, pngSize } from "./ico";
+import { decodeIco, encodeIco, pngSize } from "./ico";
 
 /** 只有 PNG 簽章加 IHDR 的假 PNG，夠讓編碼器讀到寬高；payload 用來辨認圖檔被放到哪裡。 */
 function fakePng(width: number, height: number, payload: number[] = []): Buffer {
@@ -53,5 +53,20 @@ describe("encodeIco", () => {
 
   it("超過 256 的尺寸放不進 ICO，丟錯", () => {
     expect(() => encodeIco([fakePng(512, 512)])).toThrow(/256/);
+  });
+});
+
+describe("decodeIco", () => {
+  it("依序取回 encodeIco 包進去的 PNG", () => {
+    const small = fakePng(16, 16, [0xaa]);
+    const large = fakePng(32, 32, [0xbb, 0xbc]);
+    const images = decodeIco(encodeIco([small, large]));
+    expect(images).toHaveLength(2);
+    expect(images[0].equals(small)).toBe(true);
+    expect(images[1].equals(large)).toBe(true);
+  });
+
+  it("不是 ICO 時丟錯", () => {
+    expect(() => decodeIco(fakePng(16, 16))).toThrow(/ICO/);
   });
 });

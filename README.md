@@ -159,7 +159,7 @@ bash scripts/worktree-setup.sh
 | `scripts/` | `worktree-setup.sh`（多 worktree 開發）、`line-rich-menu.ts`（`npm run line:rich-menu`）、`brand-icons.ts`（`npm run brand:icons`） |
 | `assets/line/` | 圖文選單圖片（PNG 與 SVG 原稿） |
 | `assets/brand/` | 網站圖示的 SVG 原稿 |
-| `src/brand/ico.ts` | 把 PNG 包成 `favicon.ico` |
+| `src/brand/` | 網站圖示的原稿與輸出路徑（`icon-files.ts`）、把 PNG 包成 `favicon.ico`（`ico.ts`） |
 | `src/lib/taipei-time.ts` | 台灣時間的日期與顯示格式 |
 | `src/db/` | 連線池、資料表結構（migrations） |
 | `src/auth/` | 密碼雜湊、系統管理員建立與登入、平台 session（7 天）、LINE Login、平台存取判斷（`platform.ts`：每次請求重新讀角色和狀態） |

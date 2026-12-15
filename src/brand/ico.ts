@@ -39,3 +39,13 @@ export function encodeIco(pngs: Buffer[]): Buffer {
 
   return Buffer.concat([header, ...entries, ...pngs]);
 }
+
+/** 讀出 ICO 裡依序內嵌的圖檔（只支援內嵌 PNG 的 ICO，也就是 encodeIco 產生的格式）。 */
+export function decodeIco(ico: Buffer): Buffer[] {
+  if (ico.length < ICONDIR_SIZE || ico.readUInt16LE(0) !== 0 || ico.readUInt16LE(2) !== 1) throw new Error("不是 ICO 檔");
+  return Array.from({ length: ico.readUInt16LE(4) }, (_, i) => {
+    const entry = ICONDIR_SIZE + ICONDIRENTRY_SIZE * i;
+    const offset = ico.readUInt32LE(entry + 12);
+    return ico.subarray(offset, offset + ico.readUInt32LE(entry + 8));
+  });
+}
