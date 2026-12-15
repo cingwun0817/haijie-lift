@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { SITE_NAME_MAX_LENGTH, type Lift, type LiftDay, type MyReservation, type ReservationView, type Site } from "@/reservation/types";
+import { RESERVATION_NOTE_MAX_LENGTH, SITE_NAME_MAX_LENGTH, type Lift, type LiftDay, type MyReservation, type ReservationView, type Site } from "@/reservation/types";
 import type { FlexBox, FlexBubble, FlexButton, FlexMessage, FlexText, LineMessage, PostbackAction } from "./client";
-import { bookAction, repairLiftAction } from "./adapter";
+import { bookAction, cancelAction, repairLiftAction } from "./adapter";
 import { COLOR, jsonBytes, LINE_LIMITS, listLiftLabel } from "./flex";
 import { replies } from "./replies";
 
@@ -275,6 +275,38 @@ describe("收據（Flex）", () => {
       "早上 7 點到場",
     ]);
     expect(buttons(message.contents).map((b) => b.action)).toEqual([my]);
+  });
+
+  it("給了「取消預約」時，接在「我的預約」下面（上下排列）；沒給時只有「我的預約」", () => {
+    const my = action("我的預約", "action=my-reservations");
+    const cancel = action("取消預約", "action=cancel&reservation=1&lift=1&date=2026-12-14");
+
+    const withCancel = bubbleOf(replies.reserved(DATE, lift(1, "A-01"), site(), "", my, cancel));
+    const without = bubbleOf(replies.reserved(DATE, lift(1, "A-01"), site(), "", my));
+
+    expect(withCancel.footer).toEqual(expect.objectContaining({ layout: "vertical" }));
+    expect(withCancel.footer!.contents.map((c) => (c as FlexButton).action)).toEqual([my, cancel]);
+    expect((withCancel.footer!.contents[1] as FlexButton).color).toBe(COLOR.danger);
+    expect(buttons(without).map((b) => b.action)).toEqual([my]);
+  });
+
+  it.each([
+    ["中文（3 bytes）", "北"],
+    ["表情符號（4 bytes）", "🚧"],
+  ])("最壞情況的預約收據：所有欄位都是最長值（%s）、附「取消預約」，大小和按鈕都在 LINE 上限內", (_, ch) => {
+    const longSite = { ...site(ch.repeat(SITE_NAME_MAX_LENGTH)), id: 999_999 };
+    const l = { ...lift(999_999_999, ch.repeat(64), ch.repeat(255)), siteId: longSite.id };
+    const cancel = cancelAction(
+      { id: 999_999_999, liftId: l.id, date: DATE },
+      `${longSite.name} ${l.code}`,
+      "取消預約",
+    );
+
+    const message = replies.reserved(DATE, l, longSite, ch.repeat(RESERVATION_NOTE_MAX_LENGTH), action("我的預約", "action=my-reservations"), cancel);
+
+    expect(buttons(message.contents).map((b) => b.action.label)).toEqual(["我的預約", "取消預約"]);
+    expect(jsonBytes(message.contents)).toBeLessThanOrEqual(LINE_LIMITS.bubbleBytes);
+    expectWithinLimits(message);
   });
 
   it("沒有備註的預約收據不列備註", () => {

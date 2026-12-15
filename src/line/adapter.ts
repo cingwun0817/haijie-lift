@@ -1,6 +1,13 @@
 import { formatDateLabel, taipeiDate } from "@/lib/taipei-time";
-import { CANCEL_DEADLINE_MESSAGE, checkUserReservableDate, missingProfileField, reservationWindow, type ReservationRules } from "@/reservation/rules";
-import { isTrade, liftLabel, TRADE_LABEL, TRADES, type LiftDay, type Notification, type RegistrationDraft, type Site, type Trade, type User } from "@/reservation/types";
+import {
+  CANCEL_DEADLINE_MESSAGE,
+  checkUserReservableDate,
+  missingProfileField,
+  reservationWindow,
+  userCanCancel,
+  type ReservationRules,
+} from "@/reservation/rules";
+import { isTrade, liftLabel, TRADE_LABEL, TRADES, type LiftDay, type MyReservation, type Notification, type RegistrationDraft, type Site, type Trade, type User } from "@/reservation/types";
 import type { LineClient, LineMessage, PostbackAction } from "./client";
 import type { MessageEvent, PostbackEvent, WebhookBody, WebhookEvent } from "./events";
 import { listLiftLabel } from "./flex";
@@ -37,7 +44,11 @@ const SITE_ACTION = "site";
 const BOOK_ACTION = "book";
 /** 問「要加備註嗎？」時，「不用備註」按鈕：直接建立預約 */
 const BOOK_WITHOUT_NOTE_ACTION = "book-no-note";
-/** 我的預約卡片上的「取消」：先問「確定取消？」；按「確認」才取消，按「算了」保留 */
+/**
+ * 我的預約卡片上的「取消」和預約收據上的「取消預約」：先問「確定取消？」；按「確認」才取消，按「算了」保留。
+ * data 帶預約 id、當時的車（lift）和日期（date）：改派會保留同一筆預約 id 但換車，
+ * 舊卡片上的按鈕靠 lift 認出已改派；找不到預約時靠 date 說明是過期還是已取消。
+ */
 const CANCEL_ACTION = "cancel";
 const CANCEL_CONFIRM_ACTION = "cancel-confirm";
 const CANCEL_KEEP_ACTION = "cancel-keep";
@@ -67,20 +78,23 @@ function textOf(event: MessageEvent): string | null {
   return event.message.type === "text" && "text" in event.message ? event.message.text : null;
 }
 
-function cancelAction(reservationId: number, label: string, date: string): PostbackAction {
+type CancelTarget = { id: number; liftId: number; date: string };
+
+/** 「取消」（我的預約）或「取消預約」（收據）按鈕；label 是「廠區＋編號」 */
+export function cancelAction(r: CancelTarget, label: string, buttonLabel = "取消"): PostbackAction {
   return {
     type: "postback",
-    label: "取消",
-    data: new URLSearchParams({ action: CANCEL_ACTION, reservation: String(reservationId) }).toString(),
-    displayText: `取消 ${label} · ${formatDateLabel(date)}`,
+    label: buttonLabel,
+    data: new URLSearchParams({ action: CANCEL_ACTION, reservation: String(r.id), lift: String(r.liftId), date: r.date }).toString(),
+    displayText: `${buttonLabel} ${label} · ${formatDateLabel(r.date)}`,
   };
 }
 
-function cancelConfirmAction(reservationId: number): PostbackAction {
+function cancelConfirmAction(r: CancelTarget): PostbackAction {
   return {
     type: "postback",
     label: "確認",
-    data: new URLSearchParams({ action: CANCEL_CONFIRM_ACTION, reservation: String(reservationId) }).toString(),
+    data: new URLSearchParams({ action: CANCEL_CONFIRM_ACTION, reservation: String(r.id), lift: String(r.liftId) }).toString(),
     displayText: "確認取消",
   };
 }
@@ -438,31 +452,55 @@ export function createLineAdapter({
     if (!result.ok) return [replies.reserveFailed(result.error.message)];
     const r = result.value;
     const [lift, site] = await Promise.all([rules.queries.findLift(r.liftId), rules.queries.findSite(r.siteId)]);
-    return lift && site ? [replies.reserved(r.date, lift, site, r.note, MY_RESERVATIONS)] : [];
+    if (!lift || !site) return [];
+    // 還在取消期限內（預約日前一天以前）才附「取消預約」；預約當天的收據不附
+    const cancel = userCanCancel(now(), r.date) ? cancelAction(r, liftLabel(site.name, lift.code), "取消預約") : undefined;
+    return [replies.reserved(r.date, lift, site, r.note, MY_RESERVATIONS, cancel)];
   }
 
   async function onMyReservations(user: User): Promise<LineMessage[]> {
     const items = await rules.queries.myReservations(user.id, now());
     if (items.length === 0) return [replies.noReservations()];
-    return replies.myReservations(items, (item) =>
-      cancelAction(item.reservation.id, liftLabel(item.site.name, item.lift.code), item.reservation.date),
-    );
+    return replies.myReservations(items, (item) => cancelAction(item.reservation, liftLabel(item.site.name, item.lift.code)));
   }
 
-  /** 按下「取消」：先問「確定取消？」；已經不在我的預約裡或已過取消期限時，直接說明原因 */
-  async function onCancelAsk(user: User, params: URLSearchParams): Promise<LineMessage[]> {
-    const reservationId = idParam(params, "reservation");
+  /** 這位使用者「我的預約」裡的這一筆；不在裡面（已取消、已過期、不是他的）時是 undefined */
+  async function findMine(user: User, reservationId: number | null) {
     const items = reservationId === null ? [] : await rules.queries.myReservations(user.id, now());
-    const item = items.find((i) => i.reservation.id === reservationId);
-    if (!item) return [replies.cancelFailed("找不到這筆預約，可能已經取消了")];
-    if (!item.cancellable) return [replies.cancelFailed(CANCEL_DEADLINE_MESSAGE)];
-    return [replies.confirmCancel(item, cancelConfirmAction(item.reservation.id), CANCEL_KEEP)];
+    return items.find((i) => i.reservation.id === reservationId);
   }
 
-  /** 按下「確認」：真的取消 */
+  /** 按鈕上記的車（lift）和預約現在的車不同：這筆預約已被改派，舊按鈕不能取消它 */
+  function reassignedSince(item: MyReservation, params: URLSearchParams): LineMessage[] | null {
+    const liftId = idParam(params, "lift");
+    if (liftId === null || liftId === item.reservation.liftId) return null;
+    return [replies.cancelReassigned(item.reservation.date, item.lift, item.site)];
+  }
+
+  /**
+   * 按下「取消」（我的預約）或「取消預約」（收據）：先問「確定取消？」。
+   * 已經過期、已經取消、已被改派或已過取消期限時，直接說明原因，不問確認。
+   */
+  async function onCancelAsk(user: User, params: URLSearchParams): Promise<LineMessage[]> {
+    const item = await findMine(user, idParam(params, "reservation"));
+    if (!item) {
+      const date = params.get("date");
+      if (date && date < taipeiDate(now())) return [replies.cancelFailed("這筆預約的日期已經過了")];
+      return [replies.cancelFailed("找不到這筆預約，可能已經取消了")];
+    }
+    const reassigned = reassignedSince(item, params);
+    if (reassigned) return reassigned;
+    if (!item.cancellable) return [replies.cancelFailed(CANCEL_DEADLINE_MESSAGE)];
+    return [replies.confirmCancel(item, cancelConfirmAction(item.reservation), CANCEL_KEEP)];
+  }
+
+  /** 按下「確認」：真的取消；問確認之後才被改派的，同樣不取消 */
   async function onCancel(user: User, params: URLSearchParams): Promise<LineMessage[]> {
     const reservationId = idParam(params, "reservation");
     if (reservationId === null) return [replies.cancelFailed("找不到這筆預約")];
+    const item = await findMine(user, reservationId);
+    const reassigned = item ? reassignedSince(item, params) : null;
+    if (reassigned) return reassigned;
     const result = await rules.commands.cancelReservation(asUser(user), reservationId);
     if (!result.ok) return [replies.cancelFailed(result.error.message)];
     const [lift, site] = await Promise.all([
