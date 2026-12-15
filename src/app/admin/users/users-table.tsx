@@ -38,6 +38,7 @@ import {
 } from "@/reservation/types";
 import { USER_ROLE, USER_STATUS, USER_STATUS_ORDER } from "../../user-status";
 import { userRowActions, type RowActionSlot } from "./row-actions";
+import { roleCellView, roleChangeConfirm } from "./role-change";
 import { activateUserAction, changeUserRoleAction, disableUserAction, updateUserAction } from "./actions";
 
 /**
@@ -104,20 +105,38 @@ function RoleTag({ role }: { role: Role }) {
   );
 }
 
-function RoleCell({ user, onChange, saving }: { user: UserRow; onChange: (role: Role) => void; saving: boolean }) {
+function RoleCell({
+  user,
+  pendingRole,
+  onChange,
+  saving,
+}: {
+  user: UserRow;
+  pendingRole: Role | null;
+  onChange: (role: Role) => void;
+  saving: boolean;
+}) {
   if (!user.canAssignRole) return <RoleTag role={user.role} />;
+  const view = roleCellView(user.role, pendingRole);
   return (
-    <Select<Role>
-      size="small"
-      value={user.role}
-      loading={saving}
-      disabled={saving}
-      onChange={onChange}
-      popupMatchSelectWidth={false}
-      aria-label={`${user.name} 的角色`}
-      style={{ width: 116 }}
-      options={ROLES.map((r) => ({ value: r, label: <RoleTag role={r} /> }))}
-    />
+    <Space size={6}>
+      <Select<Role>
+        size="small"
+        value={view.value}
+        loading={saving}
+        disabled={saving}
+        onChange={onChange}
+        popupMatchSelectWidth={false}
+        aria-label={`${user.name} 的角色`}
+        style={{ width: 116 }}
+        options={ROLES.map((r) => ({ value: r, label: <RoleTag role={r} /> }))}
+      />
+      {view.pending && (
+        <Tag color="gold" variant="filled" style={{ marginInlineEnd: 0 }}>
+          待確認
+        </Tag>
+      )}
+    </Space>
   );
 }
 
@@ -294,6 +313,8 @@ export function UsersTable({
   const pathname = usePathname();
   const [roleSavingId, setRoleSavingId] = useState<number | null>(null);
   const [savingRole, startSavingRole] = useTransition();
+  // 選了新角色、確認框還開著時，那一列要改成的角色
+  const [pendingRole, setPendingRole] = useState<{ userId: number; role: Role } | null>(null);
   // 關閉時保留 editing，讓對話框的關閉動畫期間內容不會消失
   const [editing, setEditing] = useState<User | null>(null);
   const [editOpen, setEditOpen] = useState(false);
@@ -358,16 +379,11 @@ export function UsersTable({
     }
   };
 
-  const changeRole = (user: UserRow, role: Role) =>
-    modal.confirm({
-      title: `把 ${user.name} 的角色改成「${USER_ROLE[role].label}」？`,
-      content:
-        role === "user"
-          ? "改成使用者後，他在平台上就不能再管理任何資料。"
-          : `改成${USER_ROLE[role].label}後，他在平台上就能${role === "super_manager" ? "處理所有人、調整其他人的角色" : "管理自走車、預約，以及角色為使用者的人"}。`,
-      okText: "確定調整",
-      cancelText: "取消",
-      onOk: () => {
+  const changeRole = (user: UserRow, role: Role) => {
+    const confirm = roleChangeConfirm(user, role, {
+      clearPending: () => setPendingRole(null),
+      notifyCancelled: (text) => message.info(text),
+      submit: () => {
         setRoleSavingId(user.id);
         // 送出和之後重新整理列表都在同一個 transition 裡，期間那一列的角色選單顯示讀取中
         startSavingRole(async () => {
@@ -378,6 +394,11 @@ export function UsersTable({
         });
       },
     });
+    if (!confirm) return;
+    // 確認框開著時，那一列的選單顯示新角色並標示待確認
+    setPendingRole({ userId: user.id, role });
+    modal.confirm(confirm);
+  };
 
   const columns: TableColumnsType<UserRow> = [
     {
@@ -400,9 +421,14 @@ export function UsersTable({
     {
       title: "角色",
       dataIndex: "role",
-      width: 140,
+      width: 190,
       render: (_: Role, user) => (
-        <RoleCell user={user} saving={roleSavingId === user.id && savingRole} onChange={(role) => changeRole(user, role)} />
+        <RoleCell
+          user={user}
+          pendingRole={pendingRole?.userId === user.id ? pendingRole.role : null}
+          saving={roleSavingId === user.id && savingRole}
+          onChange={(role) => changeRole(user, role)}
+        />
       ),
     },
     {
@@ -521,7 +547,7 @@ export function UsersTable({
           dataSource={visible}
           loading={filtering}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
-          scroll={{ x: 1640 }}
+          scroll={{ x: 1690 }}
           locale={{
             emptyText: (
               <Empty

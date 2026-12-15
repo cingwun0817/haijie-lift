@@ -80,6 +80,22 @@ describe("角色", () => {
     expect((await rules.queries.listAuditLog())[0]).toMatchObject({ actorRole: "system_admin", channel: "platform" });
   });
 
+  it("系統管理員把最高管理者降為使用者，角色生效並寫入操作紀錄", async () => {
+    const boss = await person("老闆", "super_manager");
+
+    const result = await rules.commands.changeUserRole(systemAdmin, boss.id, "user");
+
+    expect(result.ok && result.value.role).toBe("user");
+    expect((await rules.queries.findUser(boss.id))?.role).toBe("user");
+    expect((await rules.queries.listAuditLog())[0]).toMatchObject({
+      actor: { type: "admin", adminId: 1 },
+      actorRole: "system_admin",
+      action: "user.role_changed",
+      target: { type: "user", id: boss.id },
+      summary: { name: "老闆", before: "super_manager", after: "user" },
+    });
+  });
+
   it("管理者和使用者不能調整角色", async () => {
     const manager = await person("組長", "manager");
     const ming = await person("小明");
