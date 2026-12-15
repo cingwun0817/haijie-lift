@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryStore } from "@/reservation/memory-store";
 import { createReservationRules, type ReservationRules } from "@/reservation/rules";
 import type { Store } from "@/reservation/store";
@@ -129,6 +129,31 @@ describe("webhook 簽章", () => {
 
   it("簽章正確時回應 200（包括 LINE 後台的驗證請求：沒有事件）", async () => {
     expect(await send()).toBe(200);
+  });
+
+  it("回覆失敗（例如 LINE API 回應 500 或逾時）時記錄錯誤，仍回應 200，避免 LINE 重送；同一批的其他事件照樣處理", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    let replies = 0;
+    const failing = createLineAdapter({
+      rules,
+      client: {
+        // 第一次回覆失敗，之後的照常送出
+        async reply(replyToken, messages) {
+          if (++replies === 1) throw new Error("LINE API reply 失敗：HTTP 500");
+          await client.reply(replyToken, messages);
+        },
+        push: client.push,
+      },
+      channelSecret: SECRET,
+      now: () => now,
+    });
+    const body = JSON.stringify({ destination: "Ubot", events: [follow("U1"), follow("U2")] });
+
+    expect((await failing.handleWebhook(body, signBody(body, SECRET))).status).toBe(200);
+
+    expect(errors).toHaveBeenCalledWith("[line] 處理事件失敗", "follow", expect.objectContaining({ message: "LINE API reply 失敗：HTTP 500" }));
+    expect(client.sent).toEqual([expect.objectContaining({ kind: "reply" })]);
+    errors.mockRestore();
   });
 });
 
