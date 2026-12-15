@@ -73,6 +73,22 @@ npm run line:rich-menu
 docker compose down -v
 ```
 
+### 網站圖示（favicon）
+
+網站圖示沿用平台的品牌標誌（`src/app/brand-mark.tsx`：藍色漸層圓角方塊加白色車子），依 Next.js App Router 的檔名慣例放在 `src/app/`，每頁的 `<head>` 會自動加上連結：
+
+| 檔案 | 用途 | 原稿 |
+|---|---|---|
+| `src/app/icon.svg` | 瀏覽器分頁 | `assets/brand/icon.svg` |
+| `src/app/favicon.ico` | 舊瀏覽器（內含 16×16、32×32） | `assets/brand/icon.svg` |
+| `src/app/apple-icon.png` | iOS 加到主畫面（180×180） | `assets/brand/apple-icon.svg` |
+
+分頁圖示的車子比後台的標誌大（72%，標誌是 50%），16×16 時才看得出是車子；iOS 會自己切圓角，所以 `apple-icon.svg` 是滿版方塊。改了原稿後重新產生（需要 `rsvg-convert`，macOS：`brew install librsvg`）：
+
+```sh
+npm run brand:icons
+```
+
 ## 執行測試
 
 ```sh
@@ -140,8 +156,10 @@ bash scripts/worktree-setup.sh
 | `src/reservation/mariadb-store.ts` | MariaDB 版儲存 |
 | `src/reservation/store.contract.ts` | 兩種儲存共用的儲存測試 |
 | `src/line/` | **LINE 轉接層**（簽章驗證、事件轉成指令、回覆與推播）、訊息組裝（`replies.ts`；快速回覆與 Flex 的小工具和 LINE 的上限在 `flex.ts`）、LINE 客戶端介面與記錄用的假客戶端、真正的 Messaging API 客戶端（`messaging-api.ts`；選用哪一個在 `client-choice.ts`）、圖文選單的定義與建立（`rich-menu.ts`、`rich-menu-setup.ts`）、開發模式與模擬器 |
-| `scripts/` | `worktree-setup.sh`（多 worktree 開發）、`line-rich-menu.ts`（`npm run line:rich-menu`） |
+| `scripts/` | `worktree-setup.sh`（多 worktree 開發）、`line-rich-menu.ts`（`npm run line:rich-menu`）、`brand-icons.ts`（`npm run brand:icons`） |
 | `assets/line/` | 圖文選單圖片（PNG 與 SVG 原稿） |
+| `assets/brand/` | 網站圖示的 SVG 原稿 |
+| `src/brand/ico.ts` | 把 PNG 包成 `favicon.ico` |
 | `src/lib/taipei-time.ts` | 台灣時間的日期與顯示格式 |
 | `src/db/` | 連線池、資料表結構（migrations） |
 | `src/auth/` | 密碼雜湊、系統管理員建立與登入、平台 session（7 天）、LINE Login、平台存取判斷（`platform.ts`：每次請求重新讀角色和狀態） |

@@ -12,7 +12,8 @@
     "test:int": "vitest run --project integration",
     "test:all": "vitest run",
     "lint": "eslint",
-    "line:rich-menu": "tsx --env-file-if-exists=.env scripts/line-rich-menu.ts"
+    "line:rich-menu": "tsx --env-file-if-exists=.env scripts/line-rich-menu.ts",
+    "brand:icons": "tsx scripts/brand-icons.ts"
   },
   "dependencies": {
     "@ant-design/cssinjs": "^2.2.0",
