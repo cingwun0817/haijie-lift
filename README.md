@@ -47,7 +47,7 @@ docker compose up
 
 ### 健康檢查
 
-`GET /api/health` 公開、不需要登入，給監控服務、部署後的 health check 和人工查看系統狀態使用：
+`GET /heartbeat` 公開、不需要登入，給監控服務、部署後的 health check 和人工查看系統狀態使用：
 
 ```json
 { "status": "ok", "timestamp": "2026-12-16T11:40:00+08:00", "version": "cd3f90e", "uptimeSeconds": 86400, "app": { "status": "ok" }, "line": { "status": "ok" } }
@@ -185,8 +185,8 @@ bash scripts/worktree-setup.sh
 | `src/brand/` | 網站圖示的原稿與輸出路徑（`icon-files.ts`）、把 PNG 包成 `favicon.ico`（`ico.ts`） |
 | `src/lib/taipei-time.ts` | 台灣時間的日期與顯示格式 |
 | `src/db/` | 連線池、資料表結構（migrations）、健康檢查用的資料庫查詢（`ping.ts`） |
-| `src/health/` | 健康檢查（`GET /api/health`）的狀態判斷與 LINE 檢查的快取 |
+| `src/health/` | 健康檢查（`GET /heartbeat`）的狀態判斷與 LINE 檢查的快取 |
 | `src/auth/` | 密碼雜湊、系統管理員建立與登入、平台 session（7 天）、LINE Login、平台存取判斷（`platform.ts`：每次請求重新讀角色和狀態） |
-| `src/app/` | Next.js 頁面（登入、後台、開發模式的 LINE 模擬器）、LINE webhook（`api/line/webhook`）與健康檢查（`api/health`） |
+| `src/app/` | Next.js 頁面（登入、後台、開發模式的 LINE 模擬器）、LINE webhook（`api/line/webhook`）與健康檢查（`heartbeat`） |
 
 測試檔命名：`*.test.ts` 是單元測試，`*.int.test.ts` 是需要 MariaDB 的整合測試。
