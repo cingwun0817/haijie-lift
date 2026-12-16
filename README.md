@@ -28,7 +28,7 @@ docker compose up
 
 | 變數 | 預設值 | 說明 |
 | --- | --- | --- |
-| `DATABASE_URL` | `mysql://haijie:haijie@db:3306/haijie` | 平台連的 MariaDB。預設連 compose 裡的 `db` 服務，在容器內 host 要寫 `db`；不用 docker、直接在本機跑 `npm run dev` 時 host 寫 `127.0.0.1`，埠用 `DB_HOST_PORT`。密碼有特殊字元要 URL 編碼 |
+| `DATABASE_URL` | `mysql://haijie:haijie@db:3306/haijie` | 平台連的 MariaDB，預設連 compose 裡的 `db` 服務。容器內 host 要寫 `db`；不用 docker、直接在本機跑 `npm run dev` 時的寫法見 [`.env.example`](.env.example) |
 | `ADMIN_USERNAME` | `admin` | 第一次啟動時建立的系統管理員帳號 |
 | `ADMIN_PASSWORD` | `admin-dev-password` | 第一次啟動時建立的系統管理員密碼 |
 | `SESSION_SECRET` | 開發用固定字串 | 簽署登入 session 的金鑰，至少 32 字元 |
