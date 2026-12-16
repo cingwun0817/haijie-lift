@@ -39,10 +39,23 @@ docker compose up
 | `LINE_LOGIN_CHANNEL_SECRET` | （空） | 平台 LINE Login 的 channel secret |
 | `APP_BASE_URL` | （空） | 平台對外的網址，例如 `https://lift.example.com`；LINE Login 的 callback 是 `<APP_BASE_URL>/api/auth/line/callback`，要在 LINE Developers 後台登記。三個 LINE Login 變數沒有都設定時，登入頁的「用 LINE 登入」會停用。使用者被啟用時的推播也會附上這個平台網址（沒有設定時不附連結） |
 | `LINE_ADD_FRIEND_URL` | （空） | 尚未加入的人登入時，說明頁上的加好友連結 |
+| `APP_VERSION` | （空） | 健康檢查回報的部署版本（git commit 短 SHA）。沒設定時用 `next build`（開發時是 `next dev`）當下的 git commit；都取不到時回報 `null`。開發用的容器裡沒有 git，所以是 `null` |
 | `DB_HOST_PORT` | `3306` | MariaDB 對本機開放的埠 |
 | `APP_HOST_PORT` | `3000` | Next.js 對本機開放的埠 |
 
 `DEV_MODE=false` 時（例如透過 cloudflared 公開平台），`SESSION_SECRET` 還是預設值、或系統管理員的密碼還能用預設的 `admin-dev-password` 登入，平台會**拒絕啟動**並在 log 說明修法（`src/auth/insecure-defaults.ts`）。`ADMIN_PASSWORD` 只在第一次建立帳號時生效，已經建過的話要 `docker compose down -v` 重建（會清空開發資料），見 [`docs/line-setup.md`](docs/line-setup.md) 第 3 步。
+
+### 健康檢查
+
+`GET /api/health` 公開、不需要登入，給監控服務、部署後的 health check 和人工查看系統狀態使用：
+
+```json
+{ "status": "ok", "timestamp": "2026-12-16T11:40:00+08:00", "version": "cd3f90e", "uptimeSeconds": 86400, "app": { "status": "ok" }, "line": { "status": "ok" } }
+```
+
+- 資料庫在伺服器內部執行 `SELECT 1`（逾時 2 秒），連不上或逾時時 `status` 是 `down`、HTTP 503。
+- LINE：`LINE_CHANNEL_SECRET`、`LINE_CHANNEL_ACCESS_TOKEN` 都有設定，且呼叫 Messaging API 的 bot info 驗證 token 有效時是 `ok`，否則 `line.status` 和整體 `status` 是 `degraded`（HTTP 200）。LINE 的檢查結果快取 5 分鐘；開發模式不呼叫 LINE，回 `ok`。
+- 回應不含任何資料庫或 LINE 的細節，失敗原因只記在伺服器 log（`[health]` 開頭）。回應標頭有 `Cache-Control: no-store`。實作在 `src/health/health.ts`。
 
 ### 環境變數範本
 
@@ -171,8 +184,9 @@ bash scripts/worktree-setup.sh
 | `assets/brand/` | 網站圖示的 SVG 原稿 |
 | `src/brand/` | 網站圖示的原稿與輸出路徑（`icon-files.ts`）、把 PNG 包成 `favicon.ico`（`ico.ts`） |
 | `src/lib/taipei-time.ts` | 台灣時間的日期與顯示格式 |
-| `src/db/` | 連線池、資料表結構（migrations） |
+| `src/db/` | 連線池、資料表結構（migrations）、健康檢查用的資料庫查詢（`ping.ts`） |
+| `src/health/` | 健康檢查（`GET /api/health`）的狀態判斷與 LINE 檢查的快取 |
 | `src/auth/` | 密碼雜湊、系統管理員建立與登入、平台 session（7 天）、LINE Login、平台存取判斷（`platform.ts`：每次請求重新讀角色和狀態） |
-| `src/app/` | Next.js 頁面（登入、後台、開發模式的 LINE 模擬器）與 LINE webhook（`api/line/webhook`） |
+| `src/app/` | Next.js 頁面（登入、後台、開發模式的 LINE 模擬器）、LINE webhook（`api/line/webhook`）與健康檢查（`api/health`） |
 
 測試檔命名：`*.test.ts` 是單元測試，`*.int.test.ts` 是需要 MariaDB 的整合測試。

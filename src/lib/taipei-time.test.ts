@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDaysToDate, addMonthsToDate, formatTaipeiDateTime, formatTaipeiDateTimeSeconds, formatTaipeiTime, taipeiDate } from "./taipei-time";
+import { addDaysToDate, addMonthsToDate, formatTaipeiDateTime, formatTaipeiDateTimeSeconds, formatTaipeiTime, taipeiDate, taipeiIsoString } from "./taipei-time";
 
 describe("台灣時間", () => {
   it("日期以 Asia/Taipei 計算，在 UTC 16:00 換日", () => {
@@ -29,5 +29,15 @@ describe("台灣時間", () => {
     expect(addMonthsToDate("2026-05-31", -3)).toBe("2026-02-28");
     expect(addMonthsToDate("2028-05-31", -3)).toBe("2028-02-29");
     expect(addMonthsToDate("2026-11-30", 3)).toBe("2027-02-28");
+  });
+});
+
+describe("taipeiIsoString", () => {
+  it("以台灣時區（+08:00）輸出 ISO 8601，到秒", () => {
+    expect(taipeiIsoString(new Date("2026-12-16T03:40:00.123Z"))).toBe("2026-12-16T11:40:00+08:00");
+  });
+
+  it("UTC 跨日時用台灣的日期", () => {
+    expect(taipeiIsoString(new Date("2026-12-31T16:05:09Z"))).toBe("2027-01-01T00:05:09+08:00");
   });
 });
