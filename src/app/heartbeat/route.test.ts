@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { createHealthCheck } from "@/health/health";
@@ -17,6 +17,14 @@ vi.mock("@/server/app", () => ({
   }),
 }));
 
+/** src/app 底下每個 route.ts／page.tsx 對應的 URL 路徑；(group) 資料夾不算進路徑 */
+function appRoutePaths(): string[] {
+  const appDir = fileURLToPath(new URL("..", import.meta.url));
+  return readdirSync(appDir, { recursive: true, encoding: "utf8" })
+    .filter((file) => /(^|\/)(route\.ts|page\.tsx)$/.test(file))
+    .map((file) => "/" + file.split("/").slice(0, -1).filter((segment) => !/^\(.*\)$/.test(segment)).join("/"));
+}
+
 describe("健康檢查的路徑", () => {
   it("GET /heartbeat 回 200 與健康檢查的 JSON，加上 Cache-Control: no-store", async () => {
     const { GET } = await import("./route");
@@ -34,8 +42,8 @@ describe("健康檢查的路徑", () => {
     });
   });
 
-  it("舊路徑 /api/health 已移除，不再有路由", () => {
-    const appDir = fileURLToPath(new URL("..", import.meta.url));
-    expect(existsSync(`${appDir}/api/health`)).toBe(false);
+  it("舊路徑 /api/health 已移除：src/app 底下沒有任何路由對應到它（route group 也算）", () => {
+    expect(appRoutePaths()).toContain("/heartbeat");
+    expect(appRoutePaths()).not.toContain("/api/health");
   });
 });
