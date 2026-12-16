@@ -43,6 +43,15 @@ docker compose up
 
 `DEV_MODE=false` 時（例如透過 cloudflared 公開平台），`SESSION_SECRET` 還是預設值、或系統管理員的密碼還能用預設的 `admin-dev-password` 登入，平台會**拒絕啟動**並在 log 說明修法（`src/auth/insecure-defaults.ts`）。`ADMIN_PASSWORD` 只在第一次建立帳號時生效，已經建過的話要 `docker compose down -v` 重建（會清空開發資料），見 [`docs/line-setup.md`](docs/line-setup.md) 第 3 步。
 
+### 環境變數範本
+
+| 範本 | 用途 | 用法 |
+| --- | --- | --- |
+| [`.env.example`](.env.example) | 開發環境：docker compose 讀的 `.env` | `cp .env.example .env` 後填寫要覆寫的值；留空的用 `docker-compose.yml` 的預設值。只用預設值時不需要 `.env` |
+| [`deploy/production.env.example`](deploy/production.env.example) | 正式環境：Next.js 直接跑在 Ubuntu 上（`next build` + `next start`），由 systemd 的 `EnvironmentFile` 讀取，不經過 docker compose | 複製到主機上 repo 以外的位置（例如 `/etc/haijie-lift/production.env`）填寫，`chmod 600`，在 systemd unit 加上 `EnvironmentFile=` 指向它 |
+
+每個變數的用途、是否必填、開發模式下要不要設，寫在範本裡各行上方的註解；上面的表格是開發用的預設值。範本只放空值或假值，填好的 `.env` 和正式環境的檔案都不能進版控（`.env`、`.env.local`、`deploy/production.env` 已列在 `.gitignore`）。
+
 ### 開發模式：模擬 LINE 登入
 
 還沒有 LINE Login channel 前，登入頁會多一個「模擬 LINE 登入（開發模式）」，或直接開 <http://localhost:3000/dev/login>：選任何一位使用者，當作他用 LINE 登入平台，也可以模擬尚未加入的 LINE 帳號。登入後的流程和真正的 LINE Login 相同（`completeLineLogin`）。開發模式關閉時這一頁和它的 Server Action 一律 404。
