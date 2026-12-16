@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { pingDatabase } from "@/db/health-checks";
+import { pingDatabase } from "@/db/ping";
 import { createPool } from "@/db/pool";
 import { openTestDatabase } from "@/db/test-database";
 import { createHealthCheck } from "./health";

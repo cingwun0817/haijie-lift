@@ -184,7 +184,7 @@ bash scripts/worktree-setup.sh
 | `assets/brand/` | 網站圖示的 SVG 原稿 |
 | `src/brand/` | 網站圖示的原稿與輸出路徑（`icon-files.ts`）、把 PNG 包成 `favicon.ico`（`ico.ts`） |
 | `src/lib/taipei-time.ts` | 台灣時間的日期與顯示格式 |
-| `src/db/` | 連線池、資料表結構（migrations）、健康檢查用的資料庫查詢（`health-checks.ts`） |
+| `src/db/` | 連線池、資料表結構（migrations）、健康檢查用的資料庫查詢（`ping.ts`） |
 | `src/health/` | 健康檢查（`GET /api/health`）的狀態判斷與 LINE 檢查的快取 |
 | `src/auth/` | 密碼雜湊、系統管理員建立與登入、平台 session（7 天）、LINE Login、平台存取判斷（`platform.ts`：每次請求重新讀角色和狀態） |
 | `src/app/` | Next.js 頁面（登入、後台、開發模式的 LINE 模擬器）、LINE webhook（`api/line/webhook`）與健康檢查（`api/health`） |

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createHealthCheck, type HealthCheckDeps } from "./health";
+import { createHealthCheck, healthResponse, type HealthCheckDeps } from "./health";
 
 const ACCESS_TOKEN = "test-access-token-do-not-leak";
 const CHANNEL_SECRET = "test-channel-secret-do-not-leak";
@@ -29,7 +29,6 @@ function setup({ botInfo = [], ...overrides }: Partial<HealthCheckDeps> & { botI
       LINE_CHANNEL_SECRET: CHANNEL_SECRET,
       LINE_CHANNEL_ACCESS_TOKEN: ACCESS_TOKEN,
       NODE_ENV: "production",
-      DATABASE_URL,
     },
     version: "cd3f90e",
     now: () => now,
@@ -71,6 +70,25 @@ describe("健康檢查", () => {
       },
     });
     expect(calls).toEqual([{ url: BOT_INFO_URL, method: "GET", authorization: `Bearer ${ACCESS_TOKEN}` }]);
+  });
+
+  it("HTTP 回應：JSON、狀態碼和檢查結果一致，加上 Cache-Control: no-store", async () => {
+    const ok = await healthResponse(setup().health);
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("cache-control")).toBe("no-store");
+    expect(ok.headers.get("content-type")).toContain("application/json");
+    expect(await ok.json()).toMatchObject({ status: "ok", line: { status: "ok" } });
+
+    const down = await healthResponse(
+      setup({
+        pingDatabase: async () => {
+          throw new Error("ECONNREFUSED");
+        },
+      }).health,
+    );
+    expect(down.status).toBe(503);
+    expect(down.headers.get("cache-control")).toBe("no-store");
+    expect(await down.json()).toMatchObject({ status: "down" });
   });
 
   it("取不到部署版本：version 是 null", async () => {
@@ -147,13 +165,15 @@ describe("健康檢查", () => {
       expect(body.line).toEqual({ status: "degraded" });
     });
 
-    it("LINE 沒有回應：等到逾時就算 degraded，不會一直等", async () => {
+    it("LINE 沒有回應：等到逾時（預設 2 秒）就算 degraded，不會一直等", async () => {
       const { health } = setup({
-        lineTimeoutMs: 50,
         fetch: (_url, init) =>
           new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason))),
       });
+      const started = Date.now();
       const { httpStatus, body } = await health.check();
+      expect(Date.now() - started).toBeGreaterThanOrEqual(1_900);
+      expect(Date.now() - started).toBeLessThan(3_000);
       expect(httpStatus).toBe(200);
       expect(body.line).toEqual({ status: "degraded" });
     });

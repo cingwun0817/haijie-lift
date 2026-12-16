@@ -1,6 +1,6 @@
 import "server-only";
 import type { Pool } from "mysql2/promise";
-import { pingDatabase } from "@/db/health-checks";
+import { pingDatabase } from "@/db/ping";
 import { createPool } from "@/db/pool";
 import { createHealthCheck, type HealthCheck } from "@/health/health";
 import { createLineAdapter, type LineAdapter } from "@/line/adapter";
@@ -42,7 +42,7 @@ type Persistent = {
   /** 回覆和推播送到哪裡，見 lineClient() */
   lineClient: LineClient;
   repairDrafts: RepairDrafts;
-  /** LINE 檢查結果的快取在裡面，跨過熱重載保留 */
+  /** LINE 檢查結果的快取在裡面，跨過熱重載保留；所以開發時改了 src/health/health.ts 要重新啟動才會生效 */
   health: HealthCheck;
 };
 const globalForApp = globalThis as unknown as { __haijiePersistent?: Persistent };
