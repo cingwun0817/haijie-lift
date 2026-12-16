@@ -1,4 +1,4 @@
-// 健康檢查（GET /api/health）：給監控服務、部署後的 health check 和人工查看系統狀態。
+// 健康檢查（GET /heartbeat）：給監控服務、部署後的 health check 和人工查看系統狀態。
 // 回應全部公開，所以只回整體狀態，不回任何資料庫或 LINE 的細節、secret、token 或錯誤訊息；
 // 失敗的原因只記在伺服器的 log。
 
