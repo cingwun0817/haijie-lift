@@ -29,7 +29,8 @@ services:
     command: sh -c "npm install && npm run dev -- --hostname 0.0.0.0"
     environment:
       NODE_ENV: development
-      DATABASE_URL: mysql://haijie:haijie@db:3306/haijie
+      # 沒設定時連 compose 裡的 db 服務。容器內的 host 要寫 db，不是 127.0.0.1
+      DATABASE_URL: ${DATABASE_URL:-mysql://haijie:haijie@db:3306/haijie}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin-dev-password}
       SESSION_SECRET: ${SESSION_SECRET:-dev-only-session-secret-change-me-0123456789}
