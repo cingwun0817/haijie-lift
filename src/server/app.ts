@@ -1,6 +1,8 @@
 import "server-only";
 import type { Pool } from "mysql2/promise";
+import { pingDatabase } from "@/db/health-checks";
 import { createPool } from "@/db/pool";
+import { createHealthCheck, type HealthCheck } from "@/health/health";
 import { createLineAdapter, type LineAdapter } from "@/line/adapter";
 import { platformUrl } from "@/lib/app-url";
 import { createRecordingLineClient, type LineClient, type RecordingLineClient } from "@/line/client";
@@ -19,6 +21,7 @@ type App = {
   line: LineAdapter;
   /** 只有開發模式才有 */
   simulator: LineSimulator | null;
+  health: HealthCheck;
 };
 
 /** 非開發模式又沒有設定 LINE_CHANNEL_ACCESS_TOKEN 時使用：送出時丟出錯誤，由轉接層記錄下來。 */
@@ -39,6 +42,8 @@ type Persistent = {
   /** 回覆和推播送到哪裡，見 lineClient() */
   lineClient: LineClient;
   repairDrafts: RepairDrafts;
+  /** LINE 檢查結果的快取在裡面，跨過熱重載保留 */
+  health: HealthCheck;
 };
 const globalForApp = globalThis as unknown as { __haijiePersistent?: Persistent };
 let instance: App | undefined;
@@ -74,7 +79,16 @@ function persistent(): Persistent {
           now: () => new Date(),
         })
       : null;
-    globalForApp.__haijiePersistent = { pool: createPool(url), simulator, lineClient: client, repairDrafts: createMemoryRepairDrafts() };
+    const pool = createPool(url);
+    const health = createHealthCheck({
+      env: process.env,
+      // 部署時由環境變數 APP_VERSION 指定；沒有時用 next build 時寫入的 git commit（見 next.config.ts）
+      version: process.env.APP_VERSION || process.env.BUILD_GIT_COMMIT || null,
+      now: () => new Date(),
+      uptimeSeconds: () => process.uptime(),
+      pingDatabase: () => pingDatabase(pool),
+    });
+    globalForApp.__haijiePersistent = { pool, simulator, lineClient: client, repairDrafts: createMemoryRepairDrafts(), health };
   }
   return globalForApp.__haijiePersistent;
 }
@@ -82,7 +96,7 @@ function persistent(): Persistent {
 /** 應用程式共用的儲存、預約規則模組（MariaDB 版）和 LINE 轉接層。 */
 export function app(): App {
   if (!instance) {
-    const { pool, simulator, lineClient: client, repairDrafts } = persistent();
+    const { pool, simulator, lineClient: client, repairDrafts, health } = persistent();
     const store = createMariaDbStore(pool);
     const rules = createReservationRules(store);
     const line = createLineAdapter({
@@ -93,7 +107,7 @@ export function app(): App {
       repairDrafts,
       platformUrl: platformUrl(),
     });
-    instance = { pool, store, rules, line, simulator };
+    instance = { pool, store, rules, line, simulator, health };
   }
   return instance;
 }

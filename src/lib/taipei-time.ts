@@ -85,3 +85,9 @@ export function formatTaipeiTime(at: Date | string | number): string {
 export function taipeiDayStart(date: string): Date {
   return new Date(`${date}T00:00:00+08:00`);
 }
+
+/** 台灣時區的 ISO 8601，到秒，例如 2026-12-16T11:40:00+08:00 */
+export function taipeiIsoString(at: Date | string | number): string {
+  const p = parts(at);
+  return `${p.y}-${p.m}-${p.d}T${p.hh}:${p.mm}:${p.ss}+08:00`;
+}
