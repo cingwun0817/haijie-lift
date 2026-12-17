@@ -85,6 +85,7 @@ export function cancelAction(r: CancelTarget, label: string, buttonLabel = "取�
   return {
     type: "postback",
     label: buttonLabel,
+    // date 是結束日：找不到這筆預約時，用來判斷整段是不是已經過了
     data: new URLSearchParams({ action: CANCEL_ACTION, reservation: String(r.id), lift: String(r.liftId), date: r.endDate }).toString(),
     displayText: `${buttonLabel} ${label} · ${formatRangeLabel({ from: r.startDate, to: r.endDate })}`,
   };

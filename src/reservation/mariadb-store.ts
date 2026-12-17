@@ -403,11 +403,11 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
   /** 從主表的列讀出每一天，組成完整的預約；lock 時一併鎖住每一天 */
   async function hydrate(rows: ReservationRow[], lock = false): Promise<Reservation[]> {
     if (rows.length === 0) return [];
-    const [dayRows] = await db.query<ReservationDayRow[]>(
+    const [found] = await db.query<ReservationDayRow[]>(
       `SELECT ${DAY_COLUMNS} FROM reservation_days WHERE reservation_id IN (?) ORDER BY date, lift_id${lock ? " FOR UPDATE" : ""}`,
       [rows.map((r) => r.id)],
     );
-    const days = dayRows.map(toReservationDay);
+    const days = found.map(toReservationDay);
     return rows.map((r) => summarizeReservation(toReservationHeader(r), days.filter((d) => d.reservationId === r.id)));
   }
 

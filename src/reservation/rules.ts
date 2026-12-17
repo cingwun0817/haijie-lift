@@ -528,14 +528,18 @@ export function createReservationRules(store: Store) {
     reason: DayCancelReason,
     auditReason: string,
   ): Promise<CancelledDays[]> {
-    const cancelled: CancelledDays[] = [];
+    // 先把每一筆都鎖住並取消，一般讀取放在所有鎖定讀取之後
+    const locked: { id: number; before: Reservation; range: DateRange }[] = [];
     for (const id of ascendingIds(days.map((d) => d.reservationId))) {
-      const before = await tx.reservations.findById(id);
-      // 已經鎖住，不會被別人取消；萬一發生就整筆撤回，避免只取消一部分
+      const before = await tx.reservations.lock(id);
+      // 預約日已經鎖住，不會被別人取消；萬一發生就整筆撤回，避免只取消一部分
       if (!before) throw new Error(`預約 ${id} 不存在`);
       const done = await tx.reservations.cancelDays(id, { from: today, to: LAST_DATE }, { at: ctx.now, by: ctx.actor, reason });
       if (done.length === 0) throw new Error(`預約 ${id} 取消失敗`);
-      const range = { from: done[0].date, to: done[done.length - 1].date };
+      locked.push({ id, before, range: { from: done[0].date, to: done[done.length - 1].date } });
+    }
+    const cancelled: CancelledDays[] = [];
+    for (const { id, before, range } of locked) {
       const [after, lift, site, user] = await Promise.all([
         tx.reservations.findById(id),
         tx.lifts.findById(before.liftId),
@@ -1294,7 +1298,6 @@ export function createReservationRules(store: Store) {
       const active = current.activeRange;
       const days = options.days ?? active;
       if (days.from < active.from || days.to > active.to) return notWithinActive(active);
-      const site = await tx.sites.findById(current.siteId);
       const done = await tx.reservations.cancelDays(reservationId, days, { at: ctx.now, by: ctx.actor, reason: options.reason });
       if (done.length === 0) return reservationNotActive();
       // 有效的日子永遠連續：取消中間幾天時，後面剩下的日子搬到新的預約，同一位使用者
@@ -1307,7 +1310,8 @@ export function createReservationRules(store: Store) {
               { createdAt: ctx.now, createdBy: ctx.actor },
             )
           : null;
-      const cancelled = await tx.reservations.findById(reservationId);
+      // 一般讀取放在所有鎖定讀取之後
+      const [cancelled, site] = await Promise.all([tx.reservations.findById(reservationId), tx.sites.findById(current.siteId)]);
       if (!cancelled) return reservationNotActive();
       await tx.auditLog.append({
         occurredAt: ctx.now,
@@ -1387,11 +1391,11 @@ export function createReservationRules(store: Store) {
         const lift = current.liftId === before.liftId ? plannedLift : await tx.lifts.lock(current.liftId);
         const recheck = cannotEndEarly(ctx.now, current);
         if (recheck) return recheck;
-        const site = await tx.sites.findById(current.siteId);
         const released = { from: addDaysToDate(today, 1), to: current.activeRange.to };
         const done = await tx.reservations.cancelDays(reservationId, released, { at: ctx.now, by: ctx.actor, reason: "ended_early" });
         if (done.length === 0) return reservationNotActive();
-        const after = await tx.reservations.findById(reservationId);
+        // 一般讀取放在所有鎖定讀取之後
+        const [after, site] = await Promise.all([tx.reservations.findById(reservationId), tx.sites.findById(current.siteId)]);
         if (!after) return reservationNotActive();
         await tx.auditLog.append({
           occurredAt: ctx.now,
@@ -1476,13 +1480,12 @@ export function createReservationRules(store: Store) {
             // 計畫之後剛好有變動（新車換了廠區、預約被別人改派）：以鎖住後讀到的為準，補鎖（見上鎖順序的說明）
             await lockMissing(tx.sites, [current.siteId, reservation.siteId], [...sites.keys()]);
             await lockMissing(tx.lifts, [reservation.liftId], [...lifts.keys()]);
-            const site = sites.get(current.siteId) ?? (await tx.sites.findById(current.siteId));
+            const site = sites.get(current.siteId) ?? (await tx.sites.lock(current.siteId));
             if (reservation.liftId === current.id) return reassignSameLift(current, site);
             if (current.status !== "available") return liftUnavailable(current, site);
             const active = reservation.activeRange;
             const range = days ?? active;
             if (range.from < active.from || range.to > active.to) return notWithinActive(active);
-            const [prevLift, prevSite] = await Promise.all([tx.lifts.findById(reservation.liftId), tx.sites.findById(reservation.siteId)]);
             const to = { liftId: current.id, siteId: current.siteId };
             const meta = { createdAt: ctx.now, createdBy: ctx.actor };
             let reassigned: Reservation | null;
@@ -1503,6 +1506,8 @@ export function createReservationRules(store: Store) {
               }
             }
             if (!reassigned) return reservationNotActive();
+            // 一般讀取放在所有鎖定讀取之後
+            const [prevLift, prevSite] = await Promise.all([tx.lifts.findById(reservation.liftId), tx.sites.findById(reservation.siteId)]);
             const beforeSummary = {
               liftId: reservation.liftId,
               liftCode: prevLift?.code ?? "",

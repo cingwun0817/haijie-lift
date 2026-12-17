@@ -245,7 +245,7 @@ export const migrations: { id: string; statements: string[] }[] = [
       ...whenColumnExists(
         "reservations",
         "date",
-        `INSERT IGNORE INTO reservation_days
+        `INSERT INTO reservation_days
           (reservation_id, date, lift_id, site_id, user_id, status, cancel_reason, cancelled_at, cancelled_by_type, cancelled_by_id)
         SELECT r.id, r.date, r.lift_id, r.site_id, r.user_id, r.status,
           IF(r.status = 'active', NULL, COALESCE(
@@ -259,7 +259,8 @@ export const migrations: { id: string; statements: string[] }[] = [
               ORDER BY a.id DESC LIMIT 1),
             IF(r.cancelled_by_type = 'user' AND r.cancelled_by_id = r.user_id, 'user_cancelled', 'manager_cancelled'))),
           r.cancelled_at, r.cancelled_by_type, r.cancelled_by_id
-        FROM reservations r`,
+        FROM reservations r
+        WHERE NOT EXISTS (SELECT 1 FROM reservation_days d WHERE d.reservation_id = r.id)`,
       ),
       ...whenColumnExists("reservations", "date", `UPDATE reservations SET start_date = date, end_date = date WHERE start_date IS NULL`),
       // 外鍵需要索引：先加上新的索引，再拿掉原本以天為單位的索引
