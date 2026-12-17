@@ -84,6 +84,36 @@ describe("自走車詳細頁的時間軸", () => {
     expect(timeline.earlier).toBeNull();
   });
 
+  it("一段預約的預約、取消、提早結束、改派進與出都顯示日期範圍；只處理其中幾天時寫明是哪幾天", async () => {
+    const north = await site("北廠", at("2026-12-01T08:00:00"));
+    const south = await site("南廠", at("2026-12-01T08:00:01"));
+    const a03 = await lift(north, "3", at("2026-12-01T09:00:00"));
+    const b05 = await lift(south, "5", at("2026-12-01T09:00:01"));
+    const ming = await user("王小明", at("2026-12-01T10:00:00"));
+    const hua = await user("李小華", at("2026-12-01T10:00:01"));
+    // 李小華 12/13 – 12/17 在 3 號車上，12/15 提早結束
+    const h = ok(await rules.commands.reserve(chat(hua, at("2026-12-12T08:00:00")), { liftId: a03.id, startDate: "2026-12-13", endDate: "2026-12-17" }));
+    ok(await rules.commands.endReservationEarly(chat(hua, at("2026-12-15T08:00:00")), h.id));
+    // 王小明 12/20 – 12/25 在 3 號車上：12/22 – 12/23 改派到南廠 5 號車，再取消 12/25
+    const r = ok(await rules.commands.reserve(chat(ming, at("2026-12-15T09:00:00")), { liftId: a03.id, startDate: "2026-12-20", endDate: "2026-12-25" }));
+    const moved = ok(await rules.commands.reassignReservation(admin(at("2026-12-15T10:00:00")), r.id, b05.id, { from: "2026-12-22", to: "2026-12-23" }));
+    ok(await rules.commands.adminCancelReservation(admin(at("2026-12-15T11:00:00")), moved.split!.id, { from: "2026-12-25", to: "2026-12-25" }));
+
+    const rows = (await rules.queries.liftTimeline(a03.id, { now })).rows.filter((row) => row.entry.target.type === "reservation");
+    const into = (await rules.queries.liftTimeline(b05.id, { now })).rows.filter((row) => row.entry.target.type === "reservation");
+
+    expect(rows.map((row) => `${row.actionLabel}｜${row.targetLabel}｜${row.detail}`)).toEqual([
+      "取消預約｜預約 2026-12-24 – 2026-12-25 北廠 3（王小明）｜取消 2026-12-25",
+      `改派預約｜預約 2026-12-20 – 2026-12-25 南廠 5（王小明）｜改派 2026-12-22 – 2026-12-23：北廠 3 → 南廠 5；拆出預約 #${moved.reassigned.id}、#${moved.split!.id}`,
+      "預約｜預約 2026-12-20 – 2026-12-25 北廠 3（王小明）｜",
+      "提早結束｜預約 2026-12-13 – 2026-12-17 北廠 3（李小華）｜提早結束：2026-12-16 起釋出",
+      "預約｜預約 2026-12-13 – 2026-12-17 北廠 3（李小華）｜",
+    ]);
+    expect(into.map((row) => `${row.actionLabel}｜${row.detail}`)).toEqual([
+      `改派預約｜改派 2026-12-22 – 2026-12-23：北廠 3 → 南廠 5；拆出預約 #${moved.reassigned.id}、#${moved.split!.id}`,
+    ]);
+  });
+
   it("預設只列出近 3 個月（台灣時間的日期，含當天）；更早的紀錄由「看更早」往前載入，直到沒有更早的紀錄", async () => {
     const north = await site("北廠", at("2025-01-01T08:00:00"));
     const a01 = await lift(north, "A-01", at("2025-01-01T09:00:00"));

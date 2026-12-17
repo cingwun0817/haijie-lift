@@ -3,7 +3,8 @@ import { isDateString, taipeiDate } from "@/lib/taipei-time";
 import { RESERVATION_LIST_PAGE_SIZE, reservationWindow, type ReservationListQuery } from "@/reservation/rules";
 import { liftLabel } from "@/reservation/types";
 import { app } from "@/server/app";
-import { ReservationsTable, type ReservationFilterValues, type ReservationRow } from "./reservations-table";
+import { reservationRow } from "./reservation-rows";
+import { ReservationsTable, type ReservationFilterValues } from "./reservations-table";
 
 export const dynamic = "force-dynamic";
 
@@ -16,8 +17,9 @@ function dateParam(raw: string | undefined, fallback: string): string | null {
 }
 
 /**
- * 預約管理：依日期範圍、廠區、自走車、使用者篩選，包含已取消的預約，並顯示備註。
- * 日期範圍預設是今天到 14 天後。可以補登任何日期，也可以取消或改派有效的預約。
+ * 預約管理：一段預約一列，列出日期範圍、有效天數、狀態（含提早結束）和備註；包含已取消的預約。
+ * 依日期範圍（和預約的範圍有重疊就列出）、廠區、自走車、使用者篩選，日期範圍預設是今天到 14 天後。
+ * 可以補登一段日期（開始日不限制），也可以對有效的預約整段或其中幾天取消、改派。
  */
 export default async function ReservationsPage({ searchParams }: { searchParams: Promise<Params> }) {
   await requireManager();
@@ -47,20 +49,7 @@ export default async function ReservationsPage({ searchParams }: { searchParams:
   const { rows, truncated } = await rules.queries.reservationList(query);
   const siteName = new Map(sites.map((s) => [s.id, s.name]));
   // 只把畫面用得到的欄位傳給瀏覽器
-  const data: ReservationRow[] = rows.map((r) => ({
-    id: r.reservation.id,
-    date: r.reservation.startDate,
-    endDate: r.reservation.endDate,
-    liftId: r.lift.id,
-    liftLabel: liftLabel(r.site.name, r.lift.code),
-    liftName: r.lift.name,
-    siteId: r.site.id,
-    userName: r.userName,
-    note: r.reservation.note,
-    status: r.reservation.status,
-    createdByName: r.createdByName,
-    cancelledByName: r.cancelledByName,
-  }));
+  const data = rows.map(reservationRow);
   return (
     <ReservationsTable
       rows={data}

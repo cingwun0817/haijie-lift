@@ -25,9 +25,11 @@ export type UserLiftDay = {
 /** 我的預約的一筆 */
 export type UserReservation = {
   id: number;
-  /** 開始日和結束日（只有一天時相同） */
+  /** 有效的第一天和最後一天（只有一天時相同）：提早結束、管理者取消開頭或結尾幾天之後，只列出還有效的日子 */
   date: string;
   endDate: string;
+  /** 有效的天數 */
+  activeDays: number;
   code: string;
   name: string;
   /** 預約當時的廠區 */
@@ -36,6 +38,8 @@ export type UserReservation = {
   note: string;
   /** 還能不能在聊天室裡自己取消 */
   cancellable: boolean;
+  /** 能不能在聊天室裡提早結束（已經開始、今天不是最後一天） */
+  endableEarly: boolean;
 };
 
 export type UserPlatformView = {
@@ -94,15 +98,18 @@ export async function loadUserPlatform(
       mine: userId !== null && d.reservation?.userId === userId,
       reported: (openRepairs[d.lift.id] ?? 0) > 0,
     })),
-    mine: reservations.map(({ reservation, lift, site: at, cancellable }) => ({
+    mine: reservations.map(({ reservation, lift, site: at, cancellable, endableEarly }) => ({
       id: reservation.id,
-      date: reservation.startDate,
-      endDate: reservation.endDate,
+      // 我的預約只列出還有有效日子的預約
+      date: reservation.activeRange?.from ?? reservation.startDate,
+      endDate: reservation.activeRange?.to ?? reservation.endDate,
+      activeDays: reservation.activeDays,
       code: lift.code,
       name: lift.name,
       siteName: at.name,
       note: reservation.note,
       cancellable,
+      endableEarly,
     })),
   };
 }

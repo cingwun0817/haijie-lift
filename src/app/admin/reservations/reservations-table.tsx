@@ -6,26 +6,11 @@ import dayjs from "dayjs";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
-import type { DateRange, ReservationStatus } from "@/reservation/types";
+import type { DateRange } from "@/reservation/types";
 import { ManageReservation, ReserveForm, type ManagedReservation, type SiteOption, type UserOption } from "./reservation-dialogs";
+import type { ReservationRow } from "./reservation-rows";
 
-/** 列表的一列：只放畫面用得到的欄位 */
-export type ReservationRow = {
-  id: number;
-  /** 開始日和結束日（只有一天時相同） */
-  date: string;
-  endDate: string;
-  liftId: number;
-  /** 「預約當時的廠區＋編號」 */
-  liftLabel: string;
-  liftName: string;
-  siteId: number;
-  userName: string;
-  note: string;
-  status: ReservationStatus;
-  createdByName: string;
-  cancelledByName: string | null;
-};
+export type { ReservationRow } from "./reservation-rows";
 
 /** 目前的篩選條件；null 是不篩選。日期是台灣時間的 YYYY-MM-DD */
 export type ReservationFilterValues = {
@@ -114,10 +99,27 @@ export function ReservationsTable({
 
   const columns: TableColumnsType<ReservationRow> = [
     {
-      title: "日期",
+      title: "日期範圍",
       dataIndex: "date",
-      width: 120,
-      render: (_: string, r) => <span style={{ whiteSpace: "nowrap" }}>{formatRangeLabel({ from: r.date, to: r.endDate })}</span>,
+      width: 150,
+      render: (_: string, r) => (
+        <Flex vertical gap={2}>
+          <span style={{ whiteSpace: "nowrap" }}>{formatRangeLabel({ from: r.date, to: r.endDate })}</span>
+          {/* 有日子被取消或提早結束釋出時，另外寫出還有效的日子 */}
+          {r.activeFrom && r.activeTo && (r.activeFrom !== r.date || r.activeTo !== r.endDate) && (
+            <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+              有效：{formatRangeLabel({ from: r.activeFrom, to: r.activeTo })}
+            </Typography.Text>
+          )}
+        </Flex>
+      ),
+    },
+    {
+      title: "有效天數",
+      dataIndex: "activeDays",
+      width: 90,
+      align: "right",
+      render: (n: number) => `${n} 天`,
     },
     {
       title: "自走車",
@@ -152,35 +154,25 @@ export function ReservationsTable({
       title: "狀態",
       key: "status",
       width: 170,
-      render: (_, r) =>
-        r.status === "cancelled" ? (
-          <Flex vertical gap={2}>
-            <Tag color="default" style={{ marginInlineEnd: 0, width: "fit-content" }}>
-              已取消
-            </Tag>
-            {r.cancelledByName && (
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                由 {r.cancelledByName} 取消
-              </Typography.Text>
-            )}
-          </Flex>
-        ) : (
-          <Flex vertical gap={2}>
-            <Tag color="blue" style={{ marginInlineEnd: 0, width: "fit-content" }}>
-              有效
-            </Tag>
+      render: (_, r) => (
+        <Flex vertical gap={2}>
+          <Tag color={r.statusColor} style={{ marginInlineEnd: 0, width: "fit-content" }}>
+            {r.statusLabel}
+          </Tag>
+          {(r.status !== "cancelled" || r.cancelledByName) && (
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              由 {r.createdByName} 建立
+              {r.status === "cancelled" ? `由 ${r.cancelledByName} 取消` : `由 ${r.createdByName} 建立`}
             </Typography.Text>
-          </Flex>
-        ),
+          )}
+        </Flex>
+      ),
     },
     {
       title: "操作",
       key: "actions",
       width: 120,
       render: (_, r) =>
-        r.status === "active" ? (
+        r.status !== "cancelled" && r.activeFrom && r.activeTo ? (
           <Button
             size="small"
             onClick={() =>
@@ -190,6 +182,8 @@ export function ReservationsTable({
                   id: r.id,
                   date: r.date,
                   endDate: r.endDate,
+                  activeFrom: r.activeFrom!,
+                  activeTo: r.activeTo!,
                   liftId: r.liftId,
                   liftLabel: `${r.liftLabel}（${r.liftName}）`,
                   userName: r.userName,

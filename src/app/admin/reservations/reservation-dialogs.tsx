@@ -4,8 +4,8 @@ import { SwapOutlined } from "@ant-design/icons";
 import { App, Button, DatePicker, Descriptions, Divider, Flex, Form, Input, Popconfirm, Select, Typography } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useState, useTransition } from "react";
-import { formatDateLabel, formatRangeLabel } from "@/lib/taipei-time";
-import { liftLabel, RESERVATION_NOTE_MAX_LENGTH } from "@/reservation/types";
+import { formatRangeLabel } from "@/lib/taipei-time";
+import { liftLabel, RESERVATION_MAX_DAYS, RESERVATION_NOTE_MAX_LENGTH, type DateRange } from "@/reservation/types";
 import {
   adminCancelReservationAction,
   adminReserveAction,
@@ -14,6 +14,7 @@ import {
   type AvailableLiftOption,
   type ReservationActionResult,
 } from "./actions";
+import { reserveErrorView, type ReservationRow } from "./reservation-rows";
 
 export type UserOption = { id: number; name: string };
 export type SiteOption = { id: number; name: string };
@@ -21,9 +22,12 @@ export type SiteOption = { id: number; name: string };
 /** 管理對話框裡的一筆預約：只放畫面用得到的欄位 */
 export type ManagedReservation = {
   id: number;
-  /** 開始日和結束日（只有一天時相同）；取消和改派都是整段 */
+  /** 開始日和結束日（只有一天時相同） */
   date: string;
   endDate: string;
+  /** 有效的日子：取消和改派只能處理這些日子 */
+  activeFrom: string;
+  activeTo: string;
   liftId: number;
   /** 「廠區＋編號」 */
   liftLabel: string;
@@ -31,7 +35,7 @@ export type ManagedReservation = {
   note: string;
 };
 
-/** 某一天（或到 endDate 為止整段）可以預約的自走車；日期改變時重新讀取 */
+/** 某段日期（endDate 沒有給時是一天）整段都可以預約的自走車；日期改變時重新讀取 */
 function useAvailableLifts(date: string | null, endDate?: string) {
   const key = date === null ? null : `${date}~${endDate ?? date}`;
   const [lifts, setLifts] = useState<{ key: string; lifts: AvailableLiftOption[] } | null>(null);
@@ -58,11 +62,15 @@ function useDoneMessage() {
   };
 }
 
-type ReserveValues = { date: Dayjs; siteId?: number; liftId?: number; userId?: number; note?: string };
+type ReserveValues = { dates: [Dayjs, Dayjs]; siteId?: number; liftId?: number; userId?: number; note?: string };
+
+const toDate = (d: Dayjs) => d.format("YYYY-MM-DD");
 
 /**
- * 管理者補登：先選廠區、再選那天那個廠區可以預約的車，然後選使用者、填備註。
- * 從車況表點空格子開啟時，日期和自走車已經決定（fixed）。
+ * 管理者補登一段日期：選開始日和結束日（開始日不限制，包括過去；每段最多 14 天），
+ * 再選廠區、那段日期整段可以預約的車，然後選使用者、填備註。
+ * 有一天卡住時整段不成立，日期欄位列出原因和卡住的日期。
+ * 從車況表點空格子開啟時，自走車已經決定（fixed），開始日預設是那一格。
  */
 export function ReserveForm({
   initial,
@@ -73,7 +81,7 @@ export function ReserveForm({
   onDone,
 }: {
   initial: { date: string; siteId?: number; liftId?: number };
-  /** 車況表點空格子：日期、廠區、自走車都已經選好，只顯示不能改 */
+  /** 車況表點空格子：廠區和自走車已經選好，只顯示不能改 */
   fixed?: { liftLabel: string };
   /** 已啟用的使用者 */
   users: UserOption[];
@@ -86,10 +94,11 @@ export function ReserveForm({
   const done = useDoneMessage();
   const [form] = Form.useForm<ReserveValues>();
   const [pending, startTransition] = useTransition();
-  const dateValue = Form.useWatch("date", form);
+  const dates = Form.useWatch("dates", form);
   const siteId = Form.useWatch("siteId", form);
-  const date = dateValue ? dateValue.format("YYYY-MM-DD") : fixed ? initial.date : null;
-  const { lifts, loading } = useAvailableLifts(fixed ? null : date);
+  const from = dates?.[0] ? toDate(dates[0]) : null;
+  const to = dates?.[1] ? toDate(dates[1]) : undefined;
+  const { lifts, loading } = useAvailableLifts(fixed ? null : from, to);
   const liftOptions = lifts
     .filter((l) => l.siteId === siteId)
     .map((l) => ({ value: l.id, label: `${liftLabel(l.siteName, l.code)}　${l.name}` }));
@@ -99,17 +108,15 @@ export function ReserveForm({
       const result = await adminReserveAction({
         userId: values.userId ?? 0,
         liftId: fixed ? (initial.liftId ?? 0) : (values.liftId ?? 0),
-        date: fixed ? initial.date : values.date.format("YYYY-MM-DD"),
+        date: toDate(values.dates[0]),
+        endDate: toDate(values.dates[1]),
         note: values.note ?? "",
       });
       if (!result.ok) {
-        if (result.error.code === "user_has_reservation" || result.error.code === "user_not_active") {
-          form.setFields([{ name: "userId", errors: [result.error.message] }]);
-        } else if (!fixed && (result.error.code === "lift_taken" || result.error.code === "lift_unavailable")) {
-          form.setFields([{ name: "liftId", errors: [result.error.message] }]);
-        } else {
-          message.error(result.error.message);
-        }
+        const view = reserveErrorView(result.error);
+        const errors = view.blockedDates ? [view.message, `卡住的日期：${view.blockedDates}`] : [view.message];
+        if (view.field === null || (fixed && view.field === "liftId")) message.error(view.message);
+        else form.setFields([{ name: view.field, errors }]);
         return;
       }
       done(result, "已補登預約");
@@ -120,36 +127,32 @@ export function ReserveForm({
     <Form<ReserveValues>
       form={form}
       layout="vertical"
-      initialValues={{ date: dayjs(initial.date), siteId: initial.siteId, liftId: initial.liftId }}
+      initialValues={{ dates: [dayjs(initial.date), dayjs(initial.date)], siteId: initial.siteId, liftId: initial.liftId }}
       onFinish={submit}
       disabled={pending}
       style={{ marginTop: 20 }}
     >
-      {fixed ? (
-        <Descriptions
-          size="small"
-          column={1}
-          style={{ marginBottom: 16 }}
-          items={[
-            { key: "date", label: "日期", children: formatDateLabel(initial.date) },
-            { key: "lift", label: "自走車", children: fixed.liftLabel },
-          ]}
+      {fixed && (
+        <Descriptions size="small" column={1} style={{ marginBottom: 16 }} items={[{ key: "lift", label: "自走車", children: fixed.liftLabel }]} />
+      )}
+      <Form.Item
+        name="dates"
+        label="開始日 – 結束日"
+        extra={`開始日不限制，包括過去；每段最多 ${RESERVATION_MAX_DAYS} 天，要更長請分兩段`}
+        rules={[{ required: true, message: "請選擇開始日和結束日" }]}
+      >
+        <DatePicker.RangePicker
+          aria-label="開始日和結束日"
+          format="YYYY/MM/DD dd"
+          allowClear={false}
+          style={{ width: "100%" }}
+          onChange={() => {
+            if (!fixed) form.setFieldValue("liftId", undefined);
+          }}
         />
-      ) : (
+      </Form.Item>
+      {!fixed && (
         <>
-          <Form.Item
-            name="date"
-            label="日期"
-            extra="管理者可以補登任何日期，包括過去"
-            rules={[{ required: true, message: "請選擇日期" }]}
-          >
-            <DatePicker
-              format="YYYY/MM/DD dd"
-              allowClear={false}
-              style={{ width: "100%" }}
-              onChange={() => form.setFieldValue("liftId", undefined)}
-            />
-          </Form.Item>
           <Form.Item name="siteId" label="廠區" rules={[{ required: true, message: "請先選擇廠區" }]}>
             <Select
               placeholder="先選擇廠區"
@@ -160,11 +163,11 @@ export function ReserveForm({
           <Form.Item
             name="liftId"
             label="自走車"
-            extra={siteId !== undefined && !loading && liftOptions.length === 0 ? "這一天這個廠區沒有可以預約的自走車" : undefined}
+            extra={siteId !== undefined && !loading && liftOptions.length === 0 ? "這段日期這個廠區沒有整段都可以預約的自走車" : undefined}
             rules={[{ required: true, message: "請選擇自走車" }]}
           >
             <Select
-              placeholder={siteId === undefined ? "請先選擇廠區" : "選擇那天可以預約的自走車"}
+              placeholder={siteId === undefined ? "請先選擇廠區" : "選擇這段日期整段都可以預約的自走車"}
               disabled={siteId === undefined}
               loading={loading}
               options={liftOptions}
@@ -193,7 +196,48 @@ export function ReserveForm({
   );
 }
 
-/** 管理一筆有效預約：取消，或改派到同一天的另一台空車；兩種都會推播給預約的使用者 */
+/** 處理之後這段預約拆成的各段 */
+function Segments({ segments, onDone }: { segments: ReservationRow[]; onDone: () => void }) {
+  return (
+    <Flex vertical gap={16} style={{ marginTop: 20 }}>
+      <Typography.Text>
+        {segments.length === 0 ? "這段預約已經沒有有效的日子。" : `處理後這段預約是以下 ${segments.length} 段：`}
+      </Typography.Text>
+      {segments.length > 0 && (
+        <Flex vertical style={{ border: "1px solid #e5e7eb", borderRadius: 8 }}>
+          {segments.map((s, i) => (
+            <Flex
+              key={s.id}
+              justify="space-between"
+              gap={12}
+              style={{ padding: "10px 16px", borderTop: i === 0 ? undefined : "1px solid #f1f5f9" }}
+            >
+              <Typography.Text strong>
+                {formatRangeLabel({ from: s.activeFrom!, to: s.activeTo! })}
+                <Typography.Text type="secondary" style={{ marginLeft: 8, fontWeight: 400 }}>
+                  共 {s.activeDays} 天
+                </Typography.Text>
+              </Typography.Text>
+              <Typography.Text>
+                {s.liftLabel}　{s.userName}
+              </Typography.Text>
+            </Flex>
+          ))}
+        </Flex>
+      )}
+      <Flex justify="flex-end">
+        <Button type="primary" onClick={onDone}>
+          完成
+        </Button>
+      </Flex>
+    </Flex>
+  );
+}
+
+/**
+ * 管理一筆有效預約：整段或挑其中連續的幾天，取消，或改派到那幾天都空著的另一台車（可以是別的廠區）；
+ * 兩種都會推播給預約的使用者。處理後列出這段預約拆成的各段。
+ */
 export function ManageReservation({
   reservation,
   onClose,
@@ -207,10 +251,14 @@ export function ManageReservation({
   const done = useDoneMessage();
   const [pending, startTransition] = useTransition();
   const [target, setTarget] = useState<number | undefined>(undefined);
-  const { lifts, loading } = useAvailableLifts(reservation.date, reservation.endDate);
+  const [days, setDays] = useState<DateRange>({ from: reservation.activeFrom, to: reservation.activeTo });
+  const [segments, setSegments] = useState<ReservationRow[] | null>(null);
+  const whole = days.from === reservation.activeFrom && days.to === reservation.activeTo;
+  const { lifts, loading } = useAvailableLifts(days.from, days.to);
   const options = lifts
     .filter((l) => l.id !== reservation.liftId)
     .map((l) => ({ value: l.id, label: `${liftLabel(l.siteName, l.code)}　${l.name}` }));
+  const daysLabel = whole ? "整段" : formatRangeLabel(days);
 
   const run = (action: () => Promise<ReservationActionResult>, text: string) =>
     startTransition(async () => {
@@ -220,8 +268,10 @@ export function ManageReservation({
         return;
       }
       done(result, text);
-      onDone();
+      setSegments(result.segments);
     });
+
+  if (segments) return <Segments segments={segments} onDone={onDone} />;
 
   return (
     <Flex vertical gap={16} style={{ marginTop: 20 }}>
@@ -230,6 +280,9 @@ export function ManageReservation({
         column={1}
         items={[
           { key: "date", label: "日期", children: formatRangeLabel({ from: reservation.date, to: reservation.endDate }) },
+          ...(reservation.activeFrom !== reservation.date || reservation.activeTo !== reservation.endDate
+            ? [{ key: "active", label: "有效的日子", children: formatRangeLabel({ from: reservation.activeFrom, to: reservation.activeTo }) }]
+            : []),
           { key: "lift", label: "自走車", children: reservation.liftLabel },
           { key: "user", label: "預約人", children: reservation.userName },
           {
@@ -245,11 +298,38 @@ export function ManageReservation({
       />
       <Divider style={{ margin: 0 }} />
       <div>
-        <Typography.Text strong>改派到同一天的另一台空車</Typography.Text>
+        <Typography.Text strong>要處理的日子</Typography.Text>
+        <Flex gap={8} align="center" wrap style={{ marginTop: 8 }}>
+          <DatePicker.RangePicker
+            aria-label="要處理的日子"
+            format="YYYY/MM/DD dd"
+            allowClear={false}
+            value={[dayjs(days.from), dayjs(days.to)]}
+            // 只能挑有效的日子
+            disabledDate={(d) => toDate(d) < reservation.activeFrom || toDate(d) > reservation.activeTo}
+            onChange={(range) => {
+              if (!range?.[0] || !range[1]) return;
+              setDays({ from: toDate(range[0]), to: toDate(range[1]) });
+              setTarget(undefined);
+            }}
+            disabled={pending}
+          />
+          {!whole && (
+            <Button type="link" onClick={() => setDays({ from: reservation.activeFrom, to: reservation.activeTo })} disabled={pending}>
+              改回整段
+            </Button>
+          )}
+        </Flex>
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {whole ? "預設處理整段；可以只挑其中連續的幾天" : "只處理其中幾天時，這段預約會依剩下的日子拆成幾段，都是同一位使用者"}
+        </Typography.Text>
+      </div>
+      <div>
+        <Typography.Text strong>改派到這幾天都空著的另一台車（可以是別的廠區）</Typography.Text>
         <Flex gap={8} style={{ marginTop: 8 }}>
           <Select<number>
             aria-label="改派到"
-            placeholder={loading ? "讀取中…" : options.length === 0 ? "這一天沒有其他空車" : "選擇自走車"}
+            placeholder={loading ? "讀取中…" : options.length === 0 ? "這幾天沒有其他整段都空著的車" : "選擇自走車"}
             value={target}
             onChange={setTarget}
             loading={loading}
@@ -262,27 +342,31 @@ export function ManageReservation({
             icon={<SwapOutlined />}
             disabled={target === undefined}
             loading={pending}
-            onClick={() => target !== undefined && run(() => reassignReservationAction(reservation.id, target), "已改派")}
+            onClick={() =>
+              target !== undefined && run(() => reassignReservationAction(reservation.id, target, whole ? undefined : days), `已改派${whole ? "" : ` ${daysLabel}`}`)
+            }
           >
-            改派
+            改派{whole ? "" : "這幾天"}
           </Button>
         </Flex>
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          改派後會推播通知 {reservation.userName}，訊息寫出新的車號
+          改派後會推播通知 {reservation.userName}，訊息寫出原本和新的廠區、車號；被改派的日子記成新車所在的廠區
         </Typography.Text>
       </div>
       <Divider style={{ margin: 0 }} />
       <Flex justify="space-between" gap={8}>
         <Popconfirm
-          title="取消這筆預約？"
+          title={whole ? "取消整段預約？" : `取消 ${daysLabel}？`}
           description={`會推播通知 ${reservation.userName}`}
           okText="取消預約"
           okButtonProps={{ danger: true }}
           cancelText="不要"
-          onConfirm={() => run(() => adminCancelReservationAction(reservation.id), "已取消預約")}
+          onConfirm={() =>
+            run(() => adminCancelReservationAction(reservation.id, whole ? undefined : days), whole ? "已取消預約" : `已取消 ${daysLabel}`)
+          }
         >
           <Button danger disabled={pending}>
-            取消預約
+            {whole ? "取消整段" : "取消這幾天"}
           </Button>
         </Popconfirm>
         <Button onClick={onClose}>關閉</Button>

@@ -7,28 +7,36 @@ import { BoardView, type BoardData } from "./board-view";
 export const dynamic = "force-dynamic";
 
 /**
- * 後台首頁：車況表（自走車 × 今天起 14 天，依廠區分組）與某一天可預約的自走車；可以篩選廠區。
- * 點空格子可以補登，點有預約的格子可以取消或改派。
+ * 後台首頁：車況表（自走車 × 今天起每段 14 天，依廠區分組，可以翻到包含今天 + 43 天的那一段）
+ * 與某一天可預約的自走車；可以篩選廠區。點空格子可以補登一段日期，點有預約的格子可以整段或其中幾天取消、改派。
  */
-export default async function BoardPage({ searchParams }: { searchParams: Promise<{ date?: string; site?: string }> }) {
+export default async function BoardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ date?: string; site?: string; page?: string }>;
+}) {
   await requireManager();
   const now = new Date();
   const today = taipeiDate(now);
-  const { date: rawDate, site: rawSite } = await searchParams;
+  const { date: rawDate, site: rawSite, page: rawPage } = await searchParams;
   const date = rawDate && isDateString(rawDate) ? rawDate : today;
   const { rules } = app();
   const sites = await rules.queries.listSites();
   // 不認得的廠區一律當作「全部」
   const site = sites.find((s) => String(s.id) === rawSite);
   const filter = { siteId: site?.id };
+  // 不認得的段數由規則模組當作第一段（超過最後一段時是最後一段）
+  const page = rawPage && /^\d+$/.test(rawPage) ? Number(rawPage) : 0;
   const [board, available, openRepairs, activeUsers] = await Promise.all([
-    rules.queries.board(now, filter),
+    rules.queries.board(now, { ...filter, page }),
     rules.queries.dayStatus(date, filter).then((days) => days.filter((d) => d.state === "available")),
     rules.queries.openRepairCounts(),
     rules.queries.listUsers({ status: "active" }),
   ]);
   // 只把畫面用得到的欄位傳給瀏覽器
   const data: BoardData = {
+    page: board.page,
+    lastPage: board.lastPage,
     dates: board.dates,
     rows: board.rows.map(({ lift, site, cells }) => ({
       lift: { id: lift.id, code: lift.code, name: lift.name, siteId: site.id, siteName: site.name },
@@ -39,6 +47,8 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
         reservationId: c.reservation?.id ?? null,
         reservationStart: c.reservation?.startDate ?? null,
         reservationEnd: c.reservation?.endDate ?? null,
+        activeFrom: c.reservation?.activeRange?.from ?? null,
+        activeTo: c.reservation?.activeRange?.to ?? null,
         userName: c.reservation?.userName ?? null,
         userPhone: c.reservation?.userPhone ?? null,
         userTrade: c.reservation?.userTrade ? TRADE_LABEL[c.reservation.userTrade] : null,

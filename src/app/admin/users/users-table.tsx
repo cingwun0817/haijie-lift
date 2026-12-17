@@ -23,7 +23,7 @@ import {
 } from "antd";
 import { usePathname, useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
-import { formatTaipeiDateTime } from "@/lib/taipei-time";
+import { formatRangeLabel, formatTaipeiDateTime } from "@/lib/taipei-time";
 import { normalizePhone, PHONE_EXAMPLE, PHONE_FORMAT_MESSAGE } from "@/reservation/phone";
 import {
   ROLES,
@@ -43,7 +43,7 @@ import { activateUserAction, changeUserRoleAction, disableUserAction, updateUser
 
 /**
  * 列表的一列：使用者，加上目前的操作者能不能處理他、能不能調整他的角色、是不是操作者本人，
- * 以及他的預約天數（本月和累計，只計算有效預約）
+ * 以及他的預約天數（本月和累計，照有效天數算）
  */
 export type UserRow = User & {
   canManage: boolean;
@@ -367,9 +367,24 @@ export function UsersTable({
       if (!result.ok) {
         message.error(result.error.message);
       } else {
-        message.success(
-          result.cancelled > 0 ? `已停用 ${user.name}，並取消他之後的 ${result.cancelled} 筆預約` : `已停用 ${user.name}`,
-        );
+        message.success(`已停用 ${user.name}`);
+        // 列出受影響的預約和被取消的日子（今天起；過去的日子保留）
+        if (result.cancelled.length > 0) {
+          modal.info({
+            title: `已停用 ${user.name}，並取消了 ${result.cancelled.length} 筆預約`,
+            content: (
+              <Flex vertical gap={4} style={{ marginTop: 8 }}>
+                <Typography.Text type="secondary">今天起的日子已取消，過去的日子保留；停用不推播通知。</Typography.Text>
+                {result.cancelled.map((c) => (
+                  <Typography.Text key={c.id}>
+                    {c.liftLabel}：取消 {formatRangeLabel({ from: c.date, to: c.endDate })}
+                  </Typography.Text>
+                ))}
+              </Flex>
+            ),
+            okText: "知道了",
+          });
+        }
       }
       router.refresh();
     } finally {
@@ -450,7 +465,7 @@ export function UsersTable({
     },
     {
       title: (
-        <Tooltip title="只計算有效預約，已取消的不算；本月包含本月還沒到的日期">
+        <Tooltip title="照有效天數算：被取消和提早結束釋出的日子不算；本月包含本月還沒到的日期">
           <span>預約天數（本月／累計）</span>
         </Tooltip>
       ),

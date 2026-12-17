@@ -1,0 +1,116 @@
+// 預約管理頁和車況表的畫面資料：把規則模組的結果轉成瀏覽器用得到的欄位。純函式，不讀資料庫。
+
+import { formatDatesLabel } from "@/lib/taipei-time";
+import { liftLabel, type DateRange, type Lift, type ReservationListItem, type RuleError, type Site } from "@/reservation/types";
+
+/** 列表上的狀態：有效、提早結束（使用者提早結束過，還有有效的日子）、已取消（每一天都取消了） */
+export type ReservationRowStatus = "active" | "ended_early" | "cancelled";
+
+/** 列表上每種狀態的名稱和標籤顏色 */
+export const RESERVATION_ROW_STATUS: Record<ReservationRowStatus, { label: string; color: string }> = {
+  active: { label: "有效", color: "blue" },
+  ended_early: { label: "提早結束", color: "orange" },
+  cancelled: { label: "已取消", color: "default" },
+};
+
+/** 預約列表的一列：一段預約一列 */
+export type ReservationRow = {
+  id: number;
+  /** 開始日和結束日（只有一天時相同），包含已取消、已釋出的日子 */
+  date: string;
+  endDate: string;
+  /** 有效的日子和天數；每一天都取消時是 null 和 0 */
+  activeFrom: string | null;
+  activeTo: string | null;
+  activeDays: number;
+  liftId: number;
+  /** 「預約當時的廠區＋編號」 */
+  liftLabel: string;
+  liftName: string;
+  siteId: number;
+  userId: number;
+  userName: string;
+  note: string;
+  status: ReservationRowStatus;
+  statusLabel: string;
+  /** 狀態標籤的顏色 */
+  statusColor: string;
+  createdByName: string;
+  cancelledByName: string | null;
+};
+
+export function reservationRow(item: ReservationListItem): ReservationRow {
+  const r = item.reservation;
+  const status: ReservationRowStatus = r.status === "cancelled" ? "cancelled" : r.endedEarly ? "ended_early" : "active";
+  return {
+    id: r.id,
+    date: r.startDate,
+    endDate: r.endDate,
+    activeFrom: r.activeRange?.from ?? null,
+    activeTo: r.activeRange?.to ?? null,
+    activeDays: r.activeDays,
+    liftId: item.lift.id,
+    liftLabel: liftLabel(item.site.name, item.lift.code),
+    liftName: item.lift.name,
+    siteId: item.site.id,
+    userId: r.userId,
+    userName: item.userName,
+    note: r.note,
+    status,
+    statusLabel: RESERVATION_ROW_STATUS[status].label,
+    statusColor: RESERVATION_ROW_STATUS[status].color,
+    createdByName: item.createdByName,
+    cancelledByName: item.cancelledByName,
+  };
+}
+
+/** 管理者取消或改派之後拆出來的各段：items 裡屬於 ids、而且還有有效日子的預約，依有效的第一天排序 */
+export function segmentsOf(items: readonly ReservationListItem[], ids: readonly number[]): ReservationRow[] {
+  const wanted = new Set(ids);
+  return items
+    .filter((i) => wanted.has(i.reservation.id) && i.reservation.activeRange !== null)
+    .map(reservationRow)
+    .sort((a, b) => (a.activeFrom! < b.activeFrom! ? -1 : a.activeFrom! > b.activeFrom! ? 1 : a.id - b.id));
+}
+
+/** 補登表單上要標示錯誤的欄位；null 表示不對應任何欄位，用提示訊息顯示 */
+export type ReserveErrorField = "dates" | "userId" | "liftId" | null;
+
+/**
+ * 補登失敗時畫面怎麼顯示：原因放在哪個欄位，有卡住的日期時另外列出（連續的日子合成一段）。
+ * 日期不對、超過 14 天、有一天卡住（車被別人預約、使用者那天已經有預約）都放在日期欄位。
+ */
+export function reserveErrorView(error: RuleError): { field: ReserveErrorField; message: string; blockedDates: string | null } {
+  const field: ReserveErrorField =
+    error.code === "lift_taken" || error.code === "user_has_reservation" || error.code === "date_out_of_range" || error.code === "invalid_input"
+      ? "dates"
+      : error.code === "user_not_active" || error.code === "user_not_found"
+        ? "userId"
+        : error.code === "lift_unavailable" || error.code === "lift_not_found"
+          ? "liftId"
+          : null;
+  const blockedDates = error.blockedDates && error.blockedDates.length > 0 ? formatDatesLabel(error.blockedDates) : null;
+  return { field, message: error.message, blockedDates };
+}
+
+/** 因為自走車維修中、除役或使用者停用而被取消的一筆預約：被取消的日子從 date 到 endDate；liftLabel 是預約當時的廠區＋車號 */
+export type CancelledReservationItem = { id: number; date: string; endDate: string; userName: string; liftLabel: string };
+
+/**
+ * 連帶取消的預約，給畫面列出受影響的預約：每筆寫出預約人、預約當時的廠區和車號、被取消的是哪幾天（今天起的日子，不是整段的範圍）。
+ * lookups.userName 是預約上沒有名字時用的名字（停用使用者時就是被停用的人）。
+ */
+export function cancelledDaysItems(
+  cancelled: readonly { reservation: { id: number; liftId: number; siteId: number; userName?: string }; days: DateRange }[],
+  lookups: { lifts: readonly Pick<Lift, "id" | "code">[]; sites: readonly Pick<Site, "id" | "name">[]; userName?: string },
+): CancelledReservationItem[] {
+  const codes = new Map(lookups.lifts.map((l) => [l.id, l.code]));
+  const siteNames = new Map(lookups.sites.map((s) => [s.id, s.name]));
+  return cancelled.map(({ reservation: r, days }) => ({
+    id: r.id,
+    date: days.from,
+    endDate: days.to,
+    userName: r.userName ?? lookups.userName ?? "",
+    liftLabel: liftLabel(siteNames.get(r.siteId) ?? "", codes.get(r.liftId) ?? ""),
+  }));
+}

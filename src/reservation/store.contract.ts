@@ -302,6 +302,7 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
           status: "active",
           activeRange: { from: "2026-12-14", to: "2026-12-16" },
           activeDays: 3,
+          endedEarly: false,
           note: "",
           splitFromId: null,
           cancelledAt: null,
@@ -389,6 +390,17 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
           "2026-12-14",
           "2026-12-15",
         ]);
+      });
+
+      it("有日子因提早結束而取消時，預約標示為提早結束過；其他原因取消不算", async () => {
+        const r = await store.reservations.insert(base(lift1, user1, "2026-12-14", "2026-12-17"));
+        await store.reservations.cancelDays(r.id, { from: "2026-12-17", to: "2026-12-17" }, { at, by: { type: "admin", adminId: 3 }, reason: "manager_cancelled" });
+        expect((await store.reservations.findById(r.id))?.endedEarly).toBe(false);
+
+        await store.reservations.cancelDays(r.id, { from: "2026-12-15", to: "2026-12-16" }, { at, by: { type: "user", userId: user1 }, reason: "ended_early" });
+
+        expect(await store.reservations.findById(r.id)).toEqual(expect.objectContaining({ endedEarly: true, activeDays: 1 }));
+        expect((await store.reservations.list({ userId: user1 }))[0].endedEarly).toBe(true);
       });
 
       it("每一天都取消後預約是已取消，記下最後一次取消的時間和操作者；已經取消的日子不會再取消", async () => {
@@ -515,6 +527,7 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
           status: "active",
           activeRange: { from: "2026-12-17", to: "2026-12-18" },
           activeDays: 2,
+          endedEarly: false,
           createdAt: at,
           createdBy: by,
           note: "備註",

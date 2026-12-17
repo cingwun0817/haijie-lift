@@ -525,6 +525,43 @@ describe("管理者處理一段日期", () => {
     expect(await rules.queries.listAuditLog({ action: "reservation.reassigned" })).toHaveLength(1);
   });
 
+  it("改派其中幾天時可以選的車：那幾天都空著的車，包括別的廠區的車；那幾天有任何一天被預約的車不能選", async () => {
+    const ming = await person("王小明");
+    const hua = await person("李小華");
+    const a03 = await lift(north, "3");
+    const a04 = await lift(north, "4");
+    const a06 = await lift(north, "6");
+    const b05 = await lift(south, "5");
+    await reserveFor(systemAdmin, ming, a03, "2026-12-20", undefined, "2026-12-25");
+    // 4 號車只有 12/23 被預約；6 號車只有 12/21 被預約（不在改派的日子裡）
+    await reserveFor(systemAdmin, hua, a04, "2026-12-23");
+    await reserveFor(systemAdmin, hua, a06, "2026-12-21");
+
+    const choices = await rules.queries.availableLiftsForRange({ from: "2026-12-22", to: "2026-12-23" });
+
+    expect(choices.map((c) => `${c.site.name} ${c.lift.code}`)).toEqual(["北廠 6", "南廠 5"]);
+    expect(choices.map((c) => c.lift.id)).not.toContain(a03.id);
+    expect(choices.map((c) => c.lift.id)).toContain(b05.id);
+  });
+
+  it("跨廠區改派其中幾天後，車況表上被改派的那幾天出現在新廠區的車上，其他日子留在原本的車", async () => {
+    const ming = await person("王小明");
+    const a03 = await lift(north, "3");
+    const b05 = await lift(south, "5");
+    const r = await reserveFor(systemAdmin, ming, a03, "2026-12-20", undefined, "2026-12-25");
+    expect((await rules.commands.reassignReservation(systemAdmin, r.id, b05.id, { from: "2026-12-22", to: "2026-12-23" })).ok).toBe(true);
+
+    const board = await rules.queries.board(now, { page: 0 });
+    const held = (liftId: number) =>
+      board.rows.find((row) => row.lift.id === liftId)!.cells.filter((c) => c.reservation?.userId === ming.id).map((c) => c.date);
+    expect(held(a03.id)).toEqual(["2026-12-20", "2026-12-21", "2026-12-24", "2026-12-25"]);
+    expect(held(b05.id)).toEqual(["2026-12-22", "2026-12-23"]);
+    expect(board.rows.find((row) => row.lift.id === b05.id)!.site.name).toBe("南廠");
+    const south05 = await rules.queries.board(now, { siteId: south.id });
+    expect(south05.rows.map((row) => row.lift.code)).toEqual(["5"]);
+    expect(south05.rows[0].cells.filter((c) => c.state === "reserved").map((c) => c.date)).toEqual(["2026-12-22", "2026-12-23"]);
+  });
+
   it("改派開頭幾天：變成兩段，原本那筆留下後面的日子", async () => {
     const ming = await person("王小明");
     const a01 = await lift(north, "A-01");
@@ -568,6 +605,31 @@ describe("管理者處理一段日期", () => {
     });
     expect(await segments(ming)).toEqual([["2026-12-20", "2026-12-25", "A-01", "北廠", { from: "2026-12-20", to: "2026-12-25" }]]);
     expect(await rules.queries.listAuditLog({ action: "reservation.reassigned" })).toEqual([]);
+  });
+
+  it("只有管理者以上能取消或改派其中幾天：角色為使用者的人在平台上、管理者在聊天室裡都不行，預約不變", async () => {
+    const ming = await person("王小明");
+    const boss = await person("陳經理", "manager");
+    const a01 = await lift(north, "A-01");
+    const b01 = await lift(south, "B-01");
+    const r = await reserveFor(systemAdmin, ming, a01, "2026-12-20", undefined, "2026-12-25");
+    const days = { from: "2026-12-22", to: "2026-12-23" };
+
+    for (const ctx of [onPlatform(ming), inChat(boss)]) {
+      expect(await rules.commands.adminCancelReservation(ctx, r.id, days)).toMatchObject({ ok: false, error: { code: "forbidden" } });
+      expect(await rules.commands.reassignReservation(ctx, r.id, b01.id, days)).toMatchObject({ ok: false, error: { code: "forbidden" } });
+    }
+    expect(await segments(ming)).toEqual([["2026-12-20", "2026-12-25", "A-01", "北廠", { from: "2026-12-20", to: "2026-12-25" }]]);
+  });
+
+  it("本月和累計的預約天數不計提早結束釋出的日子", async () => {
+    const ming = await person("王小明");
+    const a01 = await lift(north, "A-01");
+    // 12/14 – 12/18，今天 12/15 提早結束：只算 12/14、12/15
+    const r = await reserveFor(systemAdmin, ming, a01, "2026-12-14", undefined, "2026-12-18");
+    expect((await rules.commands.endReservationEarly(inChat(ming), r.id)).ok).toBe(true);
+
+    expect(await rules.queries.reservationDayCounts(now)).toEqual({ [ming.id]: { thisMonth: 2, total: 2 } });
   });
 
   it("本月和累計的預約天數只算有效的日子", async () => {
@@ -667,6 +729,43 @@ describe("預約管理頁", () => {
 
     expect(ids((await rules.queries.reservationList({ siteId: north.id })).rows)).not.toContain(m1.id);
     expect(ids((await rules.queries.reservationList({ siteId: south.id })).rows)).toContain(m1.id);
+  });
+
+  it("日期範圍篩選列出和範圍有重疊的一段預約，附上有效天數；提早結束的預約標示為提早結束", async () => {
+    const ming = await person("王小明");
+    const hua = await person("李小華");
+    const a01 = await lift(north, "A-01");
+    const a02 = await lift(north, "A-02");
+    // 12/14（一）– 12/18（五）：今天 12/15 提早結束，12/16 起釋出
+    const ended = await reserveFor(systemAdmin, ming, a01, "2026-12-14", undefined, "2026-12-18");
+    expect((await rules.commands.endReservationEarly(inChat(ming), ended.id)).ok).toBe(true);
+    const later = await reserveFor(systemAdmin, hua, a02, "2026-12-17", undefined, "2026-12-22");
+    const outside = await reserveFor(systemAdmin, hua, a02, "2026-12-24", undefined, "2026-12-25");
+
+    const { rows } = await rules.queries.reservationList({ from: "2026-12-18", to: "2026-12-20" });
+
+    expect(ids(rows)).toEqual([ended.id, later.id]);
+    expect(ids(rows)).not.toContain(outside.id);
+    expect(rows.map((r) => [r.reservation.status, r.reservation.endedEarly, r.reservation.activeDays, r.reservation.activeRange])).toEqual([
+      ["active", true, 2, { from: "2026-12-14", to: "2026-12-15" }],
+      ["active", false, 6, { from: "2026-12-17", to: "2026-12-22" }],
+    ]);
+  });
+
+  it("跨廠區改派其中幾天後，被改派的那幾天在新廠區的列表裡，前後的日子留在原本的廠區", async () => {
+    const ming = await person("王小明");
+    const a03 = await lift(north, "3");
+    const b05 = await lift(south, "5");
+    const r = await reserveFor(systemAdmin, ming, a03, "2026-12-20", undefined, "2026-12-25");
+    expect((await rules.commands.reassignReservation(systemAdmin, r.id, b05.id, { from: "2026-12-22", to: "2026-12-23" })).ok).toBe(true);
+
+    const ranges = async (siteId: number) =>
+      (await rules.queries.reservationList({ siteId })).rows.map((row) => [row.site.name, row.lift.code, row.reservation.activeRange]);
+    expect(await ranges(south.id)).toEqual([["南廠", "5", { from: "2026-12-22", to: "2026-12-23" }]]);
+    expect(await ranges(north.id)).toEqual([
+      ["北廠", "3", { from: "2026-12-20", to: "2026-12-21" }],
+      ["北廠", "3", { from: "2026-12-24", to: "2026-12-25" }],
+    ]);
   });
 
   it("格式不對的日期忽略", async () => {

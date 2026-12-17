@@ -5,6 +5,7 @@ import type { CreateLiftInput, UpdateLiftInput } from "@/reservation/rules";
 import type { LiftStatus, RuleError } from "@/reservation/types";
 import { app } from "@/server/app";
 import { adminContext, asString } from "../admin-context";
+import { cancelledDaysItems, type CancelledReservationItem } from "../reservations/reservation-rows";
 
 export type LiftActionResult = { ok: true } | { ok: false; error: RuleError };
 
@@ -40,9 +41,8 @@ export async function moveLiftAction(liftId: number, siteId: number): Promise<Li
   return { ok: true };
 }
 
-/** 因為狀態變更而被取消的一筆預約：畫面列出來，給管理者改派 */
-/** 因為設定狀態而被取消的預約：被取消的日子從 date 到 endDate */
-export type CancelledReservationItem = { id: number; date: string; endDate: string; userName: string };
+/** 因為設定狀態而被取消的預約：畫面列出來，給管理者改派；被取消的日子從 date 到 endDate */
+export type { CancelledReservationItem } from "../reservations/reservation-rows";
 
 export type SetLiftStatusResult =
   | {
@@ -62,7 +62,7 @@ export async function setLiftStatusAction(liftId: number, status: LiftStatus): P
   revalidatePath("/admin", "layout");
   return {
     ok: true,
-    cancelled: result.value.cancelled.map((c) => ({ id: c.reservation.id, date: c.days.from, endDate: c.days.to, userName: c.reservation.userName })),
+    cancelled: cancelledDaysItems(result.value.cancelled, { lifts: await rules.queries.listLifts(), sites: await rules.queries.listSites() }),
     notifyFailed: report.failed,
   };
 }

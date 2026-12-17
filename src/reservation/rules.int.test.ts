@@ -90,10 +90,10 @@ describe("預約規則模組（MariaDB）", () => {
     await rules.commands.activateUser(admin, registered.value.id);
     const ctx: CommandContext = { actor: { type: "user", userId: registered.value.id }, now: admin.now };
 
-    await rules.commands.reserve(ctx, { liftId: lift.value.id, startDate: "2026-12-27", endDate: "2026-12-27" });
+    await rules.commands.reserve(ctx, { liftId: lift.value.id, startDate: "2026-12-26", endDate: "2026-12-26" });
 
     const board = await rules.queries.board(admin.now);
-    expect(board.rows[0].cells.find((c) => c.date === "2026-12-27")?.reservation?.userName).toBe("王小明");
+    expect(board.rows[0].cells.find((c) => c.date === "2026-12-26")?.reservation?.userName).toBe("王小明");
   });
 
   it("同時取消同一筆預約兩次，只有一次成功，只寫一筆操作紀錄；取消後別人能預約那台自走車", async () => {
