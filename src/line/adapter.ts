@@ -1,19 +1,24 @@
-import { formatDateLabel, formatRangeLabel, taipeiDate } from "@/lib/taipei-time";
+import { addDaysToDate, formatMonthDay, formatRangeLabel, taipeiDate } from "@/lib/taipei-time";
+import { datesOf, overlapOf } from "@/reservation/reservation-days";
 import {
   CANCEL_DEADLINE_MESSAGE,
+  cannotEndEarly,
   checkUserReservableDate,
+  checkUserReservableRange,
+  endDateWindow,
   missingProfileField,
   userStartWindow,
   userCanCancel,
+  userCanEndEarly,
   type ReservationRules,
 } from "@/reservation/rules";
-import { isTrade, liftLabel, TRADE_LABEL, TRADES, type LiftDay, type MyReservation, type Notification, type RegistrationDraft, type Site, type Trade, type User } from "@/reservation/types";
+import { isTrade, liftLabel, TRADE_LABEL, TRADES, type DateRange, type LiftDay, type Notification, type Reservation, type RuleError, type RegistrationDraft, type Site, type Trade, type User } from "@/reservation/types";
 import type { LineClient, LineMessage, PostbackAction } from "./client";
 import type { MessageEvent, PostbackEvent, WebhookBody, WebhookEvent } from "./events";
 import { listLiftLabel } from "./flex";
 import { createMemoryRepairDrafts, type RepairDrafts } from "./repair-drafts";
-import { createMemoryReservationNoteDrafts, type ReservationNoteDrafts } from "./reservation-note-drafts";
-import { replies } from "./replies";
+import { createMemoryReservationNoteDrafts, type ReservationBooking, type ReservationNoteDrafts } from "./reservation-note-drafts";
+import { replies, type ManageOp } from "./replies";
 import { verifySignature } from "./signature";
 
 export type LineAdapterDeps = {
@@ -41,6 +46,8 @@ export function menuPostbackData(action: MenuAction): string {
 
 /** 選廠區的按鈕、車況卡片上「預約」按鈕、我的預約卡片上「取消」按鈕、選工種按鈕的 postback data */
 const SITE_ACTION = "site";
+/** 選好開始日後，選結束日的日期選擇器：data 帶開始日（start），選好的結束日在 postback.params.date */
+const RESERVE_END_ACTION = "reserve-end";
 const BOOK_ACTION = "book";
 /** 問「要加備註嗎？」時，「不用備註」按鈕：直接建立預約 */
 const BOOK_WITHOUT_NOTE_ACTION = "book-no-note";
@@ -52,6 +59,13 @@ const BOOK_WITHOUT_NOTE_ACTION = "book-no-note";
 const CANCEL_ACTION = "cancel";
 const CANCEL_CONFIRM_ACTION = "cancel-confirm";
 const CANCEL_KEEP_ACTION = "cancel-keep";
+/**
+ * 已經開始的預約上的「結束」（提早結束）：先問「確定今天結束？」；按「確認」才結束，按「算了」保留。
+ * data 帶預約 id、當時的車（lift）和結束日（date），用法同「取消」。
+ */
+const END_ACTION = "end";
+const END_CONFIRM_ACTION = "end-confirm";
+const END_KEEP_ACTION = "end-keep";
 const TRADE_ACTION = "trade";
 /** 報修：選廠區、選車、不報修了 */
 const REPAIR_SITE_ACTION = "repair-site";
@@ -80,7 +94,7 @@ function textOf(event: MessageEvent): string | null {
 
 type CancelTarget = { id: number; liftId: number; endDate: string; startDate: string };
 
-/** 「取消」（我的預約）或「取消預約」（收據）按鈕；label 是「廠區＋編號」 */
+/** 「取消」（我的預約）或「取消預約」（收據）按鈕；label 是「廠區＋車號」 */
 export function cancelAction(r: CancelTarget, label: string, buttonLabel = "取消"): PostbackAction {
   return {
     type: "postback",
@@ -88,6 +102,16 @@ export function cancelAction(r: CancelTarget, label: string, buttonLabel = "取�
     // date 是結束日：找不到這筆預約時，用來判斷整段是不是已經過了
     data: new URLSearchParams({ action: CANCEL_ACTION, reservation: String(r.id), lift: String(r.liftId), date: r.endDate }).toString(),
     displayText: `${buttonLabel} ${label} · ${formatRangeLabel({ from: r.startDate, to: r.endDate })}`,
+  };
+}
+
+/** 「結束」（提早結束）按鈕；label 是「廠區＋車號」 */
+export function endAction(r: CancelTarget, label: string): PostbackAction {
+  return {
+    type: "postback",
+    label: "結束",
+    data: new URLSearchParams({ action: END_ACTION, reservation: String(r.id), lift: String(r.liftId), date: r.endDate }).toString(),
+    displayText: `結束 ${label} · ${formatRangeLabel({ from: r.startDate, to: r.endDate })}`,
   };
 }
 
@@ -99,6 +123,22 @@ function cancelConfirmAction(r: CancelTarget): PostbackAction {
     displayText: "確認取消",
   };
 }
+
+function endConfirmAction(r: CancelTarget): PostbackAction {
+  return {
+    type: "postback",
+    label: "確認",
+    data: new URLSearchParams({ action: END_CONFIRM_ACTION, reservation: String(r.id), lift: String(r.liftId) }).toString(),
+    displayText: "確認今天結束",
+  };
+}
+
+const END_KEEP: PostbackAction = {
+  type: "postback",
+  label: "算了",
+  data: new URLSearchParams({ action: END_KEEP_ACTION }).toString(),
+  displayText: "算了",
+};
 
 const CANCEL_KEEP: PostbackAction = {
   type: "postback",
@@ -116,13 +156,18 @@ const MY_RESERVATIONS: PostbackAction = {
 };
 
 /** 選好日期後，選廠區的按鈕；按鈕文字由 replies 決定 */
-function siteAction(site: Site, date: string, label: string): PostbackAction {
+function siteAction(site: Site, range: DateRange, label: string): PostbackAction {
   return {
     type: "postback",
     label,
-    data: new URLSearchParams({ action: SITE_ACTION, site: String(site.id), date }).toString(),
-    displayText: `${site.name} · ${formatDateLabel(date)}`,
+    data: new URLSearchParams({ action: SITE_ACTION, site: String(site.id), start: range.from, end: range.to }).toString(),
+    displayText: `${site.name} · ${formatRangeLabel(range)}`,
   };
+}
+
+/** 選結束日的日期選擇器的 data */
+function endPickerData(start: string): string {
+  return new URLSearchParams({ action: RESERVE_END_ACTION, start }).toString();
 }
 
 /** postback data 裡的正整數 id；不正確時回傳 null */
@@ -132,20 +177,26 @@ function idParam(params: URLSearchParams, name: string): number | null {
 }
 
 /** 車況卡片上的「預約」；按鈕文字要在 LIST_BUTTON_LABEL_MAX 字內，label 用列表的短稱呼（listLiftLabel），30 列的 displayText 才不會撐大泡泡 */
-export function bookAction(liftId: number, label: string, date: string): PostbackAction {
+export function bookAction(liftId: number, label: string, range: DateRange): PostbackAction {
   return {
     type: "postback",
     label: "預約",
-    data: new URLSearchParams({ action: BOOK_ACTION, lift: String(liftId), date }).toString(),
-    displayText: `預約 ${label} · ${formatDateLabel(date)}`,
+    data: new URLSearchParams({ action: BOOK_ACTION, lift: String(liftId), start: range.from, end: range.to }).toString(),
+    // 不帶星期：一個廠區 30 台時，每列省下的字數讓整張泡泡留在 LINE 的大小上限內
+    displayText: `預約 ${label} · ${formatMonthDayRange(range)}`,
   };
 }
 
-function bookWithoutNoteAction(liftId: number, date: string): PostbackAction {
+/** 一段日期的月日，例如「12/14–12/16」；只有一天時是「12/14」 */
+function formatMonthDayRange(range: DateRange): string {
+  return range.from === range.to ? formatMonthDay(range.from) : `${formatMonthDay(range.from)}–${formatMonthDay(range.to)}`;
+}
+
+function bookWithoutNoteAction({ liftId, startDate, endDate }: ReservationBooking): PostbackAction {
   return {
     type: "postback",
     label: "不用備註，直接預約",
-    data: new URLSearchParams({ action: BOOK_WITHOUT_NOTE_ACTION, lift: String(liftId), date }).toString(),
+    data: new URLSearchParams({ action: BOOK_WITHOUT_NOTE_ACTION, lift: String(liftId), start: startDate, end: endDate }).toString(),
     displayText: "不用備註",
   };
 }
@@ -360,6 +411,24 @@ export function createLineAdapter({
       : [];
   }
 
+  /**
+   * 這段日期不能預約時的回覆：開始日不在可以選的範圍（例如隔天才按舊的日期選擇器）時重新給日期選擇器；
+   * 結束日不對時重新給選結束日的日期選擇器；自己在這段日期裡已經有預約時，回覆卡住的日期。可以時回傳 null。
+   */
+  async function checkRange(user: User, range: DateRange): Promise<LineMessage[] | null> {
+    const badStart = checkDate(range.from);
+    if (badStart) return badStart;
+    const badRange = checkUserReservableRange(now(), range);
+    if (badRange) {
+      return [replies.endDateOutOfRange(badRange.message, endDateWindow(range.from), endPickerData(range.from))];
+    }
+    const held = (await rules.queries.myReservations(user.id, now())).flatMap((item) => {
+      const overlap = item.reservation.activeRange && overlapOf(item.reservation.activeRange, range);
+      return overlap ? [{ item, dates: datesOf(overlap) }] : [];
+    });
+    return held.length === 0 ? null : [replies.alreadyReservedInRange(held)];
+  }
+
   /** 選的日期不能預約時（例如隔天才按舊的日期選擇器）：說明原因，再給一個新的日期選擇器 */
   function checkDate(date: string): LineMessage[] | null {
     const at = now();
@@ -376,38 +445,51 @@ export function createLineAdapter({
     if (!date) return [replies.pickDate(userStartWindow(now()), menuPostbackData(MENU_ACTIONS.reserve))];
     const bad = checkDate(date);
     if (bad) return bad;
+    return [replies.pickEndDate(date, endDateWindow(date), endPickerData(date))];
+  }
+
+  /**
+   * 選好結束日：確認這段日期可以預約、自己在這段日期裡沒有別的預約，再請他選廠區；
+   * 每個廠區附上整段都可以預約的台數。
+   */
+  async function onReserveEnd(user: User, params: URLSearchParams, end: string | undefined): Promise<LineMessage[]> {
+    const range = { from: params.get("start") ?? "", to: end ?? "" };
+    const bad = await checkRange(user, range);
+    if (bad) return bad;
     // 只列出有未除役自走車的廠區
-    const groups = groupBySite(await rules.queries.dayStatus(date));
+    const [groups, available] = await Promise.all([
+      rules.queries.dayStatus(range.from).then(groupBySite),
+      rules.queries.availableLiftsForRange(range),
+    ]);
     if (groups.length === 0) return [replies.noLifts()];
     return [
       replies.pickSite(
-        date,
-        groups.map(({ site, days }) => ({ site, free: days.filter((d) => d.state === "available").length })),
-        (site, label) => siteAction(site, date, label),
+        range,
+        groups.map(({ site }) => ({ site, free: available.filter((a) => a.site.id === site.id).length })),
+        (site, label) => siteAction(site, range, label),
       ),
     ];
   }
 
-  /** 選好廠區：回覆那天這個廠區每台未除役自走車的車況卡片 */
+  /** 按鈕 data 上的一段日期：start、end；舊按鈕只有 date（一天） */
+  function rangeParam(params: URLSearchParams): DateRange {
+    const from = params.get("start") ?? params.get("date") ?? "";
+    return { from, to: params.get("end") ?? from };
+  }
+
+  /** 選好廠區：回覆選車卡片，只列這個廠區這段日期整段都可以預約的車 */
   async function onPickSite(user: User, params: URLSearchParams): Promise<LineMessage[]> {
-    const date = params.get("date") ?? "";
-    const bad = checkDate(date);
+    const range = rangeParam(params);
+    const bad = await checkRange(user, range);
     if (bad) return bad;
     const siteId = idParam(params, "site");
-    const [days, openRepairs] = await Promise.all([
-      siteId === null ? Promise.resolve([]) : rules.queries.dayStatus(date, { siteId }),
-      rules.queries.openRepairCounts(),
+    const [days, lifts] = await Promise.all([
+      siteId === null ? Promise.resolve([]) : rules.queries.dayStatus(range.from, { siteId }),
+      siteId === null ? Promise.resolve([]) : rules.queries.availableLiftsForRange(range, { siteId }),
     ]);
     if (days.length === 0) return [replies.noLiftsAtSite()];
-    return [
-      replies.dayCards(
-        date,
-        days,
-        user.id,
-        (day) => bookAction(day.lift.id, listLiftLabel(day.site.name, day.lift.code), date),
-        openRepairs,
-      ),
-    ];
+    if (lifts.length === 0) return [replies.noLiftsForRange(days[0].site, range)];
+    return [replies.liftCards(range, lifts, (l) => bookAction(l.lift.id, listLiftLabel(l.site.name, l.lift.code), range))];
   }
 
   /** 以這位使用者為操作者、現在時間的指令情境 */
@@ -415,36 +497,36 @@ export function createLineAdapter({
     return { actor: { type: "user" as const, userId: user.id }, channel: "chat" as const, now: now() };
   }
 
-  /** 按下「預約」：先確認現在還能預約，再問「要加備註嗎？」；回覆備註或按「不用備註」後才建立預約 */
+  /** 按下「預約」：先確認現在還能預約這段日期，再問「要加備註嗎？」；回覆備註或按「不用備註」後才建立預約 */
   async function onBook(user: User, lineUserId: string, params: URLSearchParams): Promise<LineMessage[]> {
     const liftId = idParam(params, "lift");
-    const date = params.get("date") ?? "";
+    const range = rangeParam(params);
     if (liftId === null) return [replies.reserveFailed("找不到這台自走車")];
-    const blocked = await rules.queries.checkReserve(asUser(user), { liftId, startDate: date, endDate: date });
+    const blocked = await rules.queries.checkReserve(asUser(user), { liftId, startDate: range.from, endDate: range.to });
     if (blocked) return [replies.reserveFailed(blocked.message)];
     const lift = await rules.queries.findLift(liftId);
     if (!lift) return [replies.reserveFailed("找不到這台自走車")];
     const site = await rules.queries.findSite(lift.siteId);
-    noteDrafts.set(lineUserId, { liftId, date }, now());
-    return [replies.askReservationNote(date, liftLabel(site?.name ?? "", lift.code), bookWithoutNoteAction(liftId, date))];
+    const booking = { liftId, startDate: range.from, endDate: range.to };
+    noteDrafts.set(lineUserId, booking, now());
+    return [replies.askReservationNote(range, liftLabel(site?.name ?? "", lift.code), bookWithoutNoteAction(booking))];
   }
 
   /** 按「不用備註」：直接建立沒有備註的預約 */
   async function onBookWithoutNote(user: User, params: URLSearchParams): Promise<LineMessage[]> {
     const liftId = idParam(params, "lift");
     if (liftId === null) return [replies.reserveFailed("找不到這台自走車")];
-    // 聊天室目前一次預約一天（選一段日期的流程見 #73）
-    const date = params.get("date") ?? "";
-    return reservedReply(await rules.commands.reserve(asUser(user), { liftId, startDate: date, endDate: date }));
+    const range = rangeParam(params);
+    return reservedReply(await rules.commands.reserve(asUser(user), { liftId, startDate: range.from, endDate: range.to }));
   }
 
   /** 收到備註：建立預約並回覆確認；備註不合格時請他重新輸入 */
   async function onReservationNote(user: User, lineUserId: string, text: string | null): Promise<LineMessage[]> {
     const draft = noteDrafts.get(lineUserId, now());
     if (!draft) return [replies.useMenu()];
-    const skip = bookWithoutNoteAction(draft.liftId, draft.date);
+    const skip = bookWithoutNoteAction(draft);
     if (text === null || !text.trim()) return [replies.reservationNoteRequired(skip)];
-    const result = await rules.commands.reserve(asUser(user), { liftId: draft.liftId, startDate: draft.date, endDate: draft.date, note: text });
+    const result = await rules.commands.reserve(asUser(user), { liftId: draft.liftId, startDate: draft.startDate, endDate: draft.endDate, note: text });
     if (!result.ok && result.error.code === "invalid_input") return [replies.reservationNoteInvalid(result.error.message, skip)];
     noteDrafts.delete(lineUserId);
     return reservedReply(result);
@@ -454,73 +536,129 @@ export function createLineAdapter({
   async function reservedReply(result: Awaited<ReturnType<ReservationRules["commands"]["reserve"]>>): Promise<LineMessage[]> {
     if (!result.ok) return [replies.reserveFailed(result.error.message)];
     const r = result.value;
-    const [lift, site] = await Promise.all([rules.queries.findLift(r.liftId), rules.queries.findSite(r.siteId)]);
-    if (!lift || !site) return [];
-    // 還在取消期限內（預約日前一天以前）才附「取消預約」；預約當天的收據不附
-    const cancel = userCanCancel(now(), r) ? cancelAction(r, liftLabel(site.name, lift.code), "取消預約") : undefined;
-    return [replies.reserved(r.startDate, lift, site, r.note, MY_RESERVATIONS, cancel)];
+    const current = await liftAndSite(r);
+    if (!current) return [];
+    const { lift, site } = current;
+    return [replies.reserved(r, lift, site, MY_RESERVATIONS, manageAction(r, liftLabel(site.name, lift.code), "取消預約"))];
+  }
+
+  /**
+   * 收據和我的預約上的按鈕：還在取消期限內（開始日前一天以前）附「取消」；已經開始、今天不是最後一天附「結束」；
+   * 都不是時（例如最後一天）不附。
+   */
+  function manageAction(r: Reservation, label: string, cancelLabel = "取消"): PostbackAction | undefined {
+    if (userCanCancel(now(), r)) return cancelAction(r, label, cancelLabel);
+    if (userCanEndEarly(now(), r)) return endAction(r, label);
+    return undefined;
   }
 
   async function onMyReservations(user: User): Promise<LineMessage[]> {
     const items = await rules.queries.myReservations(user.id, now());
     if (items.length === 0) return [replies.noReservations()];
-    return replies.myReservations(items, (item) => cancelAction(item.reservation, liftLabel(item.site.name, item.lift.code)));
+    return replies.myReservations(items, (item) => manageAction(item.reservation, liftLabel(item.site.name, item.lift.code)));
   }
 
-  /** 這位使用者「我的預約」裡的這一筆；不在裡面（已取消、已過期、不是他的）時是 undefined */
+  /** 這位使用者「我的預約」裡的這一筆；不在裡面（已取消、已結束、不是他的）時是 undefined */
   async function findMine(user: User, reservationId: number | null) {
     const items = reservationId === null ? [] : await rules.queries.myReservations(user.id, now());
     return items.find((i) => i.reservation.id === reservationId);
   }
 
-  /** 按鈕上記的車（lift）和預約現在的車不同：這筆預約已被改派，舊按鈕不能取消它 */
-  function reassignedSince(item: MyReservation, params: URLSearchParams): LineMessage[] | null {
+  /** 預約現在的車和預約當時的廠區；找不到任何一個時是 null */
+  async function liftAndSite(r: Pick<Reservation, "liftId" | "siteId">) {
+    const [lift, site] = await Promise.all([rules.queries.findLift(r.liftId), rules.queries.findSite(r.siteId)]);
+    return lift && site ? { lift, site } : null;
+  }
+
+  /**
+   * 舊收據或舊卡片上的按鈕：那筆預約已取消、已被改派到別台車、已提早結束或已經結束時，回覆原因；還能操作時是 null。
+   * 按鈕上記的車（lift）和預約現在的車不同，就是被改派了。
+   */
+  async function staleButton(user: User, params: URLSearchParams, op: ManageOp): Promise<LineMessage[] | null> {
+    const reservationId = idParam(params, "reservation");
+    const found = reservationId === null ? null : await rules.queries.userReservation(user.id, reservationId);
+    if (!found) return [replies.manageFailed(op, "找不到這筆預約")];
+    const { reservation, days } = found;
+    // 先看是不是已取消：改派之後才被取消的，說明已取消比說明改派有用
+    if (!reservation.activeRange) return [replies.reservationCancelled(reservation, days)];
     const liftId = idParam(params, "lift");
-    if (liftId === null || liftId === item.reservation.liftId) return null;
-    return [replies.cancelReassigned(item.reservation.startDate, item.lift, item.site)];
+    if (liftId !== null && liftId !== reservation.liftId) {
+      const current = await liftAndSite(reservation);
+      return [replies.reassignedSince(op, reservation, current?.lift ?? null, current?.site ?? null)];
+    }
+    const today = taipeiDate(now());
+    if (days.some((d) => d.cancelReason === "ended_early")) return [replies.reservationEndedEarly(reservation.activeRange.to, today)];
+    if (reservation.activeRange.to < today) return [replies.reservationEnded(reservation)];
+    return null;
+  }
+
+  /** 指令失敗：在比對和實際操作之間被改派時，說明改派到哪台；其他情況回覆規則模組給的原因 */
+  async function failedReply(user: User, params: URLSearchParams, error: RuleError, op: ManageOp): Promise<LineMessage[]> {
+    if (error.code === "reservation_reassigned") {
+      const stale = await staleButton(user, params, op);
+      if (stale) return stale;
+    }
+    return [replies.manageFailed(op, error.message)];
   }
 
   /**
    * 按下「取消」（我的預約）或「取消預約」（收據）：先問「確定取消？」。
-   * 已經過期、已經取消、已被改派或已過取消期限時，直接說明原因，不問確認。
+   * 已取消、已被改派、已提早結束、已經結束或已過取消期限時，直接說明原因，不問確認。
    */
   async function onCancelAsk(user: User, params: URLSearchParams): Promise<LineMessage[]> {
+    const stale = await staleButton(user, params, "cancel");
+    if (stale) return stale;
     const item = await findMine(user, idParam(params, "reservation"));
-    if (!item) {
-      const date = params.get("date");
-      if (date && date < taipeiDate(now())) return [replies.cancelFailed("這筆預約的日期已經過了")];
-      return [replies.cancelFailed("找不到這筆預約，可能已經取消了")];
-    }
-    const reassigned = reassignedSince(item, params);
-    if (reassigned) return reassigned;
+    if (!item) return [replies.cancelFailed("找不到這筆預約")];
     if (!item.cancellable) return [replies.cancelFailed(CANCEL_DEADLINE_MESSAGE)];
     return [replies.confirmCancel(item, cancelConfirmAction(item.reservation), CANCEL_KEEP)];
   }
 
   /**
-   * 按下「確認」：真的取消；問確認之後才被改派的，同樣不取消。
+   * 按下「確認」：真的整段取消；問確認之後才被改派的，同樣不取消。
    * 按鈕上的車交給規則模組在鎖住預約後再比對一次，管理者在這段期間改派的也不會被取消。
    */
   async function onCancel(user: User, params: URLSearchParams): Promise<LineMessage[]> {
     const reservationId = idParam(params, "reservation");
     if (reservationId === null) return [replies.cancelFailed("找不到這筆預約")];
-    const item = await findMine(user, reservationId);
-    const reassigned = item ? reassignedSince(item, params) : null;
-    if (reassigned) return reassigned;
+    const stale = await staleButton(user, params, "cancel");
+    if (stale) return stale;
     const liftId = idParam(params, "lift");
     const result = await rules.commands.cancelReservation(asUser(user), reservationId, liftId ?? undefined);
-    if (!result.ok) {
-      if (result.error.code === "reservation_reassigned") {
-        const moved = await findMine(user, reservationId);
-        if (moved) return [replies.cancelReassigned(moved.reservation.startDate, moved.lift, moved.site)];
-      }
-      return [replies.cancelFailed(result.error.message)];
-    }
-    const [lift, site] = await Promise.all([
-      rules.queries.findLift(result.value.liftId),
-      rules.queries.findSite(result.value.siteId),
-    ]);
-    return lift && site ? [replies.cancelled(result.value, lift, site)] : [];
+    if (!result.ok) return failedReply(user, params, result.error, "cancel");
+    const current = await liftAndSite(result.value);
+    return current ? [replies.cancelled(result.value, current.lift, current.site)] : [];
+  }
+
+  /**
+   * 按下「結束」（提早結束）：先問「確定今天結束？」。
+   * 已取消、已被改派、已提早結束、已經結束、還沒開始或今天已經是最後一天時，直接說明原因，不問確認。
+   */
+  async function onEndAsk(user: User, params: URLSearchParams): Promise<LineMessage[]> {
+    const stale = await staleButton(user, params, "end");
+    if (stale) return stale;
+    const item = await findMine(user, idParam(params, "reservation"));
+    if (!item) return [replies.manageFailed("end", "找不到這筆預約")];
+    const cannot = cannotEndEarly(now(), item.reservation);
+    if (cannot) return [replies.manageFailed("end", cannot.message)];
+    return [replies.confirmEndEarly(item, taipeiDate(now()), endConfirmAction(item.reservation), END_KEEP)];
+  }
+
+  /** 按下「確認」：今天照算，明天起的日子釋出；問確認之後才被改派的不結束（規則模組鎖住預約後再比對一次車子） */
+  async function onEnd(user: User, params: URLSearchParams): Promise<LineMessage[]> {
+    const reservationId = idParam(params, "reservation");
+    if (reservationId === null) return [replies.manageFailed("end", "找不到這筆預約")];
+    const stale = await staleButton(user, params, "end");
+    if (stale) return stale;
+    const before = await findMine(user, reservationId);
+    const liftId = idParam(params, "lift");
+    const result = await rules.commands.endReservationEarly(asUser(user), reservationId, liftId ?? undefined);
+    if (!result.ok) return failedReply(user, params, result.error, "end");
+    const today = taipeiDate(now());
+    // 釋出的是明天到原本最後一個有效的日子；endDate 是這筆預約原本的結束日，不會因提早結束而改變
+    const lastDay = before?.reservation.activeRange?.to ?? result.value.endDate;
+    const current = await liftAndSite(result.value);
+    return current ? [replies.endedEarly(today, { from: addDaysToDate(today, 1), to: lastDay }, current.lift, current.site)] : [];
   }
 
   async function onPostback(event: PostbackEvent, lineUserId: string, user: User | null): Promise<LineMessage[]> {
@@ -548,6 +686,8 @@ export function createLineAdapter({
     switch (action) {
       case MENU_ACTIONS.reserve:
         return onReserve(event.postback.params?.date);
+      case RESERVE_END_ACTION:
+        return onReserveEnd(user, params, event.postback.params?.date);
       case SITE_ACTION:
         return onPickSite(user, params);
       case BOOK_ACTION:
@@ -562,6 +702,12 @@ export function createLineAdapter({
         return onCancel(user, params);
       case CANCEL_KEEP_ACTION:
         return [replies.cancelKept()];
+      case END_ACTION:
+        return onEndAsk(user, params);
+      case END_CONFIRM_ACTION:
+        return onEnd(user, params);
+      case END_KEEP_ACTION:
+        return [replies.endKept()];
       case MENU_ACTIONS.repair:
         return onRepair();
       case REPAIR_SITE_ACTION:

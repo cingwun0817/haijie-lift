@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { RESERVATION_NOTE_MAX_LENGTH, SITE_NAME_MAX_LENGTH, type Lift, type LiftDay, type MyReservation, type ReservationView, type Site } from "@/reservation/types";
+import {
+  RESERVATION_NOTE_MAX_LENGTH,
+  SITE_NAME_MAX_LENGTH,
+  type Lift,
+  type LiftDay,
+  type MyReservation,
+  type RangeAvailableLift,
+  type ReservationView,
+  type Site,
+} from "@/reservation/types";
 import type { FlexBox, FlexBubble, FlexButton, FlexMessage, FlexText, LineMessage, PostbackAction } from "./client";
 import { bookAction, cancelAction, repairLiftAction } from "./adapter";
 import { COLOR, jsonBytes, LINE_LIMITS, LIST_BUTTON_LABEL_MAX, listLiftLabel } from "./flex";
@@ -48,12 +57,12 @@ const day = (l: Lift, state: LiftDay["state"] = "available", r: ReservationView 
   reservation: r,
 });
 
-const book = (d: LiftDay): PostbackAction => ({
-  type: "postback",
-  label: "預約",
-  data: `action=book&lift=${d.lift.id}&date=${DATE}`,
-  displayText: `預約 ${d.site.name} ${d.lift.code} · 12/14（一）`,
-});
+/** 選車卡片上的一台：整段都可以預約，openRepairs 是待處理報修的件數 */
+const avail = (l: Lift, openRepairs = 0, s = site()): RangeAvailableLift => ({ lift: l, site: s, openRepairs });
+
+const RANGE = { from: DATE, to: "2026-12-16" };
+/** 最長的一段（14 天） */
+const LONGEST_RANGE = { from: DATE, to: "2026-12-27" };
 
 const action = (label: string, data = "action=x"): PostbackAction => ({ type: "postback", label, data, displayText: label });
 
@@ -79,62 +88,36 @@ function buttons(node: unknown): FlexButton[] {
 /** 車況卡片、報修選車的每一列 */
 const rowsOf = (message: LineMessage) => (bubbleOf(message).body?.contents ?? []) as FlexBox[];
 
-describe("車況卡片（Flex）", () => {
-  it("一張泡泡列出該廠區全部的車；四種狀態的顏色和按鈕：可預約綠＋預約、已被預約灰、維修中紅、已有人報修黃＋預約", () => {
-    const days = [
-      day(lift(1, "A-01")),
-      day(lift(2, "A-02"), "reserved", reservation(1, 2, 99, "李小華")),
-      day(lift(3, "A-03"), "maintenance"),
-      day(lift(4, "A-04")),
-    ];
+describe("選車卡片（Flex）", () => {
+  it("一張泡泡列出整段都可以預約的車，各附「預約」；可預約綠、已有人報修黃；標題寫出日期範圍和天數", () => {
+    const lifts = [avail(lift(1, "A-01")), avail(lift(2, "A-02"), 1)];
 
-    const message = replies.dayCards(DATE, days, 7, book, { 4: 1 });
+    const message = replies.liftCards(RANGE, lifts, (l) => bookAction(l.lift.id, listLiftLabel(l.site.name, l.lift.code), RANGE));
 
     expect(message.contents.type).toBe("bubble");
     const rows = rowsOf(message);
-    expect(rows).toHaveLength(4);
-    const status = rows.map((r) => texts(r)[2]);
-    expect(status.map((t) => [t.text, t.color])).toEqual([
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => [texts(r)[2].text, texts(r)[2].color])).toEqual([
       ["可預約", COLOR.ok],
-      ["已被 李小華 預約", COLOR.taken],
-      ["維修中", COLOR.danger],
       ["已有人報修", COLOR.warn],
     ]);
-    expect(rows.map((r) => buttons(r).map((b) => b.action.label))).toEqual([["預約"], [], [], ["預約"]]);
+    expect(rows.map((r) => buttons(r).map((b) => b.action.label))).toEqual([["預約"], ["預約"]]);
     expect(texts(rows[0]).map((t) => t.text).slice(0, 2)).toEqual(["北廠 A-01", "1 號車"]);
     expect(texts(message.contents).map((t) => t.text)).toEqual(
-      expect.arrayContaining(["12/14（一）", "北廠 自走車車況", "共 4 台，2 台可預約"]),
+      expect.arrayContaining(["12/14（一）–12/16（三），共 3 天", "北廠 可以預約的自走車", "整段都可以預約：2 台"]),
     );
-    expect(message.altText).toBe("12/14（一）北廠的自走車車況：2 台可預約");
-  });
-
-  it("自己預約的車標示「你已預約這台」；已被預約又有人報修的車另外用黃色小字標出報修", () => {
-    const days = [
-      day(lift(1, "A-01"), "reserved", reservation(1, 1, 7, "王小明")),
-      day(lift(2, "A-02"), "reserved", reservation(2, 2, 99, "李小華")),
-    ];
-
-    const rows = rowsOf(replies.dayCards(DATE, days, 7, book, { 2: 1 }));
-
-    expect(texts(rows[0]).map((t) => t.text)).toContain("你已預約這台");
-    expect(texts(rows[1]).map((t) => [t.text, t.color])).toEqual(
-      expect.arrayContaining([
-        ["已被 李小華 預約", COLOR.taken],
-        ["已有人報修", COLOR.warn],
-      ]),
-    );
-    expect(buttons(rows[1])).toEqual([]);
+    expect(message.altText).toBe("12/14（一）–12/16（三），共 3 天 北廠可以預約的自走車：2 台");
   });
 
   it.each([
     ["中文（3 bytes）", "北"],
     ["表情符號（4 bytes）", "🚧"],
   ])(
-    "最壞情況：30 台全部可預約又都有人報修、所有欄位都是最長值（%s），仍是一張泡泡，大小留一成餘量在 30 KB 內",
+    "最壞情況：30 台全部可以預約又都有人報修、所有欄位都是最長值（%s），仍是一張泡泡，大小留一成餘量在 30 KB 內",
     (_, ch) => {
-      const message = replies.dayCards(DATE, worstCaseDays(ch), 7, (d) =>
-        bookAction(d.lift.id, listLiftLabel(d.site.name, d.lift.code), DATE),
-        Object.fromEntries(worstCaseDays(ch).map((d) => [d.lift.id, 1])),
+      const lifts = worstCaseDays(ch).map((d) => avail(d.lift, 1, d.site));
+      const message = replies.liftCards(LONGEST_RANGE, lifts, (l) =>
+        bookAction(l.lift.id, listLiftLabel(l.site.name, l.lift.code), LONGEST_RANGE),
       );
 
       expect(message.contents.type).toBe("bubble");
@@ -147,27 +130,29 @@ describe("車況卡片（Flex）", () => {
 
   it("前段相同、只有結尾不同的長編號和廠區名，截斷後在卡片和預約按鈕上仍能區分", () => {
     const longSite = site("第一工區北棟地下二樓停車場", 1);
-    const days = [
-      day(lift(1, "JLG-1930ES-A-001"), "available", null, longSite),
-      day(lift(2, "JLG-1930ES-A-002"), "available", null, longSite),
-      day(lift(3, "JLG-1930ES-B-001"), "available", null, longSite),
+    const lifts = [
+      avail(lift(1, "JLG-1930ES-A-001"), 0, longSite),
+      avail(lift(2, "JLG-1930ES-A-002"), 0, longSite),
+      avail(lift(3, "JLG-1930ES-B-001"), 0, longSite),
     ];
 
-    const message = replies.dayCards(DATE, days, 7, (x) => bookAction(x.lift.id, listLiftLabel(x.site.name, x.lift.code), DATE));
+    const message = replies.liftCards(RANGE, lifts, (x) => bookAction(x.lift.id, listLiftLabel(x.site.name, x.lift.code), RANGE));
 
     const titles = rowsOf(message).map((r) => texts(r)[0].text);
     expect(titles).toEqual(["第一工區…二樓停車場 JLG-193…S-A-001", "第一工區…二樓停車場 JLG-193…S-A-002", "第一工區…二樓停車場 JLG-193…S-B-001"]);
     const shown = buttons(message.contents).map((b) => (b.action as PostbackAction).displayText);
     expect(new Set(shown).size).toBe(3);
-    expect(shown[1]).toBe("預約 第一工區…二樓停車場 JLG-193…S-A-002 · 12/14（一）");
+    expect(shown[1]).toBe("預約 第一工區…二樓停車場 JLG-193…S-A-002 · 12/14–12/16");
     // 兩個不同的廠區名，前段相同時也能區分
     expect(listLiftLabel("第一工區北棟地下一樓停車場", "A-01")).toBe("第一工區…一樓停車場 A-01");
   });
 
-  it("列表上的「廠區＋編號」和按鈕的 displayText 用截短的稱呼，太長時從中間加「…」", () => {
+  it("列表上的「廠區＋編號」和按鈕的 displayText 用截短的稱呼，太長時從中間加「…」；按鈕帶開始日和結束日", () => {
     const [d] = worstCaseDays("北");
 
-    const message = replies.dayCards(DATE, [d], 7, (x) => bookAction(x.lift.id, listLiftLabel(x.site.name, x.lift.code), DATE));
+    const message = replies.liftCards(RANGE, [avail(d.lift, 0, d.site)], (x) =>
+      bookAction(x.lift.id, listLiftLabel(x.site.name, x.lift.code), RANGE),
+    );
 
     // 從中間截斷：廠區 10 字、編號 15 字，保留開頭和結尾
     const short = `${"北".repeat(4)}…${"北".repeat(5)} ${"北".repeat(7)}…${"北".repeat(5)}00`;
@@ -175,8 +160,8 @@ describe("車況卡片（Flex）", () => {
     expect(buttons(message.contents)[0].action).toEqual({
       type: "postback",
       label: "預約",
-      data: `action=book&lift=${d.lift.id}&date=${DATE}`,
-      displayText: `預約 ${short} · 12/14（一）`,
+      data: `action=book&lift=${d.lift.id}&start=2026-12-14&end=2026-12-16`,
+      displayText: `預約 ${short} · 12/14–12/16`,
     });
   });
 });
@@ -215,7 +200,7 @@ describe("快速回覆", () => {
       { site: site("南廠", 3), free: 0 },
     ];
 
-    const message = replies.pickSite(DATE, sites, (s, label) => action(label, `action=site&site=${s.id}`));
+    const message = replies.pickSite(RANGE, sites, (s, label) => action(label, `action=site&site=${s.id}`));
 
     expect(message.type).toBe("text");
     const labels = message.quickReply!.items.map((i) => i.action.label);
@@ -226,7 +211,7 @@ describe("快速回覆", () => {
   it("廠區超過 13 個時改用一張附按鈕的 Flex 卡片，每個廠區都列出", () => {
     const sites = Array.from({ length: 14 }, (_, i) => ({ site: site(`廠區${i + 1}`, i + 1), free: 1 }));
 
-    const message = replies.pickSite(DATE, sites, (s, label) => action(label, `action=site&site=${s.id}`));
+    const message = replies.pickSite(RANGE, sites, (s, label) => action(label, `action=site&site=${s.id}`));
 
     expect(message.type).toBe("flex");
     expect(message.quickReply).toBeUndefined();
@@ -234,7 +219,7 @@ describe("快速回覆", () => {
   });
 
   it.each([
-    ["預約選廠區", (sites: { site: Site; free: number }[]) => replies.pickSite(DATE, sites, (s, label) => action(label)), "（30 台可預約）"],
+    ["預約選廠區", (sites: { site: Site; free: number }[]) => replies.pickSite(RANGE, sites, (s, label) => action(label)), "（30 台可預約）"],
     [
       "報修選廠區",
       (sites: { site: Site; free: number }[]) =>
@@ -268,7 +253,7 @@ describe("快速回覆", () => {
     ]);
 
     const skip = action("不用備註，直接預約");
-    expect(replies.askReservationNote(DATE, "北廠 A-01", skip).quickReply!.items[0].action).toEqual(skip);
+    expect(replies.askReservationNote(RANGE, "北廠 A-01", skip).quickReply!.items[0].action).toEqual(skip);
     expect(replies.reservationNoteRequired(skip).quickReply!.items[0].action).toEqual(skip);
     expect(replies.reservationNoteInvalid("備註最多 200 個字", skip).quickReply!.items[0].action).toEqual(skip);
 
@@ -286,7 +271,7 @@ describe("收據（Flex）", () => {
   it("預約收據列出日期、廠區、自走車、備註，附「我的預約」按鈕", () => {
     const my = action("我的預約", "action=my-reservations");
 
-    const message = replies.reserved(DATE, lift(1, "A-01", "一號車"), site(), "早上 7 點到場", my);
+    const message = replies.reserved({ ...reservation(1, 1, 7, "王小明"), note: "早上 7 點到場" }, lift(1, "A-01", "一號車"), site(), my);
 
     expect(message.altText).toBe("預約成功：12/14（一） 北廠 A-01");
     expect(texts(message.contents).map((t) => t.text)).toEqual([
@@ -307,8 +292,8 @@ describe("收據（Flex）", () => {
     const my = action("我的預約", "action=my-reservations");
     const cancel = action("取消預約", "action=cancel&reservation=1&lift=1&date=2026-12-14");
 
-    const withCancel = bubbleOf(replies.reserved(DATE, lift(1, "A-01"), site(), "", my, cancel));
-    const without = bubbleOf(replies.reserved(DATE, lift(1, "A-01"), site(), "", my));
+    const withCancel = bubbleOf(replies.reserved(reservation(1, 1, 7, "王小明"), lift(1, "A-01"), site(), my, cancel));
+    const without = bubbleOf(replies.reserved(reservation(1, 1, 7, "王小明"), lift(1, "A-01"), site(), my));
 
     expect(withCancel.footer).toEqual(expect.objectContaining({ layout: "vertical" }));
     expect(withCancel.footer!.contents.map((c) => (c as FlexButton).action)).toEqual([my, cancel]);
@@ -323,12 +308,13 @@ describe("收據（Flex）", () => {
     const longSite = { ...site(ch.repeat(SITE_NAME_MAX_LENGTH)), id: 999_999 };
     const l = { ...lift(999_999_999, ch.repeat(64), ch.repeat(255)), siteId: longSite.id };
     const cancel = cancelAction(
-      { id: 999_999_999, liftId: l.id, startDate: DATE , endDate: DATE },
+      { id: 999_999_999, liftId: l.id, startDate: DATE, endDate: LONGEST_RANGE.to },
       `${longSite.name} ${l.code}`,
       "取消預約",
     );
 
-    const message = replies.reserved(DATE, l, longSite, ch.repeat(RESERVATION_NOTE_MAX_LENGTH), action("我的預約", "action=my-reservations"), cancel);
+    const longest = { ...reservation(999_999_999, l.id, 7, "王小明"), endDate: LONGEST_RANGE.to, activeRange: LONGEST_RANGE, note: ch.repeat(RESERVATION_NOTE_MAX_LENGTH) };
+    const message = replies.reserved(longest, l, longSite, action("我的預約", "action=my-reservations"), cancel);
 
     expect(buttons(message.contents).map((b) => b.action.label)).toEqual(["我的預約", "取消預約"]);
     expect(jsonBytes(message.contents)).toBeLessThanOrEqual(LINE_LIMITS.bubbleBytes);
@@ -336,7 +322,7 @@ describe("收據（Flex）", () => {
   });
 
   it("沒有備註的預約收據不列備註", () => {
-    const message = replies.reserved(DATE, lift(1, "A-01"), site(), "", action("我的預約"));
+    const message = replies.reserved(reservation(1, 1, 7, "王小明"), lift(1, "A-01"), site(), action("我的預約"));
 
     expect(texts(message.contents).map((t) => t.text)).not.toContain("備註");
   });
@@ -359,7 +345,7 @@ describe("我的預約（Flex 輪播）與取消確認", () => {
     cancellable,
     endableEarly: false,
   });
-  const cancel = (i: MyReservation) => action("取消", `action=cancel&reservation=${i.reservation.id}`);
+  const cancel = (i: MyReservation) => (i.cancellable ? action("取消", `action=cancel&reservation=${i.reservation.id}`) : undefined);
 
   it("一筆一張；可取消的附「取消」按鈕，當天的不附", () => {
     const [message] = replies.myReservations([item(1), item(2, false)], cancel);
@@ -398,7 +384,7 @@ describe("推播（Flex 通知卡）", () => {
   it("改派寫出「原車號 → 新車號」", () => {
     const message = replies.reassigned({ from: DATE, to: DATE }, notified, { code: "B-02", name: "南廠二號", siteName: "南廠" });
 
-    expect(message.altText).toBe("管理者已改派你 12/14（一） 的預約：北廠 A-01 → 南廠 B-02");
+    expect(message.altText).toBe("管理者已改派你 12/14（一）的預約：北廠 A-01 → 南廠 B-02");
     expect(texts(message.contents).map((t) => t.text)).toContain("北廠 A-01 → 南廠 B-02");
   });
 
@@ -415,9 +401,11 @@ describe("替代文字（altText）", () => {
     const l = lift(1, "A-01", "一號車");
     const my = action("我的預約");
     const flexMessages: LineMessage[] = [
-      replies.dayCards(DATE, [day(l)], 7, book),
+      replies.liftCards(RANGE, [avail(l)], () => action("預約")),
       replies.repairPickLift([day(l)], {}, () => action("報修")),
-      replies.reserved(DATE, l, site(), "", my),
+      replies.reserved(reservation(1, 1, 7, "王小明"), l, site(), my),
+      replies.reserved({ ...reservation(1, 1, 7, "王小明"), endDate: RANGE.to, activeRange: RANGE }, l, site(), my),
+      replies.confirmEndEarly({ reservation: reservation(1, 1, 7, "王小明"), lift: l, site: site(), cancellable: false, endableEarly: true }, DATE, my, my),
       replies.repairReported(DATE, l, site(), "壞".repeat(500)),
       ...replies.myReservations(
         [{ reservation: reservation(1, 1, 7, "王小明"), lift: l, site: site(), cancellable: true, endableEarly: false }],
@@ -489,14 +477,12 @@ describe("列表列的按鈕版面（手機 LINE 不截斷）", () => {
         ),
     ],
     [
-      "預約車況卡片",
+      "預約選車卡片",
       () =>
-        replies.dayCards(
-          DATE,
-          [day(longLift(1), "available", null, longSite), day(longLift(2), "available", null, longSite)],
-          7,
-          (d) => bookAction(d.lift.id, listLiftLabel(d.site.name, d.lift.code), DATE),
-          { 1: 1 },
+        replies.liftCards(
+          RANGE,
+          [avail(longLift(1), 1, longSite), avail(longLift(2), 0, longSite)],
+          (l) => bookAction(l.lift.id, listLiftLabel(l.site.name, l.lift.code), RANGE),
         ),
     ],
   ];

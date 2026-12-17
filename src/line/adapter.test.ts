@@ -604,9 +604,12 @@ async function createLift(code: string, name: string, siteName = "北廠") {
   return result.value;
 }
 
-/** 選好日期後，按廠區按鈕：送出和按鈕相同的 postback */
-async function pickSite(lineUserId: string, date: string, siteName = "北廠") {
+/** 選好開始日和結束日（省略時同一天）後，按廠區按鈕：送出和按鈕相同的 postback */
+async function pickSite(lineUserId: string, date: string, siteName = "北廠", end = date) {
   await send(postback(lineUserId, "action=reserve", date));
+  const [endPicker] = quickReplies();
+  if (!endPicker || endPicker.type !== "datetimepicker") throw new Error("沒有選結束日的日期選擇器");
+  await send(postback(lineUserId, endPicker.data, end));
   const { id } = await site(siteName);
   const button = quickReplies().find((b) => b.type === "postback" && new URLSearchParams(b.data).get("site") === String(id));
   if (!button || button.type !== "postback") throw new Error(`找不到廠區按鈕：${siteName}`);
@@ -639,6 +642,28 @@ describe("預約自走車", () => {
     });
   });
 
+  it("選好開始日後，回覆選結束日的日期選擇器：範圍是開始日到開始日 + 13 天", async () => {
+    await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+
+    await send(menu("U1", "reserve", "2027-01-12"));
+
+    expect(lastReply()).toHaveLength(1);
+    expect(lastReplyText()).toContain("開始日：1/12（二）");
+    expect(lastReplyText()).toContain("請選擇結束日");
+    expect(quickReplies()).toEqual([
+      {
+        type: "datetimepicker",
+        label: expect.any(String),
+        data: "action=reserve-end&start=2027-01-12",
+        mode: "date",
+        initial: "2027-01-12",
+        min: "2027-01-12",
+        max: "2027-01-25",
+      },
+    ]);
+  });
+
   it("日期選擇器的範圍以台灣時間的今天計算", async () => {
     const midnight = new Date("2026-12-13T16:00:00Z"); // 台灣 12/14 00:00
     line = createLineAdapter({ rules, client, channelSecret: SECRET, now: () => midnight });
@@ -651,23 +676,57 @@ describe("預約自走車", () => {
     );
   });
 
-  it("選好日期後，請他選廠區：列出有自走車的廠區，依名稱排序，附上那天可預約的台數", async () => {
+  it("選好結束日後，請他選廠區：列出有自走車的廠區，依名稱排序，附上整段都可以預約的台數", async () => {
     const north = await createLift("A-01", "一號車", "北廠");
     await createLift("A-02", "二號車", "北廠");
     await createLift("A-01", "南廠一號", "南廠");
     await site("空廠區"); // 沒有自走車的廠區不列出
     const hua = await activeUser("U2", "李小華");
     await activeUser("U1", "王小明");
-    await rules.commands.reserve({ actor: { type: "user", userId: hua.id }, now }, { liftId: north.id, startDate: "2026-12-14" , endDate: "2026-12-14" });
+    // 北廠 A-01 只有中間一天被預約，整段就不能預約
+    await rules.commands.reserve({ actor: { type: "user", userId: hua.id }, now }, { liftId: north.id, startDate: "2026-12-15", endDate: "2026-12-15" });
 
-    await send(postback("U1", "action=reserve", "2026-12-14"));
+    await send(postback("U1", "action=reserve-end&start=2026-12-14", "2026-12-16"));
 
-    expect(lastReplyText()).toContain("12/14（一）：請選擇廠區");
+    expect(lastReplyText()).toContain("12/14（一）–12/16（三），共 3 天：請選擇廠區");
     expect(quickReplies()).toEqual([
-      expect.objectContaining({ type: "postback", label: "北廠（1 台可預約）", data: `action=site&site=${(await site("北廠")).id}&date=2026-12-14` }),
-      expect.objectContaining({ type: "postback", label: "南廠（1 台可預約）", data: `action=site&site=${(await site("南廠")).id}&date=2026-12-14` }),
+      expect.objectContaining({ type: "postback", label: "北廠（1 台可預約）", data: `action=site&site=${(await site("北廠")).id}&start=2026-12-14&end=2026-12-16` }),
+      expect.objectContaining({ type: "postback", label: "南廠（1 台可預約）", data: `action=site&site=${(await site("南廠")).id}&start=2026-12-14&end=2026-12-16` }),
     ]);
     expect(client.sent.some((s) => s.kind === "push")).toBe(false);
+  });
+
+  it("自己在範圍裡已經有預約時，回覆卡住的日期，不請他選廠區、不出現選車卡片", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    await createLift("A-02", "二號車");
+    const u1 = await activeUser("U1", "王小明");
+    await rules.commands.reserve({ actor: { type: "user", userId: u1.id }, now }, { liftId: a01.id, startDate: "2026-12-15", endDate: "2026-12-16" });
+
+    await send(postback("U1", "action=reserve-end&start=2026-12-14", "2026-12-20"));
+
+    expect(lastReply()).toEqual([expect.objectContaining({ type: "text" })]);
+    expect(lastReplyText()).toContain("你在 12/15（二）–12/16（三）（北廠 A-01）已經有預約了");
+    expect(quickReplies()).toEqual([]);
+
+    // 舊的廠區按鈕也一樣擋下，不出現選車卡片
+    await send(postback("U1", `action=site&site=${(await site()).id}&start=2026-12-16&end=2026-12-18`));
+    expect(lastReplyText()).toContain("你在 12/16（三）（北廠 A-01）已經有預約了");
+    expect(bubbles(lastReply())).toEqual([]);
+  });
+
+  it("結束日不在範圍裡時（早於開始日或超過 14 天），說明原因並重新給選結束日的日期選擇器", async () => {
+    await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+
+    await send(postback("U1", "action=reserve-end&start=2026-12-14", "2026-12-28"));
+
+    expect(lastReplyText()).toContain("一次最多預約 14 天，請重新選擇結束日");
+    expect(quickReplies()).toEqual([
+      expect.objectContaining({ type: "datetimepicker", data: "action=reserve-end&start=2026-12-14", min: "2026-12-14", max: "2026-12-27" }),
+    ]);
+
+    await send(postback("U1", "action=reserve-end&start=2026-12-14", "2026-12-13"));
+    expect(lastReplyText()).toContain("結束日不能早於開始日");
   });
 
   it("廠區的車那天都被預約了，仍然列出，標示已無空車", async () => {
@@ -676,43 +735,59 @@ describe("預約自走車", () => {
     await activeUser("U1", "王小明");
     await rules.commands.reserve({ actor: { type: "user", userId: hua.id }, now }, { liftId: a01.id, startDate: "2026-12-14" , endDate: "2026-12-14" });
 
-    await send(postback("U1", "action=reserve", "2026-12-14"));
+    await send(postback("U1", "action=reserve-end&start=2026-12-14", "2026-12-14"));
 
     expect(quickReplies()).toEqual([expect.objectContaining({ label: "北廠（已無空車）" })]);
   });
 
-  it("選好廠區後，只回覆那天這個廠區每台未除役自走車的車況卡片，顯示「廠區＋編號」", async () => {
+  it("選好廠區後，選車卡片只列這個廠區整段都可以預約的車；有待處理報修的車標示「已有人報修」、仍可預約", async () => {
     const a01 = await createLift("A-01", "一號車");
-    await createLift("B-01", "二號車");
-    await createLift("C-01", "三號車");
+    const b01 = await createLift("B-01", "二號車");
+    const c01 = await createLift("C-01", "三號車");
+    const d01 = await createLift("D-01", "四號車");
+    await createLift("E-01", "五號車");
     await createLift("A-01", "南廠一號", "南廠");
     const hua = await activeUser("U2", "李小華");
     await activeUser("U1", "王小明");
-    const ming = await rules.queries.findUserByLineUserId("U1");
-    await rules.commands.reserve({ actor: { type: "user", userId: hua.id }, now }, { liftId: a01.id, startDate: "2026-12-14" , endDate: "2026-12-14" });
-    const c01 = (await rules.queries.listLifts()).find((l) => l.code === "C-01")!;
-    await rules.commands.reserve({ actor: { type: "user", userId: ming!.id }, now }, { liftId: c01.id, startDate: "2026-12-14" , endDate: "2026-12-14" });
+    // A-01 範圍裡最後一天被預約；C-01 維修中；D-01 除役；B-01 有待處理報修
+    await rules.commands.reserve({ actor: { type: "user", userId: hua.id }, now }, { liftId: a01.id, startDate: "2026-12-16", endDate: "2026-12-18" });
+    await rules.commands.setLiftStatus(admin, c01.id, "maintenance");
+    await rules.commands.setLiftStatus(admin, d01.id, "retired");
+    await rules.commands.reportRepair({ actor: { type: "user", userId: hua.id }, channel: "chat", now }, { liftId: b01.id, description: "煞車怪怪的" });
 
-    await pickSite("U1", "2026-12-14", "北廠");
+    await pickSite("U1", "2026-12-14", "北廠", "2026-12-16");
 
     expect(lastReply()).toHaveLength(1);
     expect(bubbles(lastReply())).toHaveLength(1);
     const cards = rows(lastReply());
-    expect(cards).toHaveLength(3);
-    expect(cards[0].texts).toEqual(expect.arrayContaining(["北廠 A-01", "一號車", "已被 李小華 預約"]));
-    expect(cards[0].buttons).toEqual([]);
-    expect(cards[1].texts).toEqual(expect.arrayContaining(["北廠 B-01", "二號車", "可預約"]));
-    expect(cards[1].buttons).toEqual([
+    expect(cards).toHaveLength(2);
+    expect(cards[0].texts).toEqual(expect.arrayContaining(["北廠 B-01", "二號車", "已有人報修"]));
+    expect(cards[0].buttons).toEqual([
       expect.objectContaining({
         type: "postback",
         label: "預約",
-        data: expect.stringContaining("action=book"),
-        displayText: "預約 北廠 B-01 · 12/14（一）",
+        data: `action=book&lift=${b01.id}&start=2026-12-14&end=2026-12-16`,
+        displayText: "預約 北廠 B-01 · 12/14–12/16",
       }),
     ]);
-    expect(cards[2].texts).toEqual(expect.arrayContaining(["北廠 C-01", "你已預約這台"]));
-    expect(cards[2].buttons).toEqual([]);
-    expect(lastReply()[0]).toEqual(expect.objectContaining({ altText: expect.stringContaining("12/14（一）北廠") }));
+    expect(cards[1].texts).toEqual(expect.arrayContaining(["北廠 E-01", "五號車", "可預約"]));
+    expect(cards[1].buttons).toEqual([expect.objectContaining({ label: "預約" })]);
+    expect(lastReply()[0]).toEqual(
+      expect.objectContaining({ altText: "12/14（一）–12/16（三），共 3 天 北廠可以預約的自走車：2 台" }),
+    );
+    expect(bubbles(lastReply())[0].texts).toEqual(expect.arrayContaining(["12/14（一）–12/16（三），共 3 天"]));
+  });
+
+  it("這個廠區沒有任何車整段都可以預約時，回覆說明，不出現選車卡片", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const hua = await activeUser("U2", "李小華");
+    await activeUser("U1", "王小明");
+    await rules.commands.reserve({ actor: { type: "user", userId: hua.id }, now }, { liftId: a01.id, startDate: "2026-12-15", endDate: "2026-12-15" });
+
+    await pickSite("U1", "2026-12-14", "北廠", "2026-12-16");
+
+    expect(lastReply()).toEqual([expect.objectContaining({ type: "text" })]);
+    expect(lastReplyText()).toContain("北廠在 12/14（一）–12/16（三），共 3 天沒有自走車整段都可以預約");
   });
 
   it("廠區按鈕的日期已經不能預約時（例如隔天才按），回覆原因並重新給日期選擇器", async () => {
@@ -752,7 +827,7 @@ describe("預約自走車", () => {
   it("系統裡還沒有自走車時，說明目前沒有自走車可以預約", async () => {
     await activeUser("U1", "王小明");
 
-    await send(postback("U1", "action=reserve", "2026-12-14"));
+    await send(postback("U1", "action=reserve-end&start=2026-12-14", "2026-12-14"));
 
     expect(lastReplyText()).toContain("目前沒有自走車");
   });
@@ -827,6 +902,43 @@ describe("預約自走車", () => {
     const [day] = await rules.queries.dayStatus("2026-12-14");
     expect(day.reservation?.userName).toBe("王小明");
     expect(client.sent.some((s) => s.kind === "push")).toBe(false);
+  });
+
+  it("預約一段日期：收據把整段顯示成一筆，寫出日期範圍、星期、天數和「廠區＋編號」", async () => {
+    await createLift("A-01", "一號車");
+    const u1 = await activeUser("U1", "王小明");
+    await pickSite("U1", "2026-12-19", "北廠", "2026-12-24");
+    const [book] = rows(lastReply())[0].buttons;
+    await send(postback("U1", (book as { data: string }).data));
+    expect(lastReplyText()).toContain("預約 北廠 A-01 · 12/19（六）–12/24（四），共 6 天");
+
+    await send(postback("U1", skipNoteButton().data));
+
+    expect(lastReply()).toEqual([
+      expect.objectContaining({ type: "flex", altText: "預約成功：12/19（六）–12/24（四），共 6 天 北廠 A-01" }),
+    ]);
+    expect(bubbles(lastReply())[0].texts).toEqual(
+      expect.arrayContaining(["預約成功", "日期", "12/19（六）–12/24（四），共 6 天", "廠區", "北廠", "自走車", "A-01（一號車）"]),
+    );
+    const [mine] = await rules.queries.myReservations(u1.id, now);
+    expect(mine.reservation).toEqual(expect.objectContaining({ startDate: "2026-12-19", endDate: "2026-12-24", activeDays: 6 }));
+  });
+
+  it("送出時範圍裡有一天被別人搶先：整段不成立，回覆列出卡住的日期", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const u1 = await activeUser("U1", "王小明");
+    const hua = await activeUser("U2", "李小華");
+    await pickSite("U1", "2026-12-14", "北廠", "2026-12-18");
+    const [book] = rows(lastReply())[0].buttons;
+    await send(postback("U1", (book as { data: string }).data));
+    // 問備註的期間，李小華搶先預約了 12/16
+    await rules.commands.reserve({ actor: { type: "user", userId: hua.id }, now }, { liftId: a01.id, startDate: "2026-12-16", endDate: "2026-12-16" });
+
+    await send(postback("U1", skipNoteButton().data));
+
+    expect(lastReplyText()).toMatch(/^預約失敗：/);
+    expect(lastReplyText()).toContain("12/16（三）");
+    expect(await rules.queries.myReservations(u1.id, now)).toEqual([]);
   });
 
   it("預約失敗時回覆規則模組給的原因，例如有人搶先一步預約了", async () => {
@@ -1031,7 +1143,7 @@ describe("我的預約與取消", () => {
     expect(await rules.queries.myReservations(u1.id, now)).toHaveLength(1);
   });
 
-  it("取消失敗時回覆規則模組給的原因，例如再按一次已經取消的「確認」", async () => {
+  it("再按一次已經取消的「確認」或「取消」，回覆已經取消了", async () => {
     const a01 = await createLift("A-01", "一號車");
     await activeUser("U1", "王小明");
     await reserveAs("U1", a01.id, "2026-12-14");
@@ -1039,10 +1151,10 @@ describe("我的預約與取消", () => {
     await send(postback("U1", confirm.data));
 
     await send(postback("U1", confirm.data));
-    expect(lastReplyText()).toMatch(/^取消失敗：.+/);
+    expect(lastReplyText()).toBe("這筆預約已經取消了（12/14（一））。");
     // 已經取消的預約再按「取消」，不再問「確定取消？」
     await send(postback("U1", cancel.data));
-    expect(lastReplyText()).toMatch(/^取消失敗：.+/);
+    expect(lastReplyText()).toBe("這筆預約已經取消了（12/14（一））。");
   });
 
   it("當天的預約（例如卡片是前一天拿到的）按「取消」時，直接說明不能取消，不問確認", async () => {
@@ -1075,6 +1187,209 @@ describe("我的預約與取消", () => {
     expect(lastReplyText()).toMatch(/^取消失敗：.+/);
     await send(postback("U1", "action=cancel-confirm&reservation=abc"));
     expect(lastReplyText()).toMatch(/^取消失敗：.+/);
+  });
+});
+
+describe("一段日期的我的預約、取消與提早結束", () => {
+  /** 某個時間點的轉接層（同一個規則模組和 client） */
+  const at = (iso: string) => createLineAdapter({ rules, client, channelSecret: SECRET, now: () => new Date(iso) });
+
+  /** 替使用者預約一段日期；開始日在過去時（進行中的預約）由管理者補登 */
+  async function reserveRange(lineUserId: string, liftId: number, startDate: string, endDate: string, note?: string) {
+    const u = await rules.queries.findUserByLineUserId(lineUserId);
+    const result = startDate < "2026-12-13"
+      ? await rules.commands.adminReserve(admin, { userId: u!.id, liftId, startDate, endDate, note })
+      : await rules.commands.reserve({ actor: { type: "user", userId: u!.id }, now }, { liftId, startDate, endDate, note });
+    if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
+    return result.value;
+  }
+
+  it("我的預約把一段顯示成一筆：日期範圍、星期、天數、車號；只有一天時只顯示那一天", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const b01 = await createLift("B-01", "二號車");
+    await activeUser("U1", "王小明");
+    await reserveRange("U1", a01.id, "2026-12-19", "2026-12-24");
+    await reserveRange("U1", b01.id, "2026-12-26", "2026-12-26");
+
+    await send(menu("U1", "my-reservations"));
+
+    expect(lastReply()).toEqual([expect.objectContaining({ type: "flex", altText: "我的預約：共 2 筆" })]);
+    const cards = bubbles(lastReply());
+    expect(cards).toHaveLength(2);
+    expect(cards[0].texts).toEqual(expect.arrayContaining(["12/19（六）–12/24（四），共 6 天", "北廠 A-01"]));
+    expect(cards[1].texts).toEqual(expect.arrayContaining(["12/26（六）", "北廠 B-01"]));
+    expect(cards[1].texts.some((t) => t.includes("共"))).toBe(false);
+  });
+
+  it("開始日前一天 23:59 前顯示「取消」，確認後整段取消；開始日當天 00:00 起不顯示「取消」", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const u1 = await activeUser("U1", "王小明");
+    await reserveRange("U1", a01.id, "2026-12-15", "2026-12-17");
+
+    const lastMinute = at("2026-12-14T23:59:00+08:00");
+    await lastMinute.handleEvent(menu("U1", "my-reservations"));
+    const [cancel] = bubbles(lastReply())[0].buttons as { label: string; data: string }[];
+    expect(cancel.label).toBe("取消");
+    await lastMinute.handleEvent(postback("U1", cancel.data));
+    expect(lastReply()).toEqual([expect.objectContaining({ altText: "確定取消 12/15（二）–12/17（四），共 3 天 北廠 A-01 的預約？" })]);
+    const [confirm] = bubbles(lastReply())[0].buttons as { data: string }[];
+    await lastMinute.handleEvent(postback("U1", confirm.data));
+    expect(lastReplyText()).toContain("已取消預約");
+    expect(lastReplyText()).toContain("12/15（二）–12/17（四），共 3 天");
+    expect(await rules.queries.myReservations(u1.id, now)).toEqual([]);
+
+    await reserveRange("U1", a01.id, "2026-12-15", "2026-12-17");
+    const startDay = at("2026-12-15T00:00:00+08:00");
+    await startDay.handleEvent(menu("U1", "my-reservations"));
+    expect(bubbles(lastReply())[0].buttons.map((b) => b.label)).not.toContain("取消");
+  });
+
+  it("開始以後、不是最後一天時顯示「結束」；按下先問「確定今天結束？」（確認／算了），還不結束", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const u1 = await activeUser("U1", "王小明");
+    await reserveRange("U1", a01.id, "2026-12-13", "2026-12-16");
+
+    await send(menu("U1", "my-reservations"));
+    const [end] = bubbles(lastReply())[0].buttons as { label: string; data: string }[];
+    expect(end).toEqual(expect.objectContaining({ label: "結束", data: expect.stringContaining("action=end") }));
+    await send(postback("U1", end.data));
+
+    expect(lastReply()).toEqual([
+      expect.objectContaining({ type: "flex", altText: "確定今天結束 12/13（日）–12/16（三），共 4 天 北廠 A-01 的預約？" }),
+    ]);
+    expect(bubbles(lastReply())[0].texts).toEqual(expect.arrayContaining(["確定今天結束？"]));
+    const [confirm, keep] = bubbles(lastReply())[0].buttons as { label: string; data: string }[];
+    expect([confirm.label, keep.label]).toEqual(["確認", "算了"]);
+    expect((await rules.queries.myReservations(u1.id, now))[0].reservation.activeRange).toEqual({ from: "2026-12-13", to: "2026-12-16" });
+
+    await send(postback("U1", keep.data));
+    expect(lastReplyText()).toContain("預約保留");
+    expect((await rules.queries.myReservations(u1.id, now))[0].reservation.activeRange).toEqual({ from: "2026-12-13", to: "2026-12-16" });
+  });
+
+  it("確定今天結束後：今天仍有效，明天起的日子釋出給別人預約，回覆確認訊息（不推播）", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const u1 = await activeUser("U1", "王小明");
+    await activeUser("U2", "李小華");
+    await reserveRange("U1", a01.id, "2026-12-12", "2026-12-16");
+    await send(menu("U1", "my-reservations"));
+    const [end] = bubbles(lastReply())[0].buttons as { data: string }[];
+    await send(postback("U1", end.data));
+    const [confirm] = bubbles(lastReply())[0].buttons as { data: string }[];
+
+    await send(postback("U1", confirm.data));
+
+    expect(lastReplyText()).toContain("已提早結束");
+    expect(lastReplyText()).toContain("今天 12/13（日）是最後一天");
+    expect(lastReplyText()).toContain("12/14（一）–12/16（三） 已釋出");
+    expect(client.sent.some((s) => s.kind === "push")).toBe(false);
+    const [mine] = await rules.queries.myReservations(u1.id, now);
+    expect(mine.reservation.activeRange).toEqual({ from: "2026-12-12", to: "2026-12-13" });
+    expect((await rules.queries.dayStatus("2026-12-13"))[0].state).toBe("reserved");
+    expect((await rules.queries.dayStatus("2026-12-14"))[0].state).toBe("available");
+    // 別人可以預約釋出的日子
+    await pickSite("U2", "2026-12-14", "北廠", "2026-12-16");
+    expect(rows(lastReply())).toHaveLength(1);
+  });
+
+  it("最後一天不顯示「結束」也不顯示「取消」，改寫明今天是最後一天；只有一天的預約當天也一樣", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const b01 = await createLift("B-01", "二號車");
+    await activeUser("U1", "王小明");
+    await reserveRange("U1", a01.id, "2026-12-11", "2026-12-13");
+    await activeUser("U2", "李小華");
+    await reserveRange("U2", b01.id, "2026-12-13", "2026-12-13");
+
+    await send(menu("U1", "my-reservations"));
+    expect(bubbles(lastReply())[0].buttons).toEqual([]);
+    expect(bubbles(lastReply())[0].texts).toContain("今天是最後一天，不能取消或提早結束；如需更改請聯絡管理者");
+    await send(menu("U2", "my-reservations"));
+    expect(bubbles(lastReply())[0].buttons).toEqual([]);
+  });
+
+  it("舊按鈕：預約先被改派、之後又被管理者取消時，回覆已被管理者取消", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const b05 = await createLift("B-05", "南廠五號", "南廠");
+    await activeUser("U1", "王小明");
+    const r = await reserveRange("U1", a01.id, "2026-12-20", "2026-12-21");
+    await rules.commands.reassignReservation(admin, r.id, b05.id);
+    await rules.commands.adminCancelReservation(admin, r.id);
+
+    await send(postback("U1", `action=cancel&reservation=${r.id}&lift=${a01.id}&date=2026-12-21`));
+
+    expect(lastReplyText()).toBe("這筆預約已被管理者取消（12/20（日）–12/21（一），共 2 天）。");
+  });
+
+  it("收據：開始日就是今天、而且不只一天時，附「結束」而不是「取消預約」", async () => {
+    await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+    await pickSite("U1", "2026-12-13", "北廠", "2026-12-15");
+    await send(postback("U1", (rows(lastReply())[0].buttons[0] as { data: string }).data));
+    await send(postback("U1", skipNoteButton().data));
+
+    expect(bubbles(lastReply())[0].buttons.map((b) => b.label)).toEqual(["我的預約", "結束"]);
+  });
+
+  it("舊按鈕：預約已經結束（最後一天過了）時回覆原因，不問確認", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+    await reserveRange("U1", a01.id, "2026-12-13", "2026-12-15");
+    await send(menu("U1", "my-reservations"));
+    const [end] = bubbles(lastReply())[0].buttons as { data: string }[];
+
+    await at("2026-12-16T09:00:00+08:00").handleEvent(postback("U1", end.data));
+
+    expect(lastReplyText()).toBe("這筆預約已經結束了（12/13（日）–12/15（二），共 3 天）。");
+  });
+
+  it("舊按鈕：預約已經取消、已提早結束、已被管理者取消時，分別回覆原因", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const b01 = await createLift("B-01", "二號車");
+    const c01 = await createLift("C-01", "三號車");
+    const u1 = await activeUser("U1", "王小明");
+    const ctx = { actor: { type: "user" as const, userId: u1.id }, now };
+    const cancelled = await reserveRange("U1", a01.id, "2026-12-20", "2026-12-21");
+    await rules.commands.cancelReservation(ctx, cancelled.id);
+    const endedEarly = await reserveRange("U1", b01.id, "2026-12-13", "2026-12-15");
+    await rules.commands.endReservationEarly(ctx, endedEarly.id);
+    const byManager = await reserveRange("U1", c01.id, "2026-12-23", "2026-12-24");
+    await rules.commands.adminCancelReservation(admin, byManager.id);
+
+    await send(postback("U1", `action=cancel&reservation=${cancelled.id}&lift=${a01.id}&date=2026-12-21`));
+    expect(lastReplyText()).toBe("這筆預約已經取消了（12/20（日）–12/21（一），共 2 天）。");
+    await send(postback("U1", `action=end&reservation=${endedEarly.id}&lift=${b01.id}&date=2026-12-15`));
+    expect(lastReplyText()).toBe("這筆預約已經提早結束了，今天 12/13（日）是最後一天。");
+    await send(postback("U1", `action=end-confirm&reservation=${endedEarly.id}&lift=${b01.id}`));
+    expect(lastReplyText()).toBe("這筆預約已經提早結束了，今天 12/13（日）是最後一天。");
+    await send(postback("U1", `action=cancel-confirm&reservation=${byManager.id}&lift=${c01.id}`));
+    expect(lastReplyText()).toBe("這筆預約已被管理者取消（12/23（三）–12/24（四），共 2 天）。");
+  });
+
+  it("舊按鈕：預約已被管理者改派到別台（同一筆預約），回覆改派的原因，不結束", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const b05 = await createLift("B-05", "南廠五號", "南廠");
+    const u1 = await activeUser("U1", "王小明");
+    const r = await reserveRange("U1", a01.id, "2026-12-12", "2026-12-16");
+    await send(menu("U1", "my-reservations"));
+    const [end] = bubbles(lastReply())[0].buttons as { data: string }[];
+    const moved = await rules.commands.reassignReservation(admin, r.id, b05.id);
+    if (!moved.ok) throw new Error("setup failed");
+
+    await send(postback("U1", end.data));
+
+    expect(lastReplyText()).toMatch(/^提早結束失敗：/);
+    expect(lastReplyText()).toContain("已被管理者改派到 南廠 B-05");
+    expect((await rules.queries.myReservations(u1.id, now))[0].reservation.activeRange).toEqual({ from: "2026-12-12", to: "2026-12-16" });
+  });
+
+  it("還沒開始的預約按舊的「結束」時，說明還沒開始、不能提早結束", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+    const r = await reserveRange("U1", a01.id, "2026-12-15", "2026-12-16");
+
+    await send(postback("U1", `action=end&reservation=${r.id}&lift=${a01.id}&date=2026-12-16`));
+
+    expect(lastReplyText()).toMatch(/^提早結束失敗：預約還沒開始/);
   });
 });
 
@@ -1182,7 +1497,7 @@ describe("預約收據上的「取消預約」", () => {
 
     await send(postback("U1", cancel.data));
 
-    expect(lastReplyText()).toBe("取消失敗：找不到這筆預約，可能已經取消了");
+    expect(lastReplyText()).toBe("這筆預約已經取消了（12/14（一））。");
     expect(await reservationOf(u1.id, "2026-12-14")).toBeDefined();
     expect(await rules.queries.listAuditLog()).toHaveLength(logs);
   });
@@ -1197,7 +1512,7 @@ describe("預約收據上的「取消預約」", () => {
 
     await tomorrow.handleEvent(postback("U1", cancel.data));
 
-    expect(lastReplyText()).toBe("取消失敗：這筆預約的日期已經過了");
+    expect(lastReplyText()).toBe("這筆預約已經結束了（12/14（一））。");
     expect(await rules.queries.listAuditLog()).toHaveLength(logs);
     expect((await rules.queries.dayStatus("2026-12-14"))[0].reservation?.userId).toBe(u1.id);
   });
@@ -1295,7 +1610,7 @@ describe("預約收據上的「取消預約」", () => {
 });
 
 describe("維修中與除役", () => {
-  it("車況卡片上，維修中的車顯示「維修中」、沒有預約按鈕；除役的車不出現", async () => {
+  it("選車卡片不列維修中和除役的車", async () => {
     await createLift("A-01", "一號車");
     const b01 = await createLift("B-01", "二號車");
     const c01 = await createLift("C-01", "三號車");
@@ -1306,10 +1621,8 @@ describe("維修中與除役", () => {
     await pickSite("U1", "2026-12-14");
 
     const cards = rows(lastReply());
-    expect(cards).toHaveLength(2);
+    expect(cards).toHaveLength(1);
     expect(cards[0].texts).toEqual(expect.arrayContaining(["北廠 A-01", "可預約"]));
-    expect(cards[1].texts).toEqual(expect.arrayContaining(["北廠 B-01", "維修中"]));
-    expect(cards[1].buttons).toEqual([]);
   });
 
   it("按下舊卡片上維修中那台車的「預約」，回覆不能預約的原因", async () => {
@@ -1337,10 +1650,10 @@ describe("維修中與除役", () => {
     const pushes = client.sent.filter((s) => s.kind === "push");
     expect(pushes).toEqual([{ kind: "push", to: "U1", messages: [expect.objectContaining({ type: "flex" })] }]);
     expect(pushes[0].messages[0]).toEqual(
-      expect.objectContaining({ altText: "你預約的自走車 北廠 A-01 進廠維修，2 筆預約已被取消" }),
+      expect.objectContaining({ altText: "你預約的自走車 北廠 A-01 進廠維修，12/14（一）、12/16（三），共 2 天的預約已被取消" }),
     );
     expect(bubbles(pushes[0].messages)[0].texts).toEqual(
-      expect.arrayContaining(["預約已取消", "自走車進廠維修", "北廠 A-01（一號車）", "12/14（一）\n12/16（三）"]),
+      expect.arrayContaining(["預約已取消", "自走車進廠維修", "北廠 A-01（一號車）", "12/14（一）、12/16（三），共 2 天"]),
     );
   });
 
@@ -1378,7 +1691,7 @@ describe("管理者取消與改派的推播", () => {
       {
         kind: "push",
         to: "U1",
-        messages: [expect.objectContaining({ type: "flex", altText: "管理者已取消你 12/14（一） 的預約（北廠 A-01）" })],
+        messages: [expect.objectContaining({ type: "flex", altText: "管理者已取消你 12/14（一）的預約（北廠 A-01）" })],
       },
     ]);
     expect(bubbles(pushes[0].messages)[0].texts).toEqual(
@@ -1402,11 +1715,84 @@ describe("管理者取消與改派的推播", () => {
       {
         kind: "push",
         to: "U1",
-        messages: [expect.objectContaining({ type: "flex", altText: "管理者已改派你 12/14（一） 的預約：北廠 A-01 → 南廠 B-02" })],
+        messages: [expect.objectContaining({ type: "flex", altText: "管理者已改派你 12/14（一）的預約：北廠 A-01 → 南廠 B-02" })],
       },
     ]);
     expect(bubbles(pushes[0].messages)[0].texts).toEqual(
       expect.arrayContaining(["預約已改派", "12/14（一）", "北廠 A-01 → 南廠 B-02", "南廠二號"]),
+    );
+  });
+});
+
+describe("一段日期的推播", () => {
+  async function reserveRange(lineUserId: string, liftId: number, startDate: string, endDate: string) {
+    const u = await rules.queries.findUserByLineUserId(lineUserId);
+    const result = await rules.commands.adminReserve(admin, { userId: u!.id, liftId, startDate, endDate });
+    if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
+    return result.value;
+  }
+
+  const pushes = () => client.sent.filter((s) => s.kind === "push");
+
+  it("管理者只取消其中幾天時，推播寫出是哪幾天和天數", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+    const r = await reserveRange("U1", a01.id, "2026-12-14", "2026-12-18");
+    const result = await rules.commands.adminCancelReservation(admin, r.id, { from: "2026-12-15", to: "2026-12-16" });
+    if (!result.ok) throw new Error("setup failed");
+
+    await line.deliverNotifications(result.notifications);
+
+    expect(pushes()).toEqual([
+      {
+        kind: "push",
+        to: "U1",
+        messages: [expect.objectContaining({ type: "flex", altText: "管理者已取消你 12/15（二）–12/16（三），共 2 天的預約（北廠 A-01）" })],
+      },
+    ]);
+    expect(bubbles(pushes()[0].messages)[0].texts).toEqual(
+      expect.arrayContaining(["預約已被管理者取消", "取消的日子", "12/15（二）–12/16（三），共 2 天", "北廠 A-01（一號車）"]),
+    );
+  });
+
+  it("管理者跨廠區改派其中幾天時，推播寫出是哪幾天，以及「原廠區 原車號 → 新廠區 新車號」", async () => {
+    const a03 = await createLift("A-03", "三號車", "北廠");
+    const b05 = await createLift("B-05", "五號車", "南廠");
+    await activeUser("U1", "王小明");
+    const r = await reserveRange("U1", a03.id, "2026-12-14", "2026-12-18");
+    const result = await rules.commands.reassignReservation(admin, r.id, b05.id, { from: "2026-12-16", to: "2026-12-18" });
+    if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
+
+    await line.deliverNotifications(result.notifications);
+
+    expect(pushes()).toEqual([
+      {
+        kind: "push",
+        to: "U1",
+        messages: [
+          expect.objectContaining({ type: "flex", altText: "管理者已改派你 12/16（三）–12/18（五），共 3 天的預約：北廠 A-03 → 南廠 B-05" }),
+        ],
+      },
+    ]);
+    expect(bubbles(pushes()[0].messages)[0].texts).toEqual(
+      expect.arrayContaining(["預約已改派", "改派的日子", "12/16（三）–12/18（五），共 3 天", "北廠 A-03 → 南廠 B-05"]),
+    );
+  });
+
+  it("進行中的預約遇到車子設成維修中：推播寫出被取消的日子（今天起），過去的日子不算", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+    await reserveRange("U1", a01.id, "2026-12-11", "2026-12-16");
+    const result = await rules.commands.setLiftStatus(admin, a01.id, "maintenance");
+    if (!result.ok) throw new Error("setup failed");
+
+    await line.deliverNotifications(result.notifications);
+
+    expect(pushes()[0].messages[0]).toEqual(
+      expect.objectContaining({ altText: "你預約的自走車 北廠 A-01 進廠維修，12/13（日）–12/16（三），共 4 天的預約已被取消" }),
+    );
+    expect(bubbles(pushes()[0].messages)[0].texts).toEqual(
+      expect.arrayContaining(["預約已取消", "取消的日子", "12/13（日）–12/16（三），共 4 天"]),
     );
   });
 });
