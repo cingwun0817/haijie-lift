@@ -5,6 +5,7 @@ import type { UpdateUserInput } from "@/reservation/rules";
 import type { Role, RuleError, Trade } from "@/reservation/types";
 import { app } from "@/server/app";
 import { adminContext, asString } from "../admin-context";
+import { cancelledDaysItems, type CancelledReservationItem } from "../reservations/reservation-rows";
 
 export type UserActionResult = { ok: true } | { ok: false; error: RuleError };
 export type ActivateUserResult = { ok: true; notified: boolean } | { ok: false; error: RuleError };
@@ -20,15 +21,16 @@ export async function activateUserAction(userId: number): Promise<ActivateUserRe
   return { ok: true, notified: report.failed === 0 };
 }
 
-export type DisableUserResult = { ok: true; cancelled: number } | { ok: false; error: RuleError };
+/** cancelled：連帶取消的預約，每筆寫出被取消的日子（今天起） */
+export type DisableUserResult = { ok: true; cancelled: CancelledReservationItem[] } | { ok: false; error: RuleError };
 
-/** 停用使用者，連帶取消他今天以後的有效預約；不推播 */
+/** 停用使用者，連帶取消他預約裡今天起的日子（過去的日子保留）；不推播 */
 export async function disableUserAction(userId: number): Promise<DisableUserResult> {
   const ctx = await adminContext();
   const result = await app().rules.commands.disableUser(ctx, Number(userId));
   if (!result.ok) return result;
   revalidatePath("/admin", "layout");
-  return { ok: true, cancelled: result.value.cancelled.length };
+  return { ok: true, cancelled: cancelledDaysItems(result.value.cancelled, result.value.user.name) };
 }
 
 export async function updateUserAction(userId: number, input: UpdateUserInput): Promise<UserActionResult> {

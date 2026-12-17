@@ -5,6 +5,8 @@ import {
   CarOutlined,
   EnvironmentOutlined,
   FileTextOutlined,
+  LeftOutlined,
+  RightOutlined,
   ToolOutlined,
   WarningOutlined,
 } from "@ant-design/icons";
@@ -27,7 +29,7 @@ import dayjs from "dayjs";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState, useTransition } from "react";
-import { formatDateLabel, formatMonthDay, weekdayOf } from "@/lib/taipei-time";
+import { formatDateLabel, formatMonthDay, formatRangeLabel, weekdayOf } from "@/lib/taipei-time";
 import { LIFT_STATUS_LABEL, liftLabel, type LiftDayState } from "@/reservation/types";
 import { ManageReservation, ReserveForm, type UserOption } from "./reservations/reservation-dialogs";
 
@@ -43,6 +45,9 @@ type Cell = {
   reservationId: number | null;
   reservationStart: string | null;
   reservationEnd: string | null;
+  /** 預約有效的日子 */
+  activeFrom: string | null;
+  activeTo: string | null;
   userName: string | null;
   /** 預約人目前的電話和工種（顯示用的文字）；沒有填時是 null */
   userPhone: string | null;
@@ -53,7 +58,8 @@ type Cell = {
 /** openRepairs：這台車的待處理報修件數 */
 type Row = { lift: LiftSummary; openRepairs: number; cells: Cell[] };
 
-export type BoardData = { dates: string[]; rows: Row[] };
+/** page：第幾段（今天起的第一段是 0）；lastPage：最遠可以翻到第幾段 */
+export type BoardData = { page: number; lastPage: number; dates: string[]; rows: Row[] };
 
 /** 表格的一列：廠區的分組標題，或一台自走車 */
 type TableRow = { kind: "site"; key: string; siteName: string; count: number } | ({ kind: "lift"; key: string } & Row);
@@ -73,13 +79,13 @@ function withSiteHeaders(rows: Row[]): TableRow[] {
   return result;
 }
 
-/** 改變網址上的篩選條件（日期、廠區）；值和預設值相同時從網址拿掉 */
+/** 改變網址上的篩選條件（日期、廠區、車況表第幾段）；值和預設值相同時從網址拿掉 */
 function useFilterNavigation() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [pending, startTransition] = useTransition();
-  const go = (key: "date" | "site", value: string | null) => {
+  const go = (key: "date" | "site" | "page", value: string | null) => {
     const params = new URLSearchParams(searchParams.toString());
     if (value === null) params.delete(key);
     else params.set(key, value);
@@ -123,6 +129,9 @@ function CellView({ cell }: { cell: Cell }) {
             <div>
               {formatDateLabel(cell.date)} 由 {cell.userName} 預約
             </div>
+            {cell.activeFrom && cell.activeTo && cell.activeFrom !== cell.activeTo && (
+              <div>這段預約：{formatRangeLabel({ from: cell.activeFrom, to: cell.activeTo })}</div>
+            )}
             <div>電話：{cell.userPhone ?? "未填"}</div>
             <div>工種：{cell.userTrade ?? "未填"}</div>
             {cell.note && <div style={{ overflowWrap: "anywhere" }}>備註：{cell.note}</div>}
@@ -206,6 +215,27 @@ function AvailableLifts({ date, today, lifts }: { date: string; today: string; l
   );
 }
 
+/** 車況表「上一段／下一段」：每次翻 14 天；第一段不能再往前，最後一段不能再往後 */
+function PageNav({ page, lastPage }: { page: number; lastPage: number }) {
+  const { go, pending } = useFilterNavigation();
+  const to = (next: number) => go("page", next === 0 ? null : String(next));
+  return (
+    <Flex gap={8}>
+      <Button icon={<LeftOutlined />} disabled={page <= 0 || pending} onClick={() => to(page - 1)}>
+        上一段
+      </Button>
+      {page > 0 && (
+        <Button disabled={pending} onClick={() => to(0)}>
+          今天
+        </Button>
+      )}
+      <Button disabled={page >= lastPage || pending} onClick={() => to(page + 1)}>
+        下一段 <RightOutlined />
+      </Button>
+    </Flex>
+  );
+}
+
 function SiteFilter({ site, sites }: { site: number | null; sites: SiteSummary[] }) {
   const { go, pending } = useFilterNavigation();
   return (
@@ -257,7 +287,8 @@ export function BoardView({
     setDialogOpen(false);
     router.refresh();
   };
-  const reservedToday = board.rows.filter((r) => r.cells[0]?.state === "reserved").length;
+  const todayIndex = board.dates.indexOf(today);
+  const reservedToday = todayIndex < 0 ? null : board.rows.filter((r) => r.cells[todayIndex]?.state === "reserved").length;
   const rows = withSiteHeaders(board.rows);
   const groupStyle = { background: token.colorFillQuaternary, paddingBlock: 6 };
 
@@ -301,7 +332,7 @@ export function BoardView({
       const md = formatMonthDay(d);
       const weekday = weekdayOf(d);
       const weekend = weekday === "六" || weekday === "日";
-      const isToday = i === 0;
+      const isToday = d === today;
       return {
         title: (
           <Flex vertical align="center" style={{ lineHeight: 1.25 }}>
@@ -344,7 +375,8 @@ export function BoardView({
             車況表
           </Typography.Title>
           <Typography.Text type="secondary">
-            今天起 {board.dates.length - 1} 天每台自走車的預約狀況 · 今天已預約 {reservedToday} / {board.rows.length} 台
+            每段 {board.dates.length} 天每台自走車的預約狀況
+            {reservedToday !== null && ` · 今天已預約 ${reservedToday} / ${board.rows.length} 台`}
           </Typography.Text>
         </div>
         <SiteFilter site={site} sites={sites} />
@@ -362,6 +394,7 @@ export function BoardView({
             </span>
           </Flex>
         }
+        extra={<PageNav page={board.page} lastPage={board.lastPage} />}
         styles={{ header: { paddingBlock: 12 }, body: { padding: 0 } }}
       >
         {/* 圖例放在內容第一列：放在標題列右側時，窄螢幕會把標題擠掉 */}
@@ -387,7 +420,7 @@ export function BoardView({
             </Tag>
             有待處理報修（仍可預約）
           </Flex>
-          <span>點空格子補登，點預約取消或改派</span>
+          <span>點空格子補登一段日期，點預約整段或其中幾天取消、改派</span>
         </Flex>
         <Table<TableRow>
           rowKey="key"
@@ -442,6 +475,8 @@ export function BoardView({
               id: dialog.cell.reservationId,
               date: dialog.cell.reservationStart ?? dialog.cell.date,
               endDate: dialog.cell.reservationEnd ?? dialog.cell.date,
+              activeFrom: dialog.cell.activeFrom ?? dialog.cell.date,
+              activeTo: dialog.cell.activeTo ?? dialog.cell.date,
               liftId: dialog.lift.id,
               liftLabel: `${liftLabel(dialog.lift.siteName, dialog.lift.code)}（${dialog.lift.name}）`,
               userName: dialog.cell.userName ?? "",

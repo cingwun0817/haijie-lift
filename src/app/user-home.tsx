@@ -145,12 +145,17 @@ function MyReservations({ view }: { view: UserPlatformView }) {
               extra={
                 r.cancellable ? null : (
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    已過取消期限
+                    {r.endableEarly ? "可在聊天室提早結束" : "已過取消期限"}
                   </Typography.Text>
                 )
               }
             >
-              <Typography.Text strong>{formatRangeLabel({ from: r.date, to: r.endDate })}</Typography.Text>
+              <Typography.Text strong>
+                {formatRangeLabel({ from: r.date, to: r.endDate })}
+                <Typography.Text type="secondary" style={{ marginLeft: 8, fontSize: 12, fontWeight: 400 }}>
+                  共 {r.activeDays} 天
+                </Typography.Text>
+              </Typography.Text>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 {liftLabel(r.siteName, r.code)}（{r.name}）
               </Typography.Text>
