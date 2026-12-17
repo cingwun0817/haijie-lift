@@ -1563,7 +1563,6 @@ export function createReservationRules(store: Store) {
     },
   };
 
-
   const repairCommands = {
     /**
      * 已啟用的使用者回報某台自走車故障；故障描述必填。待啟用、已停用的人不能報修，已除役的車也不能報修。

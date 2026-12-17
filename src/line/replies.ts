@@ -1,6 +1,5 @@
 import { formatDateLabel, formatDatesLabel, formatRangeLabel } from "@/lib/taipei-time";
 import { dayCount } from "@/reservation/reservation-days";
-import { CANCEL_DEADLINE_MESSAGE } from "@/reservation/rules";
 import {
   LIFT_STATUS_LABEL,
   liftLabel,
@@ -131,7 +130,7 @@ function listBubble(heading: FlexComponent[], rows: FlexComponent[]): FlexBubble
   };
 }
 
-/** 我的預約的一張卡片：日期範圍（含天數）、「廠區＋編號」、車名、備註；有按鈕（取消或結束）時放在下面 */
+/** 我的預約的一張卡片：日期範圍（含天數）、「廠區＋車號」、車名、備註；有按鈕（取消或結束）時放在下面 */
 function myReservationCard(item: MyReservation, manage: (item: MyReservation) => PostbackAction | undefined): FlexBubble {
   const { reservation, lift, site } = item;
   const action = manage(item);
@@ -145,9 +144,10 @@ function myReservationCard(item: MyReservation, manage: (item: MyReservation) =>
     body.push({ type: "text", text: `備註：${reservation.note}`, size: "sm", color: COLOR.text, wrap: true });
   }
   if (!action) {
+    // 沒有按鈕：已經開始、今天是最後一天（還沒開始的一定還能取消）
     body.push(
       { type: "separator", margin: "md" },
-      { type: "text", text: CANCEL_DEADLINE_MESSAGE, size: "xs", color: COLOR.muted, wrap: true },
+      { type: "text", text: LAST_DAY_MESSAGE, size: "xs", color: COLOR.muted, wrap: true },
     );
   }
   return {
@@ -158,11 +158,19 @@ function myReservationCard(item: MyReservation, manage: (item: MyReservation) =>
   };
 }
 
+/** 我的預約上，今天是最後一天的預約（不能取消也不能提早結束）的說明 */
+const LAST_DAY_MESSAGE = "今天是最後一天，不能取消或提早結束；如需更改請聯絡管理者";
+
+/** 使用者對自己預約的操作：整段取消、提早結束；失敗訊息依操作開頭 */
+export type ManageOp = "cancel" | "end";
+
+const MANAGE_FAILED: Record<ManageOp, string> = { cancel: "取消失敗", end: "提早結束失敗" };
+
 /** 舊按鈕的說明：每一天都取消時，依 DAY_CANCEL_REASONS 的順序取第一個出現的取消原因 */
 const CANCELLED_BECAUSE: Record<DayCancelReason, string> = {
   user_cancelled: "這筆預約已經取消了",
   manager_cancelled: "這筆預約已被管理者取消",
-  ended_early: "這筆預約已經取消了",
+  ended_early: "這筆預約已經提早結束了",
   maintenance: "這筆預約因為自走車維修中已被取消",
   retired: "這筆預約因為自走車除役已被取消",
   user_disabled: "這筆預約已被取消",
@@ -212,7 +220,7 @@ export const replies = {
   comingSoon: () => text("這個功能即將開放，敬請期待。"),
 
   /** 點「預約自走車」：快速回覆的日期選擇器 */
-  pickDate: (range: DateRange, data: string) => datePicker("請選擇要使用的日期（按下方的「選擇日期」）。", range, data),
+  pickDate: (range: DateRange, data: string) => datePicker("請選擇開始日（按下方的「選擇日期」）。", range, data),
   /** 選好開始日後：快速回覆選結束日的日期選擇器 */
   pickEndDate: (start: string, range: DateRange, data: string) =>
     datePicker(`開始日：${formatDateLabel(start)}\n請選擇結束日（按下方的「選擇日期」）；只用一天的話，選同一天。`, range, data),
@@ -359,7 +367,9 @@ export const replies = {
       `已取消預約。\n日期：${formatPeriodLabel({ from: reservation.startDate, to: reservation.endDate })}\n` +
         `自走車：${fullLiftLabel(site.name, lift.code, lift.name)}`,
     ),
-  cancelFailed: (reason: string) => text(`取消失敗：${reason}`),
+  cancelFailed: (reason: string) => text(`${MANAGE_FAILED.cancel}：${reason}`),
+  /** 取消或提早結束失敗：說明原因 */
+  manageFailed: (op: ManageOp, reason: string) => text(`${MANAGE_FAILED[op]}：${reason}`),
 
   /** 按下「結束」後先確認；按「確認」才提早結束（今天照算，明天起釋出），按「算了」保留 */
   confirmEndEarly: (item: MyReservation, today: string, confirm: PostbackAction, keep: PostbackAction): FlexMessage => {
@@ -387,10 +397,10 @@ export const replies = {
         `${formatRangeLabel(released)} 已釋出，開放給其他人預約。`,
     ),
 
-  /** 舊收據或舊卡片上的按鈕：這筆預約已被管理者改派到別台車；failed 是「取消失敗」或「提早結束失敗」 */
-  reassignedSince: (failed: string, reservation: Reservation, lift: Pick<Lift, "code"> | null, site: Pick<Site, "name"> | null) =>
+  /** 舊收據或舊卡片上的按鈕：這筆預約已被管理者改派到別台車，不取消也不結束 */
+  reassignedSince: (op: ManageOp, reservation: Reservation, lift: Pick<Lift, "code"> | null, site: Pick<Site, "name"> | null) =>
     text(
-      `${failed}：你 ${reservationPeriod(reservation)}的預約已被管理者改派到 ${liftLabel(site?.name ?? "", lift?.code ?? "")}，` +
+      `${MANAGE_FAILED[op]}：你 ${reservationPeriod(reservation)}的預約已被管理者改派到 ${liftLabel(site?.name ?? "", lift?.code ?? "")}，` +
         "這張卡片上的車已經不是你的預約。請到「我的預約」確認後再操作。",
     ),
   /** 舊按鈕：這筆預約每一天都取消了，說明被誰取消 */

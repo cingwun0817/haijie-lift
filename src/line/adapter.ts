@@ -1,4 +1,5 @@
 import { addDaysToDate, formatMonthDay, formatRangeLabel, taipeiDate } from "@/lib/taipei-time";
+import { datesOf, overlapOf } from "@/reservation/reservation-days";
 import {
   CANCEL_DEADLINE_MESSAGE,
   cannotEndEarly,
@@ -17,7 +18,7 @@ import type { MessageEvent, PostbackEvent, WebhookBody, WebhookEvent } from "./e
 import { listLiftLabel } from "./flex";
 import { createMemoryRepairDrafts, type RepairDrafts } from "./repair-drafts";
 import { createMemoryReservationNoteDrafts, type ReservationBooking, type ReservationNoteDrafts } from "./reservation-note-drafts";
-import { replies } from "./replies";
+import { replies, type ManageOp } from "./replies";
 import { verifySignature } from "./signature";
 
 export type LineAdapterDeps = {
@@ -93,7 +94,7 @@ function textOf(event: MessageEvent): string | null {
 
 type CancelTarget = { id: number; liftId: number; endDate: string; startDate: string };
 
-/** 「取消」（我的預約）或「取消預約」（收據）按鈕；label 是「廠區＋編號」 */
+/** 「取消」（我的預約）或「取消預約」（收據）按鈕；label 是「廠區＋車號」 */
 export function cancelAction(r: CancelTarget, label: string, buttonLabel = "取消"): PostbackAction {
   return {
     type: "postback",
@@ -104,7 +105,7 @@ export function cancelAction(r: CancelTarget, label: string, buttonLabel = "取�
   };
 }
 
-/** 「結束」（提早結束）按鈕；label 是「廠區＋編號」 */
+/** 「結束」（提早結束）按鈕；label 是「廠區＋車號」 */
 export function endAction(r: CancelTarget, label: string): PostbackAction {
   return {
     type: "postback",
@@ -139,10 +140,6 @@ const END_KEEP: PostbackAction = {
   displayText: "算了",
 };
 
-/** 失敗訊息的開頭 */
-const CANCEL_FAILED = "取消失敗";
-const END_FAILED = "提早結束失敗";
-
 const CANCEL_KEEP: PostbackAction = {
   type: "postback",
   label: "算了",
@@ -171,19 +168,6 @@ function siteAction(site: Site, range: DateRange, label: string): PostbackAction
 /** 選結束日的日期選擇器的 data */
 function endPickerData(start: string): string {
   return new URLSearchParams({ action: RESERVE_END_ACTION, start }).toString();
-}
-
-/** 兩段日期有沒有重疊 */
-function overlaps(a: DateRange, b: DateRange): boolean {
-  return a.from <= b.to && b.from <= a.to;
-}
-
-/** 兩段日期重疊的每一天 */
-function overlapDates(a: DateRange, b: DateRange): string[] {
-  const dates: string[] = [];
-  const to = a.to < b.to ? a.to : b.to;
-  for (let d = a.from > b.from ? a.from : b.from; d <= to; d = addDaysToDate(d, 1)) dates.push(d);
-  return dates;
 }
 
 /** postback data 裡的正整數 id；不正確時回傳 null */
@@ -438,11 +422,11 @@ export function createLineAdapter({
     if (badRange) {
       return [replies.endDateOutOfRange(badRange.message, endDateWindow(range.from), endPickerData(range.from))];
     }
-    const mine = (await rules.queries.myReservations(user.id, now())).filter(
-      (item) => item.reservation.activeRange && overlaps(item.reservation.activeRange, range),
-    );
-    if (mine.length === 0) return null;
-    return [replies.alreadyReservedInRange(mine.map((item) => ({ item, dates: overlapDates(item.reservation.activeRange!, range) })))];
+    const held = (await rules.queries.myReservations(user.id, now())).flatMap((item) => {
+      const overlap = item.reservation.activeRange && overlapOf(item.reservation.activeRange, range);
+      return overlap ? [{ item, dates: datesOf(overlap) }] : [];
+    });
+    return held.length === 0 ? null : [replies.alreadyReservedInRange(held)];
   }
 
   /** 選的日期不能預約時（例如隔天才按舊的日期選擇器）：說明原因，再給一個新的日期選擇器 */
@@ -552,8 +536,9 @@ export function createLineAdapter({
   async function reservedReply(result: Awaited<ReturnType<ReservationRules["commands"]["reserve"]>>): Promise<LineMessage[]> {
     if (!result.ok) return [replies.reserveFailed(result.error.message)];
     const r = result.value;
-    const [lift, site] = await Promise.all([rules.queries.findLift(r.liftId), rules.queries.findSite(r.siteId)]);
-    if (!lift || !site) return [];
+    const current = await liftAndSite(r);
+    if (!current) return [];
+    const { lift, site } = current;
     return [replies.reserved(r, lift, site, MY_RESERVATIONS, manageAction(r, liftLabel(site.name, lift.code), "取消預約"))];
   }
 
@@ -579,36 +564,49 @@ export function createLineAdapter({
     return items.find((i) => i.reservation.id === reservationId);
   }
 
+  /** 預約現在的車和預約當時的廠區；找不到任何一個時是 null */
+  async function liftAndSite(r: Pick<Reservation, "liftId" | "siteId">) {
+    const [lift, site] = await Promise.all([rules.queries.findLift(r.liftId), rules.queries.findSite(r.siteId)]);
+    return lift && site ? { lift, site } : null;
+  }
+
   /**
-   * 舊收據或舊卡片上的按鈕：那筆預約已被改派到別台車、已取消、已提早結束或已經結束時，回覆原因；還能操作時是 null。
-   * failed 是失敗訊息的開頭（取消失敗、提早結束失敗）。按鈕上記的車（lift）和預約現在的車不同，就是被改派了。
+   * 舊收據或舊卡片上的按鈕：那筆預約已取消、已被改派到別台車、已提早結束或已經結束時，回覆原因；還能操作時是 null。
+   * 按鈕上記的車（lift）和預約現在的車不同，就是被改派了。
    */
-  async function staleButton(user: User, params: URLSearchParams, failed: string): Promise<LineMessage[] | null> {
+  async function staleButton(user: User, params: URLSearchParams, op: ManageOp): Promise<LineMessage[] | null> {
     const reservationId = idParam(params, "reservation");
     const found = reservationId === null ? null : await rules.queries.userReservation(user.id, reservationId);
-    if (!found) return [replies.text(`${failed}：找不到這筆預約`)];
+    if (!found) return [replies.manageFailed(op, "找不到這筆預約")];
     const { reservation, days } = found;
-    const liftId = idParam(params, "lift");
-    if (liftId !== null && liftId !== reservation.liftId) return reassignedReply(reservation, failed);
-    const today = taipeiDate(now());
+    // 先看是不是已取消：改派之後才被取消的，說明已取消比說明改派有用
     if (!reservation.activeRange) return [replies.reservationCancelled(reservation, days)];
+    const liftId = idParam(params, "lift");
+    if (liftId !== null && liftId !== reservation.liftId) {
+      const current = await liftAndSite(reservation);
+      return [replies.reassignedSince(op, reservation, current?.lift ?? null, current?.site ?? null)];
+    }
+    const today = taipeiDate(now());
     if (days.some((d) => d.cancelReason === "ended_early")) return [replies.reservationEndedEarly(reservation.activeRange.to, today)];
     if (reservation.activeRange.to < today) return [replies.reservationEnded(reservation)];
     return null;
   }
 
-  /** 預約已被改派到別台車：寫出現在的車，不取消也不結束 */
-  async function reassignedReply(reservation: Reservation, failed: string): Promise<LineMessage[]> {
-    const [lift, site] = await Promise.all([rules.queries.findLift(reservation.liftId), rules.queries.findSite(reservation.siteId)]);
-    return [replies.reassignedSince(failed, reservation, lift, site)];
+  /** 指令失敗：在比對和實際操作之間被改派時，說明改派到哪台；其他情況回覆規則模組給的原因 */
+  async function failedReply(user: User, params: URLSearchParams, error: RuleError, op: ManageOp): Promise<LineMessage[]> {
+    if (error.code === "reservation_reassigned") {
+      const stale = await staleButton(user, params, op);
+      if (stale) return stale;
+    }
+    return [replies.manageFailed(op, error.message)];
   }
 
   /**
    * 按下「取消」（我的預約）或「取消預約」（收據）：先問「確定取消？」。
-   * 已被改派、已取消、已提早結束、已經結束或已過取消期限時，直接說明原因，不問確認。
+   * 已取消、已被改派、已提早結束、已經結束或已過取消期限時，直接說明原因，不問確認。
    */
   async function onCancelAsk(user: User, params: URLSearchParams): Promise<LineMessage[]> {
-    const stale = await staleButton(user, params, CANCEL_FAILED);
+    const stale = await staleButton(user, params, "cancel");
     if (stale) return stale;
     const item = await findMine(user, idParam(params, "reservation"));
     if (!item) return [replies.cancelFailed("找不到這筆預約")];
@@ -623,58 +621,44 @@ export function createLineAdapter({
   async function onCancel(user: User, params: URLSearchParams): Promise<LineMessage[]> {
     const reservationId = idParam(params, "reservation");
     if (reservationId === null) return [replies.cancelFailed("找不到這筆預約")];
-    const stale = await staleButton(user, params, CANCEL_FAILED);
+    const stale = await staleButton(user, params, "cancel");
     if (stale) return stale;
     const liftId = idParam(params, "lift");
     const result = await rules.commands.cancelReservation(asUser(user), reservationId, liftId ?? undefined);
-    if (!result.ok) return failedReply(user, params, result.error, CANCEL_FAILED);
-    const [lift, site] = await Promise.all([
-      rules.queries.findLift(result.value.liftId),
-      rules.queries.findSite(result.value.siteId),
-    ]);
-    return lift && site ? [replies.cancelled(result.value, lift, site)] : [];
-  }
-
-  /** 指令失敗：在比對和實際操作之間被改派時，說明改派到哪台；其他情況回覆規則模組給的原因 */
-  async function failedReply(user: User, params: URLSearchParams, error: RuleError, failed: string): Promise<LineMessage[]> {
-    if (error.code === "reservation_reassigned") {
-      const stale = await staleButton(user, params, failed);
-      if (stale) return stale;
-    }
-    return [replies.text(`${failed}：${error.message}`)];
+    if (!result.ok) return failedReply(user, params, result.error, "cancel");
+    const current = await liftAndSite(result.value);
+    return current ? [replies.cancelled(result.value, current.lift, current.site)] : [];
   }
 
   /**
    * 按下「結束」（提早結束）：先問「確定今天結束？」。
-   * 已被改派、已取消、已提早結束、已經結束、還沒開始或今天已經是最後一天時，直接說明原因，不問確認。
+   * 已取消、已被改派、已提早結束、已經結束、還沒開始或今天已經是最後一天時，直接說明原因，不問確認。
    */
   async function onEndAsk(user: User, params: URLSearchParams): Promise<LineMessage[]> {
-    const stale = await staleButton(user, params, END_FAILED);
+    const stale = await staleButton(user, params, "end");
     if (stale) return stale;
     const item = await findMine(user, idParam(params, "reservation"));
-    if (!item) return [replies.text(`${END_FAILED}：找不到這筆預約`)];
+    if (!item) return [replies.manageFailed("end", "找不到這筆預約")];
     const cannot = cannotEndEarly(now(), item.reservation);
-    if (cannot) return [replies.text(`${END_FAILED}：${cannot.message}`)];
+    if (cannot) return [replies.manageFailed("end", cannot.message)];
     return [replies.confirmEndEarly(item, taipeiDate(now()), endConfirmAction(item.reservation), END_KEEP)];
   }
 
   /** 按下「確認」：今天照算，明天起的日子釋出；問確認之後才被改派的不結束（規則模組鎖住預約後再比對一次車子） */
   async function onEnd(user: User, params: URLSearchParams): Promise<LineMessage[]> {
     const reservationId = idParam(params, "reservation");
-    if (reservationId === null) return [replies.text(`${END_FAILED}：找不到這筆預約`)];
-    const stale = await staleButton(user, params, END_FAILED);
+    if (reservationId === null) return [replies.manageFailed("end", "找不到這筆預約")];
+    const stale = await staleButton(user, params, "end");
     if (stale) return stale;
     const before = await findMine(user, reservationId);
     const liftId = idParam(params, "lift");
     const result = await rules.commands.endReservationEarly(asUser(user), reservationId, liftId ?? undefined);
-    if (!result.ok) return failedReply(user, params, result.error, END_FAILED);
+    if (!result.ok) return failedReply(user, params, result.error, "end");
     const today = taipeiDate(now());
+    // 釋出的是明天到原本最後一個有效的日子；endDate 是這筆預約原本的結束日，不會因提早結束而改變
     const lastDay = before?.reservation.activeRange?.to ?? result.value.endDate;
-    const [lift, site] = await Promise.all([
-      rules.queries.findLift(result.value.liftId),
-      rules.queries.findSite(result.value.siteId),
-    ]);
-    return lift && site ? [replies.endedEarly(today, { from: addDaysToDate(today, 1), to: lastDay }, lift, site)] : [];
+    const current = await liftAndSite(result.value);
+    return current ? [replies.endedEarly(today, { from: addDaysToDate(today, 1), to: lastDay }, current.lift, current.site)] : [];
   }
 
   async function onPostback(event: PostbackEvent, lineUserId: string, user: User | null): Promise<LineMessage[]> {

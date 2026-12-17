@@ -13,6 +13,13 @@ export function datesOf(range: DateRange): string[] {
   return dates;
 }
 
+/** 兩段日期重疊的部分（含頭尾）；沒有重疊時是 null */
+export function overlapOf(a: DateRange, b: DateRange): DateRange | null {
+  const from = a.from > b.from ? a.from : b.from;
+  const to = a.to < b.to ? a.to : b.to;
+  return from <= to ? { from, to } : null;
+}
+
 /** 範圍的天數（含頭尾）；to 早於 from 時是 0 */
 export function dayCount(range: DateRange): number {
   return datesOf(range).length;

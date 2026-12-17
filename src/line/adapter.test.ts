@@ -1292,7 +1292,7 @@ describe("一段日期的我的預約、取消與提早結束", () => {
     expect(rows(lastReply())).toHaveLength(1);
   });
 
-  it("最後一天不顯示「結束」也不顯示「取消」；只有一天的預約當天也一樣", async () => {
+  it("最後一天不顯示「結束」也不顯示「取消」，改寫明今天是最後一天；只有一天的預約當天也一樣", async () => {
     const a01 = await createLift("A-01", "一號車");
     const b01 = await createLift("B-01", "二號車");
     await activeUser("U1", "王小明");
@@ -1302,8 +1302,22 @@ describe("一段日期的我的預約、取消與提早結束", () => {
 
     await send(menu("U1", "my-reservations"));
     expect(bubbles(lastReply())[0].buttons).toEqual([]);
+    expect(bubbles(lastReply())[0].texts).toContain("今天是最後一天，不能取消或提早結束；如需更改請聯絡管理者");
     await send(menu("U2", "my-reservations"));
     expect(bubbles(lastReply())[0].buttons).toEqual([]);
+  });
+
+  it("舊按鈕：預約先被改派、之後又被管理者取消時，回覆已被管理者取消", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const b05 = await createLift("B-05", "南廠五號", "南廠");
+    await activeUser("U1", "王小明");
+    const r = await reserveRange("U1", a01.id, "2026-12-20", "2026-12-21");
+    await rules.commands.reassignReservation(admin, r.id, b05.id);
+    await rules.commands.adminCancelReservation(admin, r.id);
+
+    await send(postback("U1", `action=cancel&reservation=${r.id}&lift=${a01.id}&date=2026-12-21`));
+
+    expect(lastReplyText()).toBe("這筆預約已被管理者取消（12/20（日）–12/21（一），共 2 天）。");
   });
 
   it("收據：開始日就是今天、而且不只一天時，附「結束」而不是「取消預約」", async () => {
