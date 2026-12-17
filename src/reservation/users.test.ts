@@ -399,7 +399,7 @@ describe("管理者修改電話和工種", () => {
     );
   });
 
-  it.each([["工務"], ["public-works"], ["PUBLIC_WORKS"], [""]])("平台送出不在清單裡的工種值「%s」時擋下，資料不變", async (trade) => {
+  it.each([["工務"], ["public-works"], ["PUBLIC_WORKS"], [""]])("平台送出不在清單裡的工種值「%s」時擋下（只收 public_works 這類內部值，不收顯示名稱或寫法不同的值），資料不變", async (trade) => {
     const user = await register();
 
     expect(await rules.commands.updateUser(admin, user.id, { name: "王小明", note: "", trade: trade as Trade })).toEqual({
