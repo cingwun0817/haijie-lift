@@ -1003,4 +1003,152 @@ describe("預約規則模組（MariaDB）", () => {
       expect(await rules.queries.listAuditLog({ action: "audit_log.exported", siteId })).toEqual([]);
     });
   });
+  describe("一段日期（MariaDB）", () => {
+    async function people(names: string[]): Promise<User[]> {
+      const users = [];
+      for (const name of names) {
+        const registered = await rules.commands.registerUser(admin, { lineUserId: `U-${name}`, name, phone: "0912345678", trade: "partition" });
+        if (!registered.ok) throw new Error("setup failed");
+        await rules.commands.activateUser(admin, registered.value.id);
+        users.push(registered.value);
+      }
+      return users;
+    }
+    async function liftIds(n: number): Promise<number[]> {
+      const ids = [];
+      for (let i = 1; i <= n; i++) {
+        const created = await rules.commands.createLift(admin, { siteId, code: `R-${i}`, name: `${i} 號車`, note: "" });
+        if (!created.ok) throw new Error("setup failed");
+        ids.push(created.value.id);
+      }
+      return ids;
+    }
+    const as = (u: User, now = admin.now): CommandContext => ({ actor: { type: "user", userId: u.id }, now });
+
+    it("同一台車在重疊的兩段日期：兩個人同時送出，只有一段成立，另一段整段沒有寫入並回傳卡住的日期", async () => {
+      const [liftId] = await liftIds(1);
+      const [ming, hua] = await people(["王小明", "李小華"]);
+
+      const results = await Promise.all([
+        rules.commands.reserve(as(ming), { liftId, startDate: "2026-12-14", endDate: "2026-12-18" }),
+        rules.commands.reserve(as(hua), { liftId, startDate: "2026-12-17", endDate: "2026-12-20" }),
+      ]);
+
+      expect(results.filter((r) => r.ok)).toHaveLength(1);
+      const failed = results.find((r) => !r.ok);
+      expect(failed).toEqual({ ok: false, error: expect.objectContaining({ code: "lift_taken", blockedDates: ["2026-12-17", "2026-12-18"] }) });
+      const store = createMariaDbStore(db.pool);
+      expect(await store.reservations.list()).toHaveLength(1);
+      expect(await store.reservations.listActiveDays({ from: "2026-12-14", to: "2026-12-20" })).toHaveLength(results[0].ok ? 5 : 4);
+      expect((await rules.queries.listAuditLog()).filter((e) => e.action === "reservation.created")).toHaveLength(1);
+    });
+
+    it("跑多輪：好幾個人同時預約同一台車互相重疊的日期，每一天最多只有一個人，失敗的整段都沒有寫入", async () => {
+      const [liftId] = await liftIds(1);
+      const users = await people(["甲", "乙", "丙", "丁"]);
+      const store = createMariaDbStore(db.pool);
+      for (let round = 0; round < 5; round++) {
+        const results = await Promise.all(
+          users.map((u, i) => rules.commands.reserve(as(u), { liftId, startDate: `2026-12-${14 + i}`, endDate: `2026-12-${17 + i}` })),
+        );
+        const days = await store.reservations.listActiveDays({ from: "2026-12-14", to: "2026-12-31" });
+        expect(new Set(days.map((d) => d.date)).size).toBe(days.length);
+        const ok = results.filter((r) => r.ok);
+        expect(days).toHaveLength(ok.length * 4);
+        for (const r of results) if (!r.ok) expect(r.error.blockedDates?.length).toBeGreaterThan(0);
+        for (const r of ok) if (r.ok) await rules.commands.adminCancelReservation(admin, r.value.id);
+      }
+    });
+
+    it("同一個人在重疊的日期預約兩台車：同時送出時只有一段成立，另一段回報自己已有預約", async () => {
+      const [a, b] = await liftIds(2);
+      const [ming] = await people(["王小明"]);
+
+      const results = await Promise.all([
+        rules.commands.reserve(as(ming), { liftId: a, startDate: "2026-12-14", endDate: "2026-12-16" }),
+        rules.commands.reserve(as(ming), { liftId: b, startDate: "2026-12-16", endDate: "2026-12-19" }),
+      ]);
+
+      expect(results.filter((r) => r.ok)).toHaveLength(1);
+      expect(results.find((r) => !r.ok)).toEqual({
+        ok: false,
+        error: expect.objectContaining({ code: "user_has_reservation", blockedDates: ["2026-12-16"] }),
+      });
+    });
+
+    it("後送出的預約範圍裡有一天卡住：整段都沒有寫入，回傳卡住的日期", async () => {
+      const [a, b] = await liftIds(2);
+      const [ming, hua] = await people(["王小明", "李小華"]);
+      await rules.commands.reserve(as(hua), { liftId: a, startDate: "2026-12-16", endDate: "2026-12-16" });
+      await rules.commands.reserve(as(ming), { liftId: b, startDate: "2026-12-19", endDate: "2026-12-19" });
+
+      const result = await rules.commands.reserve(as(ming), { liftId: a, startDate: "2026-12-14", endDate: "2026-12-20" });
+
+      expect(!result.ok && result.error.blockedDates).toEqual(["2026-12-16", "2026-12-19"]);
+      expect((await createMariaDbStore(db.pool).reservations.list({ liftId: a })).map((r) => r.userId)).toEqual([hua.id]);
+    });
+
+    it("提早結束：今天仍有效，明天起的日子可以被別人預約", async () => {
+      const [liftId] = await liftIds(1);
+      const [ming, hua] = await people(["王小明", "李小華"]);
+      const r = await rules.commands.reserve(as(ming), { liftId, startDate: "2026-12-13", endDate: "2026-12-17" });
+      if (!r.ok) throw new Error(r.error.message);
+      const day2 = new Date("2026-12-14T09:00:00+08:00");
+
+      const ended = await rules.commands.endReservationEarly(as(ming, day2), r.value.id);
+
+      expect(ended.ok && ended.value.activeRange).toEqual({ from: "2026-12-13", to: "2026-12-14" });
+      expect((await rules.queries.dayStatus("2026-12-14"))[0].reservation?.userId).toBe(ming.id);
+      const next = await rules.commands.reserve(as(hua, day2), { liftId, startDate: "2026-12-15", endDate: "2026-12-17" });
+      expect(next.ok).toBe(true);
+      expect(await rules.queries.listAuditLog({ action: "reservation.ended_early" })).toHaveLength(1);
+    });
+
+    it("管理者改派中間幾天到別的廠區：拆成三段寫入資料庫，被改派的日子記成新廠區", async () => {
+      const south = await createMariaDbStore(db.pool).sites.insert({ name: "南廠", status: "active" });
+      const [a] = await liftIds(1);
+      const b = await rules.commands.createLift(admin, { siteId: south.id, code: "S-5", name: "五號車", note: "" });
+      if (!b.ok) throw new Error("setup failed");
+      const [ming] = await people(["王小明"]);
+      const r = await rules.commands.reserve(as(ming), { liftId: a, startDate: "2026-12-20", endDate: "2026-12-25" });
+      if (!r.ok) throw new Error(r.error.message);
+
+      const result = await rules.commands.reassignReservation(admin, r.value.id, b.value.id, { from: "2026-12-22", to: "2026-12-23" });
+
+      expect(result.ok).toBe(true);
+      const store = createMariaDbStore(db.pool);
+      const list = await store.reservations.list({ userId: ming.id });
+      expect(list.map((x) => [x.startDate, x.endDate, x.liftId, x.siteId, x.splitFromId])).toEqual([
+        ["2026-12-20", "2026-12-21", a, siteId, null],
+        ["2026-12-22", "2026-12-23", b.value.id, south.id, r.value.id],
+        ["2026-12-24", "2026-12-25", a, siteId, r.value.id],
+      ]);
+      expect((await store.reservations.days(list[1].id)).map((d) => [d.date, d.siteId])).toEqual([
+        ["2026-12-22", south.id],
+        ["2026-12-23", south.id],
+      ]);
+    });
+
+    it("使用者提早結束和管理者改派其中幾天同時發生：不會出錯，日子不會重複", async () => {
+      const [a, b] = await liftIds(2);
+      const [ming] = await people(["王小明"]);
+      const day2 = new Date("2026-12-14T09:00:00+08:00");
+      for (let round = 0; round < 5; round++) {
+        const r = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: a, startDate: "2026-12-13", endDate: "2026-12-18" });
+        if (!r.ok) throw new Error(r.error.message);
+
+        const results = await Promise.allSettled([
+          rules.commands.endReservationEarly(as(ming, day2), r.value.id),
+          rules.commands.reassignReservation({ ...admin, now: day2 }, r.value.id, b, { from: "2026-12-16", to: "2026-12-17" }),
+        ]);
+
+        expect(results.every((x) => x.status === "fulfilled")).toBe(true);
+        const days = await createMariaDbStore(db.pool).reservations.listActiveDays({ from: "2026-12-13", to: "2026-12-18" });
+        expect(new Set(days.map((d) => d.date)).size).toBe(days.length);
+        for (const x of await createMariaDbStore(db.pool).reservations.list({ userId: ming.id })) {
+          if (x.status === "active") await rules.commands.adminCancelReservation(admin, x.id);
+        }
+      }
+    });
+  });
 });
