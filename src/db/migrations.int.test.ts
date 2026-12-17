@@ -175,3 +175,81 @@ describe("migration 0010_reservation_note", () => {
     expect((await store.reservations.findById(created.id))?.note).toBe("早上 7 點到場");
   });
 });
+
+describe("migration 0011_trade_public_works", () => {
+  beforeEach(async () => {
+    await migrateUntil("0010_reservation_note");
+  });
+
+  afterAll(async () => {
+    await migrate(db.pool);
+    await db.reset();
+  });
+
+  async function tradeColumn() {
+    const [rows] = await db.pool.query<(RowDataPacket & { type: string; nullable: string })[]>(
+      `SELECT column_type AS type, is_nullable AS nullable FROM information_schema.columns
+       WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'trade'`,
+    );
+    return rows[0];
+  }
+
+  it("工種 ENUM 只在最後加上 public_works，既有的值、順序和可以不填都不變；既有使用者的工種不變", async () => {
+    await db.pool.query(
+      `INSERT INTO users (id, line_user_id, name, phone, trade, status, note, created_at) VALUES
+       (1, 'U1', '甲', '0912345678', 'partition', 'active', '', NOW(3)),
+       (2, 'U2', '乙', '0912345678', 'square_tube', 'active', '', NOW(3)),
+       (3, 'U3', '丙', '0912345678', 'grouting', 'pending', '', NOW(3)),
+       (4, 'U4', '丁', '0912345678', 'putty', 'disabled', '', NOW(3)),
+       (5, 'U5', '戊', NULL, NULL, 'active', '', NOW(3))`,
+    );
+    expect(await tradeColumn()).toEqual(
+      expect.objectContaining({ type: "enum('partition','square_tube','grouting','putty')", nullable: "YES" }),
+    );
+
+    await migrate(db.pool);
+
+    expect(await tradeColumn()).toEqual(
+      expect.objectContaining({ type: "enum('partition','square_tube','grouting','putty','public_works')", nullable: "YES" }),
+    );
+    const store = createMariaDbStore(db.pool);
+    expect((await store.users.list()).map((u) => [u.id, u.trade])).toEqual([
+      [1, "partition"],
+      [2, "square_tube"],
+      [3, "grouting"],
+      [4, "putty"],
+      [5, null],
+    ]);
+  });
+
+  it("升級後，工種是工務的使用者可以寫入、讀回，也可以從別的工種改成工務", async () => {
+    await migrate(db.pool);
+    const store = createMariaDbStore(db.pool);
+    const createdAt = new Date("2026-12-17T01:00:00.000Z");
+
+    const created = await store.users.insert({
+      lineUserId: "U1",
+      name: "王小明",
+      phone: "0912345678",
+      trade: "public_works",
+      status: "pending",
+      role: "user",
+      note: "",
+      createdAt,
+    });
+    expect((await store.users.findById(created.id))?.trade).toBe("public_works");
+
+    const other = await store.users.insert({
+      lineUserId: "U2",
+      name: "李小華",
+      phone: "0912345678",
+      trade: "putty",
+      status: "active",
+      role: "user",
+      note: "",
+      createdAt,
+    });
+    await store.users.update(other.id, { trade: "public_works" });
+    expect((await store.users.findByLineUserId("U2"))?.trade).toBe("public_works");
+  });
+});

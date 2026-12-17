@@ -379,6 +379,36 @@ describe("管理者修改電話和工種", () => {
     );
   });
 
+  it("可以把工種改成工務，並寫入修改使用者資料的操作紀錄", async () => {
+    const user = await register();
+
+    const result = await rules.commands.updateUser(admin, user.id, { name: "王小明", note: "", phone: PHONE, trade: "public_works" });
+
+    expect(result).toEqual({ ok: true, value: { ...user, trade: "public_works" }, notifications: [] });
+    const [latest] = await rules.queries.listAuditLog();
+    expect(latest).toEqual(
+      expect.objectContaining({
+        actor: { type: "admin", adminId: 1 },
+        action: "user.updated",
+        target: { type: "user", id: user.id },
+        summary: {
+          before: { name: "王小明", note: "", phone: PHONE, trade: "partition" },
+          after: { name: "王小明", note: "", phone: PHONE, trade: "public_works" },
+        },
+      }),
+    );
+  });
+
+  it.each([["工務"], ["public-works"], ["PUBLIC_WORKS"], [""]])("平台送出不在清單裡的工種值「%s」時擋下（只收 public_works 這類內部值，不收顯示名稱或寫法不同的值），資料不變", async (trade) => {
+    const user = await register();
+
+    expect(await rules.commands.updateUser(admin, user.id, { name: "王小明", note: "", trade: trade as Trade })).toEqual({
+      ok: false,
+      error: { code: "invalid_input", message: "請從清單中選擇工種" },
+    });
+    expect(await rules.queries.findUser(user.id)).toEqual(user);
+  });
+
   it("電話留空、工種給 null 時清除；沒有給時維持原樣", async () => {
     const user = await register();
 

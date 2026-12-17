@@ -68,7 +68,7 @@ const menu = (userId: string, action: string, date?: string): WebhookEvent => ({
 
 /** 選工種的按鈕：action=trade，label 是工種名稱 */
 function tradeButton(label: string): { data: string } {
-  const value = { 隔間組裝: "partition", 方管: "square_tube", 灌漿: "grouting", 批土: "putty" }[label];
+  const value = { 隔間組裝: "partition", 方管: "square_tube", 灌漿: "grouting", 批土: "putty", 工務: "public_works" }[label];
   return { data: `action=trade&trade=${value}` };
 }
 
@@ -189,15 +189,27 @@ describe("首次加入", () => {
     expect(await rules.queries.findRegistrationDraft("U1")).toBeNull();
   });
 
-  it("工種用按鈕選：四個按鈕依序是隔間組裝、方管、灌漿、批土，按下時以工種名稱顯示在聊天室", async () => {
+  it("工種用按鈕選：五個按鈕依序是隔間組裝、方管、灌漿、批土、工務，按下時以工種名稱顯示在聊天室", async () => {
     await send(text("U1", "王小明"));
     await send(text("U1", "0912345678"));
 
     expect(quickReplies()).toEqual(
-      ["隔間組裝", "方管", "灌漿", "批土"].map((label) =>
+      ["隔間組裝", "方管", "灌漿", "批土", "工務"].map((label) =>
         expect.objectContaining({ type: "postback", label, displayText: label, data: expect.stringContaining("action=trade") }),
       ),
     );
+  });
+
+  it("選了最後一個按鈕「工務」，使用者的工種存成工務", async () => {
+    await send(text("U1", "王小明"));
+    await send(text("U1", "0912345678"));
+
+    await send(postback("U1", tradeButton("工務").data));
+
+    expect(await rules.queries.listUsers()).toEqual([
+      expect.objectContaining({ lineUserId: "U1", trade: "public_works", status: "pending" }),
+    ]);
+    expect(lastReplyText()).toContain("工務");
   });
 
   it("直接打出工種名稱也可以；打其他文字時，請他按按鈕選", async () => {
@@ -206,7 +218,7 @@ describe("首次加入", () => {
 
     await send(text("U1", "水電"));
     expect(lastReplyText()).toContain("請按下方的按鈕選擇你的工種");
-    expect(quickReplies()).toHaveLength(4);
+    expect(quickReplies()).toHaveLength(5);
     expect(await rules.queries.listUsers()).toEqual([]);
 
     await send(text("U1", " 批土 "));
@@ -315,7 +327,7 @@ describe("缺電話或工種的既有使用者", () => {
 
     await send(text("U1", "0912 345 678"));
     expect(lastReplyText()).toContain("使用前請先補填你的工種");
-    expect(quickReplies()).toHaveLength(4);
+    expect(quickReplies().map((q) => (q as { label: string }).label)).toEqual(["隔間組裝", "方管", "灌漿", "批土", "工務"]);
 
     await send(postback("U1", tradeButton("灌漿").data));
     expect(lastReplyText()).toContain("資料已補齊");
@@ -345,6 +357,17 @@ describe("缺電話或工種的既有使用者", () => {
 
     await send(text("U1", "隔間組裝"));
     expect(await rules.queries.findUser(user.id)).toEqual(expect.objectContaining({ trade: "partition" }));
+  });
+
+  it("只缺工種時可以選「工務」，工種存成工務", async () => {
+    const user = await legacyUser("U1");
+    await rules.commands.fillProfile({ actor: { type: "user", userId: user.id }, now }, { phone: "0912345678" });
+
+    await send(menu("U1", "reserve"));
+    await send(postback("U1", tradeButton("工務").data));
+
+    expect(lastReplyText()).toContain("資料已補齊");
+    expect(await rules.queries.findUser(user.id)).toEqual(expect.objectContaining({ trade: "public_works" }));
   });
 
   it("待啟用的使用者補齊後，提醒他還在等管理者啟用", async () => {

@@ -196,6 +196,14 @@ export const migrations: { id: string; statements: string[] }[] = [
       `ALTER TABLE reservations ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '' AFTER created_by_id`,
     ],
   },
+  {
+    id: "0011_trade_public_works",
+    statements: [
+      // 工種新增「工務」：只在 ENUM 最後加一個值，既有的值和順序不變，既有使用者的工種不受影響
+      `ALTER TABLE users
+        MODIFY trade ENUM('partition', 'square_tube', 'grouting', 'putty', 'public_works') NULL`,
+    ],
+  },
 ];
 
 /** 套用尚未執行的 migration。可重複呼叫。 */

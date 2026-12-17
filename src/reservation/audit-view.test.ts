@@ -71,6 +71,10 @@ describe("操作紀錄的顯示", () => {
       describe1({ action: "user.updated", target: { type: "user", id: 3 }, summary: { before: { name: "小明", trade: null }, after: { name: "王小明", trade: "putty" } } }).detail,
     ).toBe("名字：小明 → 王小明；工種：（未填） → 批土");
     expect(
+      describe1({ action: "user.updated", target: { type: "user", id: 3 }, summary: { before: { trade: "putty" }, after: { trade: "public_works" } } }).detail,
+    ).toBe("工種：批土 → 工務");
+    expect(describe1({ action: "user.registered", target: { type: "user", id: 3 }, summary: { name: "王小明", trade: "public_works" } }).detail).toBe("工種：工務");
+    expect(
       describe1({ action: "lift.maintenance_started", target: { type: "lift", id: 7 }, summary: { cancelledReservationIds: [1, 2] } }).detail,
     ).toBe("連帶取消 2 筆預約");
     expect(describe1({ action: "lift.maintenance_ended", target: { type: "lift", id: 7 }, summary: { cancelledReservationIds: [] } }).detail).toBe("");
