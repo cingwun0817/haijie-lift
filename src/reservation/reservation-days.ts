@@ -4,7 +4,7 @@ import { addDaysToDate } from "@/lib/taipei-time";
 import type { Actor, DateRange, Reservation, ReservationDay } from "./types";
 
 /** 預約主表上存的欄位；其餘欄位（狀態、有效範圍、天數、取消資訊）從每一天的列算出來 */
-export type ReservationHeader = Omit<Reservation, "status" | "activeRange" | "activeDays" | "cancelledAt" | "cancelledBy">;
+export type ReservationHeader = Omit<Reservation, "status" | "activeRange" | "activeDays" | "endedEarly" | "cancelledAt" | "cancelledBy">;
 
 /** from 到 to（含）的每一天 */
 export function datesOf(range: DateRange): string[] {
@@ -27,7 +27,7 @@ export function dayCount(range: DateRange): number {
 
 /**
  * 從主表的欄位和這筆預約的每一天算出完整的預約：
- * 有效的日子決定有效範圍和天數；每一天都取消時，狀態是已取消，取消資訊是最後一次取消。
+ * 有效的日子決定有效範圍和天數；有日子因提早結束而取消時是提早結束過；每一天都取消時，狀態是已取消，取消資訊是最後一次取消。
  */
 export function summarizeReservation(header: ReservationHeader, days: readonly ReservationDay[]): Reservation {
   const active = days.filter((d) => d.status === "active").map((d) => d.date).sort();
@@ -46,6 +46,7 @@ export function summarizeReservation(header: ReservationHeader, days: readonly R
     status: active.length > 0 ? "active" : "cancelled",
     activeRange: active.length > 0 ? { from: active[0], to: active[active.length - 1] } : null,
     activeDays: active.length,
+    endedEarly: days.some((d) => d.cancelReason === "ended_early"),
     cancelledAt,
     cancelledBy,
   };

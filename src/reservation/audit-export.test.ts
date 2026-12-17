@@ -47,7 +47,7 @@ async function exportCsv(ctx: CommandContext, query: AuditLogQuery = {}): Promis
 /** 去掉 BOM、拆成每一列；欄位裡沒有逗號或換行時可以直接用 */
 const lines = (csv: string) => csv.replace(/^﻿/, "").split("\r\n");
 
-const HEADER = "紀錄編號,時間,操作者,操作者角色,操作管道,動作,廠區,自走車編號,自走車名稱,預約日期,對象使用者,內容說明";
+const HEADER = "紀錄編號,時間,操作者,操作者角色,操作管道,動作,廠區,自走車編號,自走車名稱,預約日期範圍,對象使用者,內容說明";
 
 describe("操作紀錄下載 CSV", () => {
   it("以 BOM 開頭，欄位依 spec 5.8 的順序；時間為台灣時間到秒；人名、車名用現在的名字；每列以 CRLF 結尾", async () => {
@@ -83,6 +83,31 @@ describe("操作紀錄下載 CSV", () => {
     // 第一欄是紀錄編號，依時間由新到舊
     const ids = lines(csv).slice(1, -1).map((l) => Number(l.split(",")[0]));
     expect(ids).toEqual([...ids].sort((a, b) => b - a));
+  });
+
+  it("一段預約：第 10 欄是預約日期範圍；提早結束、取消其中幾天、改派其中幾天的內容說明寫出處理的是哪幾天", async () => {
+    const north = await site("北廠", at("2026-12-01T08:00:00"));
+    const south = await site("南廠", at("2026-12-01T08:00:01"));
+    const a03 = await lift(north, "3", at("2026-12-01T09:00:00"));
+    const b05 = await lift(south, "5", at("2026-12-01T09:00:01"));
+    const ming = await user("王小明", at("2026-12-01T10:00:00"));
+    const hua = await user("李小華", at("2026-12-01T10:00:01"));
+    const r = ok(await rules.commands.reserve(chat(ming, at("2026-12-10T08:00:00")), { liftId: a03.id, startDate: "2026-12-20", endDate: "2026-12-25" }));
+    ok(await rules.commands.reassignReservation(admin(at("2026-12-10T09:00:00")), r.id, b05.id, { from: "2026-12-22", to: "2026-12-23" }));
+    ok(await rules.commands.adminCancelReservation(admin(at("2026-12-10T10:00:00")), r.id, { from: "2026-12-21", to: "2026-12-21" }));
+    const h = ok(await rules.commands.reserve(chat(hua, at("2026-12-14T08:00:00")), { liftId: a03.id, startDate: "2026-12-14", endDate: "2026-12-17" }));
+    ok(await rules.commands.endReservationEarly(chat(hua, at("2026-12-15T08:00:00")), h.id));
+
+    const csv = lines(await exportCsv(admin(), { from: "2026-12-10" })).slice(1, -1);
+    const cols = (row: string) => row.split(",");
+
+    expect(csv.map((row) => [cols(row)[5], cols(row)[9], cols(row)[11]])).toEqual([
+      ["提早結束", "2026-12-14 – 2026-12-17", "提早結束：2026-12-16 起釋出"],
+      ["預約", "2026-12-14 – 2026-12-17", ""],
+      ["取消預約", "2026-12-20 – 2026-12-21", "取消 2026-12-21"],
+      ["改派預約", "2026-12-20 – 2026-12-25", expect.stringMatching(/^改派 2026-12-22 – 2026-12-23：北廠 3 → 南廠 5；拆出預約 #\d+、#\d+$/)],
+      ["預約", "2026-12-20 – 2026-12-25", ""],
+    ]);
   });
 
   it("不含電話：加入、修改使用者資料的紀錄不放電話", async () => {

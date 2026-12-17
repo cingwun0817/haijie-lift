@@ -150,10 +150,60 @@ describe("使用者的唯讀平台", () => {
     const view = await loadUserPlatform(rules, await viewerOf(ming), {}, now);
 
     expect(view.mine).toEqual([
-      { id: today.id, date: "2026-12-13", endDate: "2026-12-13", code: "A-01", name: "A-01 號車", siteName: "北廠", note: "", cancellable: false },
-      { id: later.id, date: "2026-12-20", endDate: "2026-12-20", code: "A-01", name: "A-01 號車", siteName: "北廠", note: "下午才用", cancellable: true },
+      {
+        id: today.id,
+        date: "2026-12-13",
+        endDate: "2026-12-13",
+        activeDays: 1,
+        code: "A-01",
+        name: "A-01 號車",
+        siteName: "北廠",
+        note: "",
+        cancellable: false,
+        endableEarly: false,
+      },
+      {
+        id: later.id,
+        date: "2026-12-20",
+        endDate: "2026-12-20",
+        activeDays: 1,
+        code: "A-01",
+        name: "A-01 號車",
+        siteName: "北廠",
+        note: "下午才用",
+        cancellable: true,
+        endableEarly: false,
+      },
     ]);
     expect(view.days.find((d) => d.liftId === a01.id)).toMatchObject({ holderName: "王小明", mine: true });
+  });
+
+  it("我的預約一段顯示成一筆，日期是有效的日子：提早結束後只到今天；管理者取消中間幾天後拆成兩筆", async () => {
+    const north = await site("北廠");
+    const a01 = await lift(north, "A-01");
+    const a02 = await lift(north, "A-02");
+    const ming = await user("王小明");
+    const chat: CommandContext = { actor: { type: "user", userId: ming.id }, channel: "chat", now };
+    const going = await rules.commands.reserve(chat, { liftId: a01.id, startDate: "2026-12-13", endDate: "2026-12-17" });
+    if (!going.ok) throw new Error(going.error.message);
+    const later = await rules.commands.reserve(chat, { liftId: a02.id, startDate: "2026-12-20", endDate: "2026-12-25" });
+    if (!later.ok) throw new Error(later.error.message);
+
+    const before = await loadUserPlatform(rules, await viewerOf(ming), {}, now);
+    expect(before.mine.map((r) => [r.date, r.endDate, r.activeDays, r.cancellable, r.endableEarly])).toEqual([
+      ["2026-12-13", "2026-12-17", 5, false, true],
+      ["2026-12-20", "2026-12-25", 6, true, false],
+    ]);
+
+    expect((await rules.commands.endReservationEarly(chat, going.value.id)).ok).toBe(true);
+    expect((await rules.commands.adminCancelReservation({ ...admin, now }, later.value.id, { from: "2026-12-22", to: "2026-12-23" })).ok).toBe(true);
+
+    const after = await loadUserPlatform(rules, await viewerOf(ming), {}, now);
+    expect(after.mine.map((r) => [r.date, r.endDate, r.activeDays, r.code])).toEqual([
+      ["2026-12-13", "2026-12-13", 1, "A-01"],
+      ["2026-12-20", "2026-12-21", 2, "A-02"],
+      ["2026-12-24", "2026-12-25", 2, "A-02"],
+    ]);
   });
 
   it("指定過去的日期時看的是今天的車況，不會帶出過去的預約", async () => {

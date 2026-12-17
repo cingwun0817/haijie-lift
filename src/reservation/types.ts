@@ -223,6 +223,8 @@ export type Reservation = {
   activeRange: DateRange | null;
   /** 有效的天數 */
   activeDays: number;
+  /** 使用者提早結束過（有日子因提早結束而釋出） */
+  endedEarly: boolean;
   createdAt: Date;
   /** 建立預約的操作者：使用者本人，或替他補登的管理者；拆段出來的預約是拆段的管理者 */
   createdBy: Actor;
@@ -292,6 +294,9 @@ export type LiftDay = { lift: Lift; site: Site; state: LiftDayState; reservation
 
 /** 車況表：自走車 × 連續的日期；依廠區名稱、再依編號排序 */
 export type Board = {
+  /** 第幾段（今天起的第一段是 0）和最遠可以翻到第幾段 */
+  page: number;
+  lastPage: number;
   dates: string[];
   rows: { lift: Lift; site: Site; cells: { date: string; state: LiftDayState; reservation: ReservationView | null }[] }[];
 };

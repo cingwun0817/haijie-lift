@@ -443,14 +443,14 @@ describe("車況查詢", () => {
     expect(cell.reservation).toEqual(expect.objectContaining({ userPhone: "0987654321", userTrade: "putty" }));
   });
 
-  it("車況表：自走車 × 從今天起 14 天（共 15 天），格子裡是預約人", async () => {
+  it("車況表：自走車 × 從今天起 14 天，格子裡是預約人", async () => {
     await setup();
 
     const board = await rules.queries.board(now);
 
-    expect(board.dates).toHaveLength(15);
+    expect(board.dates).toHaveLength(14);
     expect(board.dates[0]).toBe("2026-12-13");
-    expect(board.dates.at(-1)).toBe("2026-12-27");
+    expect(board.dates.at(-1)).toBe("2026-12-26");
     expect(board.rows.map((r) => r.lift.code)).toEqual(["A-01", "B-01", "C-01"]);
     const cell = (code: string, date: string) => {
       const row = board.rows.find((r) => r.lift.code === code)!;
@@ -460,7 +460,6 @@ describe("車況查詢", () => {
     expect(cell("A-01", "2026-12-13")).toBe("available");
     expect(cell("A-01", "2026-12-14")).toBe("王小明");
     expect(cell("B-01", "2026-12-15")).toBe("李小華");
-    expect(cell("B-01", "2026-12-27")).toBe("王小明");
     expect(cell("C-01", "2026-12-20")).toBe("maintenance");
   });
 
@@ -470,7 +469,50 @@ describe("車況查詢", () => {
     const board = await rules.queries.board(new Date("2026-12-13T16:00:00Z"));
 
     expect(board.dates[0]).toBe("2026-12-14");
-    expect(board.dates.at(-1)).toBe("2026-12-28");
+    expect(board.dates.at(-1)).toBe("2026-12-27");
+  });
+
+  it("車況表翻頁：預設是第一段（今天起 14 天）；下一段每次翻 14 天，最遠到包含今天 + 43 天的那一段", async () => {
+    await setup();
+
+    const first = await rules.queries.board(now);
+    expect(first).toMatchObject({ page: 0, lastPage: 3 });
+
+    const second = await rules.queries.board(now, { page: 1 });
+    expect(second.page).toBe(1);
+    expect([second.dates[0], second.dates.at(-1)]).toEqual(["2026-12-27", "2027-01-09"]);
+    // 第二段第一天是 12/27：李小華之外，王小明 12/27 的預約在這一段
+    expect(second.rows.find((r) => r.lift.code === "B-01")!.cells[0].reservation?.userName).toBe("王小明");
+
+    // 今天 + 43 天是 2027-01-25，落在第四段（2027-01-24 – 2027-02-06）
+    const last = await rules.queries.board(now, { page: 3 });
+    expect([last.dates[0], last.dates.at(-1)]).toEqual(["2027-01-24", "2027-02-06"]);
+    expect(last.dates).toContain("2027-01-25");
+  });
+
+  it("車況表翻頁：最後一段之後不能再往後、第一段之前不能再往前；不認得的頁數當作第一段", async () => {
+    await setup();
+
+    expect((await rules.queries.board(now, { page: 4 })).page).toBe(3);
+    expect((await rules.queries.board(now, { page: 99 })).dates[0]).toBe("2027-01-24");
+    expect((await rules.queries.board(now, { page: -1 })).page).toBe(0);
+    expect((await rules.queries.board(now, { page: Number.NaN })).page).toBe(0);
+    expect((await rules.queries.board(now, { page: 1.5 })).page).toBe(0);
+  });
+
+  it("一段預約在車況表的每一天都顯示預約人；跨過兩段時兩段都顯示", async () => {
+    const a01 = await lift("A-01");
+    const ming = await user("王小明");
+    // 12/23（三）– 12/30（三），跨過第一段（到 12/26）和第二段（12/27 起）
+    const r = await rules.commands.reserve(as(ming), { liftId: a01.id, startDate: "2026-12-23", endDate: "2026-12-30" });
+    if (!r.ok) throw new Error(r.error.message);
+
+    const held = async (page: number) => {
+      const board = await rules.queries.board(now, { page });
+      return board.rows[0].cells.filter((c) => c.reservation?.userName === "王小明").map((c) => c.date);
+    };
+    expect(await held(0)).toEqual(["2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26"]);
+    expect(await held(1)).toEqual(["2026-12-27", "2026-12-28", "2026-12-29", "2026-12-30"]);
   });
 
   it("可預約的自走車：那天沒有被預約、也不在維修中或已除役", async () => {

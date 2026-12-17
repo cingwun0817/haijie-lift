@@ -227,6 +227,27 @@ export function reservationWindow(now: Date): DateRange {
 /** 使用者的開始日最遠可以選到今天起幾天後 */
 export const USER_START_WINDOW_DAYS = 30;
 
+/** 車況表一段顯示幾天；「上一段／下一段」每次翻這麼多天 */
+export const BOARD_PAGE_DAYS = 14;
+
+/**
+ * 車況表最遠可以翻到第幾段（第一段是 0）：包含使用者能預約到的最遠日子
+ * （今天 + USER_START_WINDOW_DAYS + RESERVATION_MAX_DAYS - 1 天）的那一段。
+ */
+export const BOARD_LAST_PAGE = Math.floor((USER_START_WINDOW_DAYS + RESERVATION_MAX_DAYS - 1) / BOARD_PAGE_DAYS);
+
+/** 車況表的頁數：不是整數或小於 0 時是第一段，超過最後一段時是最後一段 */
+export function boardPage(page: number | undefined): number {
+  if (page === undefined || !Number.isInteger(page) || page < 0) return 0;
+  return Math.min(page, BOARD_LAST_PAGE);
+}
+
+/** 車況表某一段的期間：台灣時間的今天起第 page 段，每段 BOARD_PAGE_DAYS 天（含頭尾） */
+export function boardWindow(now: Date, page = 0): DateRange {
+  const from = addDaysToDate(taipeiDate(now), boardPage(page) * BOARD_PAGE_DAYS);
+  return { from, to: addDaysToDate(from, BOARD_PAGE_DAYS - 1) };
+}
+
 /**
  * 使用者可以選的開始日：台灣時間的今天到 USER_START_WINDOW_DAYS 天後（含頭尾）。
  * 結束日可以超過這段期間（最遠到最後一個開始日再加 RESERVATION_MAX_DAYS - 1 天）。
@@ -1847,11 +1868,17 @@ export function createReservationRules(store: Store) {
       return rows.map((r) => r.days[0]);
     },
 
-    /** 車況表：自走車 × 台灣時間的今天起 14 天，依廠區分組；可以只看某個廠區 */
-    async board(now: Date, filter: { siteId?: number } = {}): Promise<Board> {
-      const { from, to } = reservationWindow(now);
+    /**
+     * 車況表：自走車 × 台灣時間的今天起第 page 段（每段 BOARD_PAGE_DAYS 天），依廠區分組；可以只看某個廠區。
+     * page 沒有給時是第一段；超出範圍時見 boardPage。
+     */
+    async board(now: Date, filter: { siteId?: number; page?: number } = {}): Promise<Board> {
+      const page = boardPage(filter.page);
+      const { from, to } = boardWindow(now, page);
       const { dates, rows } = await liftDays(from, to, filter.siteId);
       return {
+        page,
+        lastPage: BOARD_LAST_PAGE,
         dates,
         rows: rows.map(({ lift, site, days }) => ({
           lift,

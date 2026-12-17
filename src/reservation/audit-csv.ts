@@ -16,7 +16,7 @@ const COLUMNS: [header: string, value: (row: AuditEntryView) => string][] = [
   ["廠區", (r) => r.siteName],
   ["自走車編號", (r) => r.liftCode],
   ["自走車名稱", (r) => r.liftName],
-  ["預約日期", (r) => r.reservationDate],
+  ["預約日期範圍", (r) => r.reservationDate],
   ["對象使用者", (r) => r.subjectName],
   ["內容說明", (r) => r.detail],
 ];
