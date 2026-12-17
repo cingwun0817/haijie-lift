@@ -376,7 +376,9 @@ export function UsersTable({
               <Flex vertical gap={4} style={{ marginTop: 8 }}>
                 <Typography.Text type="secondary">今天起的日子已取消，過去的日子保留；停用不推播通知。</Typography.Text>
                 {result.cancelled.map((c) => (
-                  <Typography.Text key={c.id}>取消 {formatRangeLabel({ from: c.date, to: c.endDate })}</Typography.Text>
+                  <Typography.Text key={c.id}>
+                    {c.liftLabel}：取消 {formatRangeLabel({ from: c.date, to: c.endDate })}
+                  </Typography.Text>
                 ))}
               </Flex>
             ),

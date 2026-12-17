@@ -752,6 +752,22 @@ describe("預約管理頁", () => {
     ]);
   });
 
+  it("跨廠區改派其中幾天後，被改派的那幾天在新廠區的列表裡，前後的日子留在原本的廠區", async () => {
+    const ming = await person("王小明");
+    const a03 = await lift(north, "3");
+    const b05 = await lift(south, "5");
+    const r = await reserveFor(systemAdmin, ming, a03, "2026-12-20", undefined, "2026-12-25");
+    expect((await rules.commands.reassignReservation(systemAdmin, r.id, b05.id, { from: "2026-12-22", to: "2026-12-23" })).ok).toBe(true);
+
+    const ranges = async (siteId: number) =>
+      (await rules.queries.reservationList({ siteId })).rows.map((row) => [row.site.name, row.lift.code, row.reservation.activeRange]);
+    expect(await ranges(south.id)).toEqual([["南廠", "5", { from: "2026-12-22", to: "2026-12-23" }]]);
+    expect(await ranges(north.id)).toEqual([
+      ["北廠", "3", { from: "2026-12-20", to: "2026-12-21" }],
+      ["北廠", "3", { from: "2026-12-24", to: "2026-12-25" }],
+    ]);
+  });
+
   it("格式不對的日期忽略", async () => {
     await setup();
 

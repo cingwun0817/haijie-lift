@@ -53,6 +53,7 @@ describe("預約列表的一列", () => {
         note: "早上到",
         status: "active",
         statusLabel: "有效",
+        statusColor: "blue",
       }),
     );
   });
@@ -60,7 +61,7 @@ describe("預約列表的一列", () => {
   it("狀態：有效、提早結束、已取消；每一天都取消時算已取消，即使之前提早結束過", () => {
     expect(reservationRow(item(reservation({}))).statusLabel).toBe("有效");
     expect(reservationRow(item(reservation({ endedEarly: true, activeDays: 2 })))).toEqual(
-      expect.objectContaining({ status: "ended_early", statusLabel: "提早結束" }),
+      expect.objectContaining({ status: "ended_early", statusLabel: "提早結束", statusColor: "orange" }),
     );
     const cancelled = reservation({ status: "cancelled", activeRange: null, activeDays: 0, endedEarly: true });
     expect(reservationRow(item(cancelled))).toEqual(
@@ -129,17 +130,28 @@ describe("補登失敗時的說明", () => {
 });
 
 describe("連帶取消的預約", () => {
-  it("每筆列出預約人和被取消的是哪幾天（不是整段的日期範圍）", () => {
+  const lookups = { lifts: [lift3, lift5], sites: [north, south] };
+
+  it("每筆列出預約人、預約當時的廠區和車號，以及被取消的是哪幾天（不是整段的日期範圍）", () => {
     const r = { ...reservation({ startDate: "2026-12-10", endDate: "2026-12-20" }), userName: "王小明", userPhone: null, userTrade: null };
 
-    expect(cancelledDaysItems([{ reservation: r, days: { from: "2026-12-15", to: "2026-12-20" } }])).toEqual([
-      { id: 1, date: "2026-12-15", endDate: "2026-12-20", userName: "王小明" },
+    expect(cancelledDaysItems([{ reservation: r, days: { from: "2026-12-15", to: "2026-12-20" } }], lookups)).toEqual([
+      { id: 1, date: "2026-12-15", endDate: "2026-12-20", userName: "王小明", liftLabel: "北廠 3" },
     ]);
   });
 
-  it("停用使用者：預約上沒有名字時，用被停用的人的名字", () => {
-    expect(cancelledDaysItems([{ reservation: reservation({ id: 2 }), days: { from: "2026-12-15", to: "2026-12-15" } }], "李小華")).toEqual([
-      { id: 2, date: "2026-12-15", endDate: "2026-12-15", userName: "李小華" },
+  it("停用使用者：預約上沒有名字時用被停用的人的名字；他在不同車上的預約各自寫出車號", () => {
+    const items = cancelledDaysItems(
+      [
+        { reservation: reservation({ id: 2 }), days: { from: "2026-12-15", to: "2026-12-15" } },
+        { reservation: reservation({ id: 3, liftId: lift5.id, siteId: south.id }), days: { from: "2026-12-18", to: "2026-12-19" } },
+      ],
+      { ...lookups, userName: "李小華" },
+    );
+
+    expect(items).toEqual([
+      { id: 2, date: "2026-12-15", endDate: "2026-12-15", userName: "李小華", liftLabel: "北廠 3" },
+      { id: 3, date: "2026-12-18", endDate: "2026-12-19", userName: "李小華", liftLabel: "南廠 5" },
     ]);
   });
 });

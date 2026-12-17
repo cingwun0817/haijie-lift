@@ -21,7 +21,7 @@ export type ReservationActionResult =
 export type AvailableLiftOption = { id: number; code: string; name: string; siteId: number; siteName: string };
 
 /** 管理者指定的日子；沒有給或格式不對時是整段（交給規則模組檢查） */
-function daysOf(input: unknown): DateRange | undefined {
+function daysParam(input: unknown): DateRange | undefined {
   if (typeof input !== "object" || input === null) return undefined;
   const { from, to } = input as Record<string, unknown>;
   return { from: asString(from), to: asString(to) };
@@ -66,7 +66,7 @@ export async function adminReserveAction(input: {
 export async function adminCancelReservationAction(reservationId: number, days?: DateRange): Promise<ReservationActionResult> {
   const ctx = await adminContext();
   const { rules, line } = app();
-  const result = await rules.commands.adminCancelReservation(ctx, Number(reservationId), daysOf(days));
+  const result = await rules.commands.adminCancelReservation(ctx, Number(reservationId), daysParam(days));
   if (!result.ok) return result;
   const report = await line.deliverNotifications(result.notifications);
   revalidatePath("/admin", "layout");
@@ -82,7 +82,7 @@ export async function adminCancelReservationAction(reservationId: number, days?:
 export async function reassignReservationAction(reservationId: number, liftId: number, days?: DateRange): Promise<ReservationActionResult> {
   const ctx = await adminContext();
   const { rules, line } = app();
-  const result = await rules.commands.reassignReservation(ctx, Number(reservationId), Number(liftId), daysOf(days));
+  const result = await rules.commands.reassignReservation(ctx, Number(reservationId), Number(liftId), daysParam(days));
   if (!result.ok) return result;
   const report = await line.deliverNotifications(result.notifications);
   revalidatePath("/admin", "layout");

@@ -62,7 +62,7 @@ export async function setLiftStatusAction(liftId: number, status: LiftStatus): P
   revalidatePath("/admin", "layout");
   return {
     ok: true,
-    cancelled: cancelledDaysItems(result.value.cancelled),
+    cancelled: cancelledDaysItems(result.value.cancelled, { lifts: await rules.queries.listLifts(), sites: await rules.queries.listSites() }),
     notifyFailed: report.failed,
   };
 }

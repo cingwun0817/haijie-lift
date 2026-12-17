@@ -27,10 +27,12 @@ export type DisableUserResult = { ok: true; cancelled: CancelledReservationItem[
 /** 停用使用者，連帶取消他預約裡今天起的日子（過去的日子保留）；不推播 */
 export async function disableUserAction(userId: number): Promise<DisableUserResult> {
   const ctx = await adminContext();
-  const result = await app().rules.commands.disableUser(ctx, Number(userId));
+  const { rules } = app();
+  const result = await rules.commands.disableUser(ctx, Number(userId));
   if (!result.ok) return result;
   revalidatePath("/admin", "layout");
-  return { ok: true, cancelled: cancelledDaysItems(result.value.cancelled, result.value.user.name) };
+  const [lifts, sites] = await Promise.all([rules.queries.listLifts(), rules.queries.listSites()]);
+  return { ok: true, cancelled: cancelledDaysItems(result.value.cancelled, { lifts, sites, userName: result.value.user.name }) };
 }
 
 export async function updateUserAction(userId: number, input: UpdateUserInput): Promise<UserActionResult> {

@@ -156,15 +156,14 @@ export function ReservationsTable({
       width: 170,
       render: (_, r) => (
         <Flex vertical gap={2}>
-          <Tag
-            color={r.status === "cancelled" ? "default" : r.status === "ended_early" ? "orange" : "blue"}
-            style={{ marginInlineEnd: 0, width: "fit-content" }}
-          >
+          <Tag color={r.statusColor} style={{ marginInlineEnd: 0, width: "fit-content" }}>
             {r.statusLabel}
           </Tag>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {r.status === "cancelled" ? (r.cancelledByName ? `由 ${r.cancelledByName} 取消` : "") : `由 ${r.createdByName} 建立`}
-          </Typography.Text>
+          {(r.status !== "cancelled" || r.cancelledByName) && (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {r.status === "cancelled" ? `由 ${r.cancelledByName} 取消` : `由 ${r.createdByName} 建立`}
+            </Typography.Text>
+          )}
         </Flex>
       ),
     },

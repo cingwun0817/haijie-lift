@@ -1,15 +1,16 @@
 // 預約管理頁和車況表的畫面資料：把規則模組的結果轉成瀏覽器用得到的欄位。純函式，不讀資料庫。
 
 import { formatDatesLabel } from "@/lib/taipei-time";
-import { liftLabel, type DateRange, type ReservationListItem, type RuleError } from "@/reservation/types";
+import { liftLabel, type DateRange, type Lift, type ReservationListItem, type RuleError, type Site } from "@/reservation/types";
 
 /** 列表上的狀態：有效、提早結束（使用者提早結束過，還有有效的日子）、已取消（每一天都取消了） */
 export type ReservationRowStatus = "active" | "ended_early" | "cancelled";
 
-export const RESERVATION_ROW_STATUS_LABEL: Record<ReservationRowStatus, string> = {
-  active: "有效",
-  ended_early: "提早結束",
-  cancelled: "已取消",
+/** 列表上每種狀態的名稱和標籤顏色 */
+export const RESERVATION_ROW_STATUS: Record<ReservationRowStatus, { label: string; color: string }> = {
+  active: { label: "有效", color: "blue" },
+  ended_early: { label: "提早結束", color: "orange" },
+  cancelled: { label: "已取消", color: "default" },
 };
 
 /** 預約列表的一列：一段預約一列 */
@@ -32,6 +33,8 @@ export type ReservationRow = {
   note: string;
   status: ReservationRowStatus;
   statusLabel: string;
+  /** 狀態標籤的顏色 */
+  statusColor: string;
   createdByName: string;
   cancelledByName: string | null;
 };
@@ -54,7 +57,8 @@ export function reservationRow(item: ReservationListItem): ReservationRow {
     userName: item.userName,
     note: r.note,
     status,
-    statusLabel: RESERVATION_ROW_STATUS_LABEL[status],
+    statusLabel: RESERVATION_ROW_STATUS[status].label,
+    statusColor: RESERVATION_ROW_STATUS[status].color,
     createdByName: item.createdByName,
     cancelledByName: item.cancelledByName,
   };
@@ -89,16 +93,24 @@ export function reserveErrorView(error: RuleError): { field: ReserveErrorField; 
   return { field, message: error.message, blockedDates };
 }
 
-/** 因為自走車維修中、除役或使用者停用而被取消的一筆預約：被取消的日子從 date 到 endDate */
-export type CancelledReservationItem = { id: number; date: string; endDate: string; userName: string };
+/** 因為自走車維修中、除役或使用者停用而被取消的一筆預約：被取消的日子從 date 到 endDate；liftLabel 是預約當時的廠區＋車號 */
+export type CancelledReservationItem = { id: number; date: string; endDate: string; userName: string; liftLabel: string };
 
 /**
- * 連帶取消的預約，給畫面列出受影響的預約：每筆寫出被取消的是哪幾天（今天起的日子，不是整段的範圍）。
- * userName 是預約上沒有名字時用的名字（停用使用者時就是被停用的人）。
+ * 連帶取消的預約，給畫面列出受影響的預約：每筆寫出預約人、預約當時的廠區和車號、被取消的是哪幾天（今天起的日子，不是整段的範圍）。
+ * lookups.userName 是預約上沒有名字時用的名字（停用使用者時就是被停用的人）。
  */
 export function cancelledDaysItems(
-  cancelled: readonly { reservation: { id: number; userName?: string }; days: DateRange }[],
-  userName = "",
+  cancelled: readonly { reservation: { id: number; liftId: number; siteId: number; userName?: string }; days: DateRange }[],
+  lookups: { lifts: readonly Pick<Lift, "id" | "code">[]; sites: readonly Pick<Site, "id" | "name">[]; userName?: string },
 ): CancelledReservationItem[] {
-  return cancelled.map((c) => ({ id: c.reservation.id, date: c.days.from, endDate: c.days.to, userName: c.reservation.userName ?? userName }));
+  const codes = new Map(lookups.lifts.map((l) => [l.id, l.code]));
+  const siteNames = new Map(lookups.sites.map((s) => [s.id, s.name]));
+  return cancelled.map(({ reservation: r, days }) => ({
+    id: r.id,
+    date: days.from,
+    endDate: days.to,
+    userName: r.userName ?? lookups.userName ?? "",
+    liftLabel: liftLabel(siteNames.get(r.siteId) ?? "", codes.get(r.liftId) ?? ""),
+  }));
 }
