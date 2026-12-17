@@ -28,7 +28,6 @@ import { normalizePhone, PHONE_EXAMPLE, PHONE_FORMAT_MESSAGE } from "@/reservati
 import {
   ROLES,
   TRADE_LABEL,
-  TRADES,
   USER_NAME_MAX_LENGTH,
   type ReservationDayCount,
   type Role,
@@ -37,6 +36,7 @@ import {
   type UserStatus,
 } from "@/reservation/types";
 import { USER_ROLE, USER_STATUS, USER_STATUS_ORDER } from "../../user-status";
+import { TRADE_OPTIONS } from "./trade-options";
 import { userRowActions, type RowActionSlot } from "./row-actions";
 import { roleCellView, roleChangeConfirm } from "./role-change";
 import { activateUserAction, changeUserRoleAction, disableUserAction, updateUserAction } from "./actions";
@@ -63,8 +63,6 @@ const DIVIDER_WIDTH = 1;
 
 type Filter = UserStatus | "all";
 type UserFormValues = { name: string; note?: string; phone?: string; trade?: Trade | null };
-
-const TRADE_OPTIONS = TRADES.map((t) => ({ value: t, label: TRADE_LABEL[t] }));
 
 /** 電話和工種出現之前加入的使用者沒有這兩項，會在點選單時被引導補填 */
 function Missing() {

@@ -97,17 +97,18 @@ export type UserStatus = "pending" | "active" | "disabled";
 /** 名字的長度上限（以字元計，表情符號算一個字） */
 export const USER_NAME_MAX_LENGTH = 50;
 
-/** 工種：使用者的工作類別，固定四種。工種跟著使用者，不跟著預約。 */
-export type Trade = "partition" | "square_tube" | "grouting" | "putty";
+/** 工種：使用者的工作類別，固定五種。工種跟著使用者，不跟著預約。 */
+export type Trade = "partition" | "square_tube" | "grouting" | "putty" | "public_works";
 
 /** 工種的顯示順序；LINE 的按鈕和後台的選單都依這個順序 */
-export const TRADES: readonly Trade[] = ["partition", "square_tube", "grouting", "putty"];
+export const TRADES: readonly Trade[] = ["partition", "square_tube", "grouting", "putty", "public_works"];
 
 export const TRADE_LABEL: Record<Trade, string> = {
   partition: "隔間組裝",
   square_tube: "方管",
   grouting: "灌漿",
   putty: "批土",
+  public_works: "工務",
 };
 
 export function isTrade(value: unknown): value is Trade {

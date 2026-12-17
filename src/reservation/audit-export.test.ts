@@ -95,6 +95,17 @@ describe("操作紀錄下載 CSV", () => {
     expect(lines(csv)).toContainEqual(expect.stringMatching(/,加入,,,,,王小明,工種：隔間組裝$/));
   });
 
+  it("工種是工務的加入和改成工務的修改，內容說明都寫「工務」", async () => {
+    ok(await rules.commands.registerUser({ now: at("2026-12-01T10:00:00") }, { lineUserId: "U-華", name: "李小華", phone: "0912345678", trade: "public_works" }));
+    const ming = await user("王小明", at("2026-12-01T11:00:00"));
+    ok(await rules.commands.updateUser(admin(at("2026-12-02T10:00:00")), ming.id, { name: "王小明", note: "", trade: "public_works" }));
+
+    const csv = lines(await exportCsv(admin()));
+
+    expect(csv).toContainEqual(expect.stringMatching(/,加入,,,,,李小華,工種：工務$/));
+    expect(csv).toContainEqual(expect.stringMatching(/,王小明,工種：隔間組裝 → 工務$/));
+  });
+
   it("內容含逗號、雙引號、換行時，用雙引號包起來，雙引號重複一次", async () => {
     const north = await site("北廠");
     const a01 = await lift(north, "A-01");
