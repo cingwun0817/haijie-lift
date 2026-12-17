@@ -7,12 +7,14 @@ import type {
   AuditTarget,
   Channel,
   DateRange,
+  DayCancelReason,
   Lift,
   LiftStatus,
   RegistrationDraft,
   RepairReport,
   RepairStatus,
   Reservation,
+  ReservationDay,
   ReservationFilter,
   Site,
   SiteStatus,
@@ -29,8 +31,8 @@ export type LiftPatch = Partial<Pick<Lift, "siteId" | "name" | "note" | "status"
 export type NewUser = Omit<User, "id" | "phone" | "trade"> & Partial<Pick<User, "phone" | "trade">>;
 export type UserPatch = Partial<Pick<User, "name" | "note" | "status" | "role" | "phone" | "trade">>;
 
-/** 備註沒有給時存成空字串 */
-export type NewReservation = Omit<Reservation, "id" | "status" | "note" | "cancelledAt" | "cancelledBy"> &
+/** 新的預約：備註沒有給時存成空字串；startDate 到 endDate（含）的每一天都是有效的 */
+export type NewReservation = Pick<Reservation, "startDate" | "endDate" | "liftId" | "siteId" | "userId" | "createdAt" | "createdBy"> &
   Partial<Pick<Reservation, "note">>;
 
 export type NewRepairReport = Pick<RepairReport, "liftId" | "siteId" | "reporterId" | "description" | "createdAt">;
@@ -51,7 +53,7 @@ export type Admin = { id: number; username: string; passwordHash: string };
 
 /**
  * 違反的唯一性約束：廠區名稱（siteName）、同一廠區內的自走車編號（code）、LINE user ID、管理者帳號，
- * 以及有效預約的「同一台自走車同一天」（liftDate）和「同一位使用者同一天」（userDate）。
+ * 以及有效預約日的「同一台自走車同一天」（liftDate）和「同一位使用者同一天」（userDate）。
  */
 export type UniqueField = "siteName" | "code" | "lineUserId" | "username" | "liftDate" | "userDate";
 
@@ -132,44 +134,59 @@ export interface Store {
 
   reservations: {
     /**
-     * 建立一筆有效預約。同一天已有同一台自走車的有效預約時丟出 UniqueViolationError("liftDate")；
-     * 同一天已有同一位使用者的有效預約時丟出 UniqueViolationError("userDate")。
+     * 建立一筆有效預約，連同 startDate 到 endDate（含）的每一天，在同一個交易裡寫入（交易外呼叫時也是整筆成立或不成立）。
+     * 任何一天已有同一台自走車的有效預約日時丟出 UniqueViolationError("liftDate")；
+     * 任何一天已有同一位使用者的有效預約日時丟出 UniqueViolationError("userDate")。丟出錯誤時什麼都沒有寫入。
      */
     insert(reservation: NewReservation): Promise<Reservation>;
     /** 找不到時回傳 null；已取消的預約也找得到 */
     findById(id: number): Promise<Reservation | null>;
     /**
-     * 在交易中讀取並鎖住這筆預約（含已取消的），直到交易結束；其他交易要鎖同一筆時會等待。
-     * 用來讓「使用者取消」和「管理者改派、取消」同一筆預約不會交錯。找不到時回傳 null。
+     * 在交易中讀取並鎖住這筆預約和它的每一天（含已取消的），直到交易結束；其他交易要鎖同一筆時會等待。
+     * 用來讓使用者取消、提早結束和管理者改派、取消同一筆預約不會交錯。找不到時回傳 null。
      */
     lock(id: number): Promise<Reservation | null>;
+    /** 這筆預約的每一天（含已取消的），依日期排序；找不到時是空陣列 */
+    days(id: number): Promise<ReservationDay[]>;
     /**
-     * 把有效預約標示為已取消（軟刪除，紀錄保留）。
-     * 回傳取消後的預約；找不到或已經取消時回傳 null，不做任何修改。
+     * 把這筆預約在 range（含頭尾）裡的有效日子標示為已取消（軟刪除，紀錄保留），記下原因、時間和操作者。
+     * 回傳這次被取消的日子（依日期排序）；沒有符合的日子時回傳空陣列，不做任何修改。
      */
-    cancel(id: number, cancellation: { at: Date; by: Actor }): Promise<Reservation | null>;
+    cancelDays(id: number, range: DateRange, cancellation: { at: Date; by: Actor; reason: DayCancelReason }): Promise<ReservationDay[]>;
     /**
-     * 把有效預約改派到另一台自走車（同一天、同一位使用者），一併改成那台車所在的廠區。
+     * 拆段：把這筆預約在 range（含頭尾）裡的日子搬到一筆新的預約（同一位使用者、沿用備註，splitFromId 是原本這筆），
+     * 新預約和搬過去的日子改成 to 的自走車和廠區（和原本相同時就是只拆段、不改派）；
+     * 原本這筆的開始日、結束日縮成剩下的日子。回傳新的預約；找不到這筆或 range 裡沒有日子時回傳 null，不做任何修改。
+     * 那幾天 to 的自走車已有別的有效預約日時丟出 UniqueViolationError("liftDate")，不做任何修改。
+     */
+    split(
+      id: number,
+      range: DateRange,
+      to: { liftId: number; siteId: number },
+      meta: { createdAt: Date; createdBy: Actor },
+    ): Promise<Reservation | null>;
+    /**
+     * 整筆改派：把預約和它的每一天改成另一台自走車和那台車所在的廠區，其他欄位不變。
      * 回傳改派後的預約；找不到或已經取消時回傳 null，不做任何修改。
-     * 那天那台車已有別的有效預約時丟出 UniqueViolationError("liftDate")，不做任何修改。
+     * 任何一天那台車已有別的有效預約日時丟出 UniqueViolationError("liftDate")，不做任何修改。
      */
     reassign(id: number, to: { liftId: number; siteId: number }): Promise<Reservation | null>;
-    /** 依條件（見 ReservationFilter）列出預約，包含已取消的；依日期、再依 id 排序 */
+    /** 依條件（見 ReservationFilter）列出預約，包含已取消的；依開始日、再依 id 排序 */
     list(filter?: ReservationFilter): Promise<Reservation[]>;
-    /** from 到 to（含）之間的有效預約，依日期、再依 id 排序 */
-    listActive(range: DateRange): Promise<Reservation[]>;
-    /** 某位使用者 from（含）以後的有效預約，依日期、再依 id 排序 */
+    /** from 到 to（含）之間的有效預約日，依日期、再依自走車 id 排序 */
+    listActiveDays(range: DateRange): Promise<ReservationDay[]>;
+    /** 某位使用者在 from（含）以後還有有效日子的預約，依開始日、再依 id 排序 */
     listActiveForUser(userId: number, from: string): Promise<Reservation[]>;
     /**
-     * 某台自走車 from（含）以後的有效預約，依日期、再依 id 排序。
-     * 在交易中呼叫時鎖住這些預約直到交易結束，其他交易不能同時取消它們。
+     * 某台自走車 from（含）以後的有效預約日，依日期排序。
+     * 在交易中呼叫時鎖住這些日子直到交易結束，其他交易不能同時取消它們。
      */
-    lockActiveForLift(liftId: number, from: string): Promise<Reservation[]>;
+    lockActiveDaysForLift(liftId: number, from: string): Promise<ReservationDay[]>;
     /**
-     * 某位使用者 from（含）以後的有效預約，依日期、再依 id 排序。
-     * 在交易中呼叫時鎖住這些預約直到交易結束，其他交易不能同時取消它們。
+     * 某位使用者 from（含）以後的有效預約日，依日期排序。
+     * 在交易中呼叫時鎖住這些日子直到交易結束，其他交易不能同時取消它們。
      */
-    lockActiveForUser(userId: number, from: string): Promise<Reservation[]>;
+    lockActiveDaysForUser(userId: number, from: string): Promise<ReservationDay[]>;
   };
 
   repairReports: {

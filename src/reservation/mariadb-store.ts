@@ -8,6 +8,7 @@ import {
   type UniqueField,
   type UserPatch,
 } from "./store";
+import { datesOf, summarizeReservation, type ReservationHeader } from "./reservation-days";
 import { TRANSACTION_RETRIES, withTransactionRetry } from "./transaction-retry";
 import type {
   Actor,
@@ -21,7 +22,9 @@ import type {
   RegistrationDraft,
   RepairReport,
   RepairStatus,
+  DayCancelReason,
   Reservation,
+  ReservationDay,
   ReservationStatus,
   Role,
   Trade,
@@ -54,15 +57,25 @@ type RegistrationDraftRow = RowDataPacket & {
 };
 type ReservationRow = RowDataPacket & {
   id: number;
+  start_date: string;
+  end_date: string;
+  lift_id: number;
+  site_id: number;
+  user_id: number;
+  created_at: Date;
+  created_by_type: Actor["type"];
+  created_by_id: number;
+  note: string;
+  split_from_id: number | null;
+};
+type ReservationDayRow = RowDataPacket & {
+  reservation_id: number;
   date: string;
   lift_id: number;
   site_id: number;
   user_id: number;
   status: ReservationStatus;
-  created_at: Date;
-  created_by_type: Actor["type"];
-  created_by_id: number;
-  note: string;
+  cancel_reason: DayCancelReason | null;
   cancelled_at: Date | null;
   cancelled_by_type: Actor["type"] | null;
   cancelled_by_id: number | null;
@@ -99,7 +112,10 @@ const LIFT_COLUMNS = "id, site_id, code, name, note, status";
 const USER_COLUMNS = "id, line_user_id, name, phone, trade, status, role, note, created_at";
 // DATE 欄位以字串讀回，不經過 JavaScript 的 Date（會受時區影響）
 const RESERVATION_COLUMNS =
-  "id, DATE_FORMAT(date, '%Y-%m-%d') AS date, lift_id, site_id, user_id, status, created_at, created_by_type, created_by_id, note, " +
+  "id, DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date, DATE_FORMAT(end_date, '%Y-%m-%d') AS end_date, " +
+  "lift_id, site_id, user_id, created_at, created_by_type, created_by_id, note, split_from_id";
+const DAY_COLUMNS =
+  "reservation_id, DATE_FORMAT(date, '%Y-%m-%d') AS date, lift_id, site_id, user_id, status, cancel_reason, " +
   "cancelled_at, cancelled_by_type, cancelled_by_id";
 
 function toUser(r: UserRow): User {
@@ -140,21 +156,39 @@ function actorId(actor: Actor): number {
   return actor.type === "admin" ? actor.adminId : actor.userId;
 }
 
-function toReservation(r: ReservationRow): Reservation {
+function toReservationHeader(r: ReservationRow): ReservationHeader {
   return {
     id: r.id,
+    startDate: r.start_date,
+    endDate: r.end_date,
+    liftId: r.lift_id,
+    siteId: r.site_id,
+    userId: r.user_id,
+    createdAt: r.created_at,
+    createdBy: toActor(r.created_by_type, r.created_by_id),
+    note: r.note,
+    splitFromId: r.split_from_id,
+  };
+}
+
+function toReservationDay(r: ReservationDayRow): ReservationDay {
+  return {
+    reservationId: r.reservation_id,
     date: r.date,
     liftId: r.lift_id,
     siteId: r.site_id,
     userId: r.user_id,
     status: r.status,
-    createdAt: r.created_at,
-    createdBy: toActor(r.created_by_type, r.created_by_id),
-    note: r.note,
+    cancelReason: r.cancel_reason,
     cancelledAt: r.cancelled_at,
     cancelledBy:
       r.cancelled_by_type && r.cancelled_by_id !== null ? toActor(r.cancelled_by_type, r.cancelled_by_id) : null,
   };
+}
+
+/** 違反的是哪一個「一天一車一人」的唯一索引 */
+function dayUniqueField(message: string): UniqueField {
+  return message.includes("uq_reservation_days_user_date") ? "userDate" : "liftDate";
 }
 
 const REPAIR_COLUMNS =
@@ -214,7 +248,11 @@ const LIFT_PATCH_COLUMNS: Record<keyof LiftPatch, string> = {
   status: "status",
 };
 
-function bind(db: Db, transaction: Store["transaction"]): Store {
+/**
+ * inTransaction：db 是交易中的連線。不在交易中時，要寫好幾個資料表的操作（例如建立預約和它的每一天）
+ * 另外開一個交易執行，確保整筆成立或不成立。
+ */
+function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean): Store {
   const sites: Store["sites"] = {
     async insert(input) {
       const [res] = await rethrowUnique("siteName", () =>
@@ -362,72 +400,145 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
     },
   };
 
+  /** 從主表的列讀出每一天，組成完整的預約；lock 時一併鎖住每一天 */
+  async function hydrate(rows: ReservationRow[], lock = false): Promise<Reservation[]> {
+    if (rows.length === 0) return [];
+    const [dayRows] = await db.query<ReservationDayRow[]>(
+      `SELECT ${DAY_COLUMNS} FROM reservation_days WHERE reservation_id IN (?) ORDER BY date, lift_id${lock ? " FOR UPDATE" : ""}`,
+      [rows.map((r) => r.id)],
+    );
+    const days = dayRows.map(toReservationDay);
+    return rows.map((r) => summarizeReservation(toReservationHeader(r), days.filter((d) => d.reservationId === r.id)));
+  }
+
+  async function headerRows(id: number, lock: boolean): Promise<ReservationRow[]> {
+    const [rows] = await db.query<ReservationRow[]>(
+      `SELECT ${RESERVATION_COLUMNS} FROM reservations WHERE id = ?${lock ? " FOR UPDATE" : ""}`,
+      [id],
+    );
+    return rows;
+  }
+
+  async function dayRows(where: string, params: unknown[], lock = false): Promise<ReservationDay[]> {
+    const [rows] = await db.query<ReservationDayRow[]>(
+      `SELECT ${DAY_COLUMNS} FROM reservation_days WHERE ${where} ORDER BY date, lift_id${lock ? " FOR UPDATE" : ""}`,
+      params,
+    );
+    return rows.map(toReservationDay);
+  }
+
+  // 下面的寫入都只用鎖定讀取（MariaDB 的一般讀取會建立讀取快照，之後的鎖定讀取會衝突）
   const reservations: Store["reservations"] = {
     async insert(input) {
-      const [res] = await rethrowUnique(
-        (message) => (message.includes("uq_reservations_user_date") ? "userDate" : "liftDate"),
-        () =>
-          db.query<ResultSetHeader>(
-            `INSERT INTO reservations (date, lift_id, site_id, user_id, status, created_at, created_by_type, created_by_id, note)
-             VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
-            [
-              input.date,
-              input.liftId,
-              input.siteId,
-              input.userId,
-              input.createdAt,
-              input.createdBy.type,
-              actorId(input.createdBy),
-              input.note ?? "",
-            ],
-          ),
+      if (!inTransaction) return transaction((tx) => tx.reservations.insert(input));
+      const [res] = await db.query<ResultSetHeader>(
+        `INSERT INTO reservations (start_date, end_date, lift_id, site_id, user_id, created_at, created_by_type, created_by_id, note)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          input.startDate,
+          input.endDate,
+          input.liftId,
+          input.siteId,
+          input.userId,
+          input.createdAt,
+          input.createdBy.type,
+          actorId(input.createdBy),
+          input.note ?? "",
+        ],
       );
-      return structuredClone({
-        id: res.insertId,
-        ...input,
-        note: input.note ?? "",
-        status: "active" as const,
-        cancelledAt: null,
-        cancelledBy: null,
-      });
+      const id = res.insertId;
+      const dates = datesOf({ from: input.startDate, to: input.endDate });
+      await rethrowUnique(dayUniqueField, () =>
+        db.query(
+          "INSERT INTO reservation_days (reservation_id, date, lift_id, site_id, user_id, status) VALUES ?",
+          [dates.map((date) => [id, date, input.liftId, input.siteId, input.userId, "active"])],
+        ),
+      );
+      const [created] = await hydrate(await headerRows(id, true), true);
+      return created;
     },
     async findById(id) {
-      const [rows] = await db.query<ReservationRow[]>(`SELECT ${RESERVATION_COLUMNS} FROM reservations WHERE id = ?`, [id]);
-      return rows[0] ? toReservation(rows[0]) : null;
+      const [r] = await hydrate(await headerRows(id, false));
+      return r ?? null;
     },
     async lock(id) {
-      const [rows] = await db.query<ReservationRow[]>(`SELECT ${RESERVATION_COLUMNS} FROM reservations WHERE id = ? FOR UPDATE`, [id]);
-      return rows[0] ? toReservation(rows[0]) : null;
+      const [r] = await hydrate(await headerRows(id, true), true);
+      return r ?? null;
     },
-    async cancel(id, { at, by }) {
-      // 條件裡帶 status = 'active'：同時取消兩次時，後到的一次影響 0 列
-      const [res] = await db.query<ResultSetHeader>(
-        `UPDATE reservations SET status = 'cancelled', cancelled_at = ?, cancelled_by_type = ?, cancelled_by_id = ?
-         WHERE id = ? AND status = 'active'`,
-        [at, by.type, actorId(by), id],
+    async days(id) {
+      return dayRows("reservation_id = ?", [id]);
+    },
+    async cancelDays(id, range, cancellation) {
+      if (!inTransaction) return transaction((tx) => tx.reservations.cancelDays(id, range, cancellation));
+      const targets = await dayRows("reservation_id = ? AND status = 'active' AND date BETWEEN ? AND ?", [id, range.from, range.to], true);
+      if (targets.length === 0) return [];
+      const { at, by, reason } = cancellation;
+      await db.query(
+        `UPDATE reservation_days SET status = 'cancelled', cancel_reason = ?, cancelled_at = ?, cancelled_by_type = ?, cancelled_by_id = ?
+         WHERE reservation_id = ? AND status = 'active' AND date BETWEEN ? AND ?`,
+        [reason, at, by.type, actorId(by), id, range.from, range.to],
       );
-      return res.affectedRows === 0 ? null : reservations.findById(id);
+      return dayRows("reservation_id = ? AND date IN (?)", [id, targets.map((d) => d.date)], true);
     },
-    async reassign(id, to) {
-      // 條件裡帶 status = 'active'：已經取消的預約影響 0 列
-      const [res] = await rethrowUnique("liftDate", () =>
-        db.query<ResultSetHeader>("UPDATE reservations SET lift_id = ?, site_id = ? WHERE id = ? AND status = 'active'", [
+    async split(id, range, to, meta) {
+      if (!inTransaction) return transaction((tx) => tx.reservations.split(id, range, to, meta));
+      const [header] = await headerRows(id, true);
+      if (!header) return null;
+      const moving = await dayRows("reservation_id = ? AND date BETWEEN ? AND ?", [id, range.from, range.to], true);
+      if (moving.length === 0) return null;
+      const [res] = await db.query<ResultSetHeader>(
+        `INSERT INTO reservations
+          (start_date, end_date, lift_id, site_id, user_id, created_at, created_by_type, created_by_id, note, split_from_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          moving[0].date,
+          moving[moving.length - 1].date,
           to.liftId,
           to.siteId,
+          header.user_id,
+          meta.createdAt,
+          meta.createdBy.type,
+          actorId(meta.createdBy),
+          header.note,
           id,
-        ]),
+        ],
       );
-      return res.affectedRows === 0 ? null : reservations.findById(id);
+      await rethrowUnique("liftDate", () =>
+        db.query(
+          "UPDATE reservation_days SET reservation_id = ?, lift_id = ?, site_id = ? WHERE reservation_id = ? AND date BETWEEN ? AND ?",
+          [res.insertId, to.liftId, to.siteId, id, range.from, range.to],
+        ),
+      );
+      const rest = await dayRows("reservation_id = ?", [id], true);
+      if (rest.length > 0) {
+        await db.query("UPDATE reservations SET start_date = ?, end_date = ? WHERE id = ?", [rest[0].date, rest[rest.length - 1].date, id]);
+      }
+      const [created] = await hydrate(await headerRows(res.insertId, true), true);
+      return created;
+    },
+    async reassign(id, to) {
+      if (!inTransaction) return transaction((tx) => tx.reservations.reassign(id, to));
+      const [header] = await headerRows(id, true);
+      if (!header) return null;
+      const days = await dayRows("reservation_id = ?", [id], true);
+      if (!days.some((d) => d.status === "active")) return null;
+      await rethrowUnique("liftDate", () =>
+        db.query("UPDATE reservation_days SET lift_id = ?, site_id = ? WHERE reservation_id = ?", [to.liftId, to.siteId, id]),
+      );
+      await db.query("UPDATE reservations SET lift_id = ?, site_id = ? WHERE id = ?", [to.liftId, to.siteId, id]);
+      const [after] = await hydrate(await headerRows(id, true), true);
+      return after;
     },
     async list(filter = {}) {
       const where: string[] = [];
       const params: unknown[] = [];
+      // 日期範圍：和預約的範圍有重疊就列出
       if (filter.from !== undefined) {
-        where.push("date >= ?");
+        where.push("end_date >= ?");
         params.push(filter.from);
       }
       if (filter.to !== undefined) {
-        where.push("date <= ?");
+        where.push("start_date <= ?");
         params.push(filter.to);
       }
       if (filter.liftId !== undefined) {
@@ -442,45 +553,31 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
         where.push("site_id = ?");
         params.push(filter.siteId);
       }
-      let sql = `SELECT ${RESERVATION_COLUMNS} FROM reservations${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY date, id`;
+      let sql = `SELECT ${RESERVATION_COLUMNS} FROM reservations${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY start_date, id`;
       if (filter.limit !== undefined) {
         sql += " LIMIT ?";
         params.push(filter.limit);
       }
       const [rows] = await db.query<ReservationRow[]>(sql, params);
-      return rows.map(toReservation);
+      return hydrate(rows);
+    },
+    async listActiveDays({ from, to }) {
+      return dayRows("status = 'active' AND date BETWEEN ? AND ?", [from, to]);
     },
     async listActiveForUser(userId, from) {
       const [rows] = await db.query<ReservationRow[]>(
         `SELECT ${RESERVATION_COLUMNS} FROM reservations
-         WHERE status = 'active' AND user_id = ? AND date >= ? ORDER BY date, id`,
+         WHERE id IN (SELECT reservation_id FROM reservation_days WHERE status = 'active' AND user_id = ? AND date >= ?)
+         ORDER BY start_date, id`,
         [userId, from],
       );
-      return rows.map(toReservation);
+      return hydrate(rows);
     },
-    async lockActiveForLift(liftId, from) {
-      const [rows] = await db.query<ReservationRow[]>(
-        `SELECT ${RESERVATION_COLUMNS} FROM reservations
-         WHERE status = 'active' AND lift_id = ? AND date >= ? ORDER BY date, id FOR UPDATE`,
-        [liftId, from],
-      );
-      return rows.map(toReservation);
+    async lockActiveDaysForLift(liftId, from) {
+      return dayRows("status = 'active' AND lift_id = ? AND date >= ?", [liftId, from], true);
     },
-    async lockActiveForUser(userId, from) {
-      const [rows] = await db.query<ReservationRow[]>(
-        `SELECT ${RESERVATION_COLUMNS} FROM reservations
-         WHERE status = 'active' AND user_id = ? AND date >= ? ORDER BY date, id FOR UPDATE`,
-        [userId, from],
-      );
-      return rows.map(toReservation);
-    },
-    async listActive({ from, to }) {
-      const [rows] = await db.query<ReservationRow[]>(
-        `SELECT ${RESERVATION_COLUMNS} FROM reservations
-         WHERE status = 'active' AND date BETWEEN ? AND ? ORDER BY date, id`,
-        [from, to],
-      );
-      return rows.map(toReservation);
+    async lockActiveDaysForUser(userId, from) {
+      return dayRows("status = 'active' AND user_id = ? AND date >= ?", [userId, from], true);
     },
   };
 
@@ -643,13 +740,15 @@ function bind(db: Db, transaction: Store["transaction"]): Store {
  */
 export function createMariaDbStore(pool: Pool, { transactionRetries = TRANSACTION_RETRIES } = {}): Store {
   return withTransactionRetry(
-    bind(pool, async (fn) => {
+    bind(
+      pool,
+      async (fn) => {
       const conn = await pool.getConnection();
       let broken = false;
       try {
         await conn.beginTransaction();
         // 交易內再呼叫 transaction 時，直接沿用同一個連線
-        const tx: Store = bind(conn, (inner) => inner(tx));
+        const tx: Store = bind(conn, (inner) => inner(tx), true);
         const result = await fn(tx);
         await conn.commit();
         return result;
@@ -665,7 +764,9 @@ export function createMariaDbStore(pool: Pool, { transactionRetries = TRANSACTIO
         if (broken) conn.destroy();
         else conn.release();
       }
-    }),
+      },
+      false,
+    ),
     transactionRetries,
   );
 }

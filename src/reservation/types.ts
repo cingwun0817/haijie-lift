@@ -150,42 +150,96 @@ export type RegistrationDraft = {
 export type UserDisableOutcome = { user: User; cancelled: Reservation[] };
 
 /**
- * 每位使用者的預約天數，只計算有效預約。同一天一位使用者只能有一筆有效預約，所以筆數就是天數。
- * thisMonth 是預約日期落在台灣時間本月（1 日到月底，含之後的日期）的天數；total 是全部的天數。
+ * 每位使用者的預約天數，只計算有效的日子（取消和提早結束釋出的日子不算）。
+ * thisMonth 是日期落在台灣時間本月（1 日到月底，含之後的日期）的天數；total 是全部的天數。
  */
 export type ReservationDayCount = { thisMonth: number; total: number };
 
-/** 預約狀態：有效、已取消（取消採軟刪除，紀錄保留）。 */
+/** 預約日的狀態：有效、已取消（取消採軟刪除，紀錄保留）。 */
 export type ReservationStatus = "active" | "cancelled";
 
+/** 一筆預約最長幾天（開始日和結束日都算） */
+export const RESERVATION_MAX_DAYS = 14;
+
 /**
- * 預約：某位使用者對某台自走車、某一天的使用登記，本身即是使用紀錄。
- * 同一天的有效預約中，一台自走車和一位使用者都只能出現一次。
+ * 某一天被取消的原因：使用者取消、管理者取消、提早結束、自走車設成維修中、自走車除役、使用者被停用。
  */
-export type Reservation = {
-  id: number;
+export type DayCancelReason = "user_cancelled" | "manager_cancelled" | "ended_early" | "maintenance" | "retired" | "user_disabled";
+
+export const DAY_CANCEL_REASONS: readonly DayCancelReason[] = [
+  "user_cancelled",
+  "manager_cancelled",
+  "ended_early",
+  "maintenance",
+  "retired",
+  "user_disabled",
+];
+
+export const DAY_CANCEL_REASON_LABEL: Record<DayCancelReason, string> = {
+  user_cancelled: "使用者取消",
+  manager_cancelled: "管理者取消",
+  ended_early: "提早結束",
+  maintenance: "自走車設成維修中",
+  retired: "自走車除役",
+  user_disabled: "使用者被停用",
+};
+
+/**
+ * 預約日：一筆預約裡的某一天（ADR-0002）。「一天一車一人」由有效的預約日把關：
+ * 同一天的有效預約日中，一台自走車和一位使用者都只能出現一次。
+ */
+export type ReservationDay = {
+  reservationId: number;
   /** 台灣時間的日期（YYYY-MM-DD） */
   date: string;
   liftId: number;
-  /** 預約當時自走車所在的廠區；之後車子換廠區也不會改變 */
+  /** 這一天記下的廠區（預約或改派當時自走車所在的廠區） */
   siteId: number;
   userId: number;
   status: ReservationStatus;
+  /** 取消的原因、時間和操作者；有效的日子是 null */
+  cancelReason: DayCancelReason | null;
+  cancelledAt: Date | null;
+  cancelledBy: Actor | null;
+};
+
+/**
+ * 預約：某位使用者對某台自走車、一段連續日期的使用登記，本身即是使用紀錄（ADR-0002）。
+ * startDate～endDate 是這筆預約的每一天（含已取消、已提早結束釋出的日子）；
+ * 有效的日子永遠是連續的一段（activeRange）。
+ */
+export type Reservation = {
+  id: number;
+  /** 台灣時間的日期（YYYY-MM-DD），含頭尾 */
+  startDate: string;
+  endDate: string;
+  liftId: number;
+  /** 預約當時自走車所在的廠區；之後車子換廠區也不會改變。改派到別的廠區時，改派出去的那段記成新廠區 */
+  siteId: number;
+  userId: number;
+  /** 有效（還有任何一天有效）或已取消（每一天都取消了） */
+  status: ReservationStatus;
+  /** 有效的日子；全部取消時是 null */
+  activeRange: DateRange | null;
+  /** 有效的天數 */
+  activeDays: number;
   createdAt: Date;
-  /** 建立預約的操作者：使用者本人，或替他補登的管理者 */
+  /** 建立預約的操作者：使用者本人，或替他補登的管理者；拆段出來的預約是拆段的管理者 */
   createdBy: Actor;
-  /** 選填的備註；沒有填時是空字串 */
+  /** 選填的備註；沒有填時是空字串。拆段時沿用原本的備註 */
   note: string;
-  /** 取消的時間和操作者；有效預約是 null */
+  /** 從哪一筆預約拆出來；不是拆出來的是 null */
+  splitFromId: number | null;
+  /** 每一天都取消時，最後一次取消的時間和操作者；還有有效的日子時是 null */
   cancelledAt: Date | null;
   cancelledBy: Actor | null;
 };
 
 /**
  * 預約管理頁的篩選條件；沒有給的條件不篩選，給了多個條件時要全部符合。已取消的預約也包含在內。
- * - from／to：預約日期的範圍（台灣時間的 YYYY-MM-DD，含頭尾）。
+ * - from／to：日期範圍（台灣時間的 YYYY-MM-DD，含頭尾）；預約的日期範圍和它有重疊就列出。
  * - siteId：預約當時的廠區。
- * - limit：最多回傳幾筆（依日期、再依 id 排序，從最前面開始）。
+ * - limit：最多回傳幾筆（依開始日、再依 id 排序，從最前面開始）。
  */
 export type ReservationFilter = {
   from?: string;
@@ -220,7 +274,18 @@ export type LiftDayState = "available" | "reserved" | "maintenance";
 /**
  * 「我的預約」的一筆：預約、預約的自走車、預約當時的廠區，以及現在還能不能由使用者自己取消
  */
-export type MyReservation = { reservation: Reservation; lift: Lift; site: Site; cancellable: boolean };
+export type MyReservation = {
+  reservation: Reservation;
+  lift: Lift;
+  site: Site;
+  /** 現在還能整段取消（開始前一天 23:59 以前） */
+  cancellable: boolean;
+  /** 現在可以提早結束（已經開始、今天不是最後一天） */
+  endableEarly: boolean;
+};
+
+/** 「某段日期整段都可以預約的車」的一台：附上所在的廠區和待處理報修的件數（0 表示沒有） */
+export type RangeAvailableLift = { lift: Lift; site: Site; openRepairs: number };
 
 /** 某台自走車在某一天的車況；site 是車子目前所在的廠區 */
 export type LiftDay = { lift: Lift; site: Site; state: LiftDayState; reservation: ReservationView | null };
@@ -298,6 +363,7 @@ export type AuditAction =
   | "reservation.created"
   | "reservation.cancelled"
   | "reservation.reassigned"
+  | "reservation.ended_early"
   | "repair.reported"
   | "repair.resolved"
   | "audit_log.exported";
@@ -307,6 +373,7 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   "reservation.created": "預約",
   "reservation.cancelled": "取消預約",
   "reservation.reassigned": "改派預約",
+  "reservation.ended_early": "提早結束",
   "lift.created": "新增自走車",
   "lift.updated": "修改自走車",
   "lift.maintenance_started": "設定維修中",
@@ -392,15 +459,16 @@ export type AuditFilter = {
  * - user.activated：帳號被管理者啟用。
  * - reservation.cancelled_by_lift：預約的自走車被設成維修中或已除役，預約因此被取消；
  *   同一位使用者在這台車上被取消的所有日期合成一則（依日期排序）。
- * - reservation.cancelled_by_manager：管理者在平台上取消了他的預約。
- * - reservation.reassigned：管理者在平台上把他的預約改派到同一天的另一台自走車；to 是新的車。
+ * - reservation.cancelled_by_manager：管理者在平台上取消了他的預約（整段或其中幾天）；range 是被取消的日子。
+ * - reservation.reassigned：管理者在平台上把他的預約（整段或其中幾天）改派到另一台自走車，可以是別的廠區；
+ *   range 是被改派的日子，from 是原本的車（原廠區），to 是新的車（新廠區）。
  */
 export type NotifiedLift = Pick<Lift, "id" | "code" | "name"> & { siteName: string };
 
 export type Notification =
   | { userId: number; kind: "user.activated" }
-  | { userId: number; kind: "reservation.cancelled_by_manager"; date: string; lift: NotifiedLift }
-  | { userId: number; kind: "reservation.reassigned"; date: string; from: NotifiedLift; to: NotifiedLift }
+  | { userId: number; kind: "reservation.cancelled_by_manager"; range: DateRange; lift: NotifiedLift }
+  | { userId: number; kind: "reservation.reassigned"; range: DateRange; from: NotifiedLift; to: NotifiedLift }
   | {
       userId: number;
       kind: "reservation.cancelled_by_lift";
@@ -437,6 +505,7 @@ export type RuleErrorCode =
   | "reservation_not_active"
   | "reservation_reassigned"
   | "cancel_deadline_passed"
+  | "cannot_end_early"
   | "repair_not_found"
   | "repair_already_resolved"
   | "forbidden"
@@ -446,6 +515,8 @@ export type RuleError = {
   code: RuleErrorCode;
   /** 給人看的原因 */
   message: string;
+  /** 預約一段日期時卡住的日期（依日期排序）；只有 lift_taken、user_has_reservation 會帶 */
+  blockedDates?: string[];
 };
 
 export type CommandResult<T> =
