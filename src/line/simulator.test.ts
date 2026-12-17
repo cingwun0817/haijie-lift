@@ -87,7 +87,7 @@ describe("LINE 模擬器", () => {
     expect(await rules.queries.listUsers()).toHaveLength(1);
   });
 
-  it("可以按快速回覆和 Flex 卡片上的按鈕：用日期選擇器挑一天、選廠區，再按車況卡片上的「預約」", async () => {
+  it("可以按快速回覆和 Flex 卡片上的按鈕：用日期選擇器挑開始日和結束日、選廠區，再按選車卡片上的「預約」", async () => {
     const { lineUserId } = sim.addIdentity("測試甲");
     await join(lineUserId, "王小明");
     const user = await rules.queries.findUserByLineUserId(lineUserId);
@@ -105,19 +105,27 @@ describe("LINE 模擬器", () => {
     ]);
 
     await sim.postback(lineUserId, { data: "action=reserve", date: "2026-12-14", label: "選擇日期：2026-12-14" });
-    const sites = sim.transcript(lineUserId).at(-1)!;
-    expect(sites.text).toContain("請選擇廠區");
-    expect(sites.message?.quickReply?.items).toEqual([
-      { type: "action", action: expect.objectContaining({ label: "北廠（1 台可預約）", data: `action=site&site=${site.value.id}&date=2026-12-14` }) },
+    const endPicker = sim.transcript(lineUserId).at(-1)!;
+    expect(endPicker.text).toContain("請選擇結束日");
+    expect(endPicker.message?.quickReply?.items).toEqual([
+      { type: "action", action: expect.objectContaining({ type: "datetimepicker", data: "action=reserve-end&start=2026-12-14", max: "2026-12-27" }) },
     ]);
 
-    await sim.postback(lineUserId, { data: `action=site&site=${site.value.id}&date=2026-12-14`, label: "北廠" });
+    await sim.postback(lineUserId, { data: "action=reserve-end&start=2026-12-14", date: "2026-12-16", label: "選擇日期：2026-12-16" });
+    const sites = sim.transcript(lineUserId).at(-1)!;
+    expect(sites.text).toContain("請選擇廠區");
+    const siteData = `action=site&site=${site.value.id}&start=2026-12-14&end=2026-12-16`;
+    expect(sites.message?.quickReply?.items).toEqual([
+      { type: "action", action: expect.objectContaining({ label: "北廠（1 台可預約）", data: siteData }) },
+    ]);
+
+    await sim.postback(lineUserId, { data: siteData, label: "北廠" });
     const cards = sim.transcript(lineUserId).at(-1)!;
-    expect(cards.text).toContain("12/14（一）");
+    expect(cards.text).toContain("12/14（一）–12/16（三），共 3 天");
     expect(cards.message).toEqual(expect.objectContaining({ type: "flex" }));
 
     const [, liftId] = /lift=(\d+)/.exec(JSON.stringify(cards.message))!;
-    await sim.postback(lineUserId, { data: `action=book&lift=${liftId}&date=2026-12-14`, label: "預約 北廠 A-01" });
+    await sim.postback(lineUserId, { data: `action=book&lift=${liftId}&start=2026-12-14&end=2026-12-16`, label: "預約 北廠 A-01" });
     expect(sim.transcript(lineUserId).at(-1)!.text).toContain("要加備註嗎？");
 
     await sim.sendText(lineUserId, "早上 7 點到場");

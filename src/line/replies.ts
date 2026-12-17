@@ -1,12 +1,17 @@
-import { formatDateLabel, formatRangeLabel } from "@/lib/taipei-time";
+import { formatDateLabel, formatDatesLabel, formatRangeLabel } from "@/lib/taipei-time";
+import { dayCount } from "@/reservation/reservation-days";
 import { CANCEL_DEADLINE_MESSAGE } from "@/reservation/rules";
 import {
   LIFT_STATUS_LABEL,
   liftLabel,
   type DateRange,
   type Lift,
+  DAY_CANCEL_REASONS,
+  type DayCancelReason,
   type LiftDay,
   type MyReservation,
+  type RangeAvailableLift,
+  type ReservationDay,
   type Reservation,
   TRADE_LABEL,
   type Site,
@@ -23,17 +28,31 @@ import type {
   TextMessage,
   UriAction,
 } from "./client";
-/** 預約的日期：只有一天時是那一天，否則是開始日到結束日 */
-function reservationDates(r: Pick<Reservation, "startDate" | "endDate">): string {
-  return formatRangeLabel({ from: r.startDate, to: r.endDate });
-}
-
 import { button, card, COLOR, field, flex, FULL_WIDTH_BUTTON_LABEL_MAX, LINE_LIMITS, LIST_TEXT_MAX, listLiftLabel, listRow, textWithQuickReply, truncate, vbox } from "./flex";
 
 // 官方帳號回覆和推播的訊息。集中在這裡，方便之後統一調整語氣。
 // 訊息型態見 docs/spec.md 4.4：選項用快速回覆，車況、收據、我的預約、推播用 Flex。
 
 const text = (t: string): TextMessage => ({ type: "text", text: t });
+
+/** 一段日期的說明：只有一天時是那一天，例如「12/20（六）」；否則附上天數，例如「12/20（六）–12/25（四），共 6 天」 */
+export function formatPeriodLabel(range: DateRange): string {
+  return range.from === range.to ? formatDateLabel(range.from) : `${formatRangeLabel(range)}，共 ${dayCount(range)} 天`;
+}
+
+/** 一串日期的說明加上天數：連續的日子合成一段，例如「12/13（日）–12/16（三），共 4 天」；只有一天時只寫那一天 */
+function datesWithCount(dates: readonly string[]): string {
+  const count = new Set(dates).size;
+  return count === 1 ? formatDatesLabel(dates) : `${formatDatesLabel(dates)}，共 ${count} 天`;
+}
+
+/**
+ * 一段預約的日期：只有一天時是那一天，否則是開始日到結束日加上天數。
+ * 用有效的日子（提早結束或管理者取消了其中幾天時，只算還有效的）；全部取消時用原本的開始日和結束日。
+ */
+function reservationPeriod(r: Pick<Reservation, "startDate" | "endDate" | "activeRange">): string {
+  return formatPeriodLabel(r.activeRange ?? { from: r.startDate, to: r.endDate });
+}
 
 
 /** 有待處理報修的車，車況卡片上的標示；仍然可以預約 */
@@ -102,19 +121,6 @@ function labelWithSuffix(name: string, suffix: string, max: number): string {
   return truncate(name, max - [...suffix].length) + suffix;
 }
 
-/** 車況卡片上一台車的狀態：維修中（紅）、已被預約（灰）、已有人報修（黃，仍可預約）、可預約（綠） */
-function dayStatus(day: LiftDay, viewerId: number, reported: boolean) {
-  const { state, reservation } = day;
-  if (state === "maintenance") return { label: LIFT_STATUS_LABEL.maintenance, color: COLOR.danger };
-  if (reservation) {
-    const label =
-      reservation.userId === viewerId ? "你已預約這台" : `已被 ${truncate(reservation.userName, LIST_TEXT_MAX.user)} 預約`;
-    return { label, color: COLOR.taken, wrap: true };
-  }
-  if (reported) return { label: REPAIR_REPORTED_LABEL, color: COLOR.warn };
-  return { label: LIFT_STATUS_LABEL.available, color: COLOR.ok };
-}
-
 /** 一張泡泡的列表：標題區（日期、廠區、摘要）加上每台車一列 */
 function listBubble(heading: FlexComponent[], rows: FlexComponent[]): FlexBubble {
   return {
@@ -125,10 +131,12 @@ function listBubble(heading: FlexComponent[], rows: FlexComponent[]): FlexBubble
   };
 }
 
-function myReservationCard(item: MyReservation, cancel: (item: MyReservation) => PostbackAction): FlexBubble {
-  const { reservation, lift, site, cancellable } = item;
+/** 我的預約的一張卡片：日期範圍（含天數）、「廠區＋編號」、車名、備註；有按鈕（取消或結束）時放在下面 */
+function myReservationCard(item: MyReservation, manage: (item: MyReservation) => PostbackAction | undefined): FlexBubble {
+  const { reservation, lift, site } = item;
+  const action = manage(item);
   const body: FlexComponent[] = [
-    { type: "text", text: reservationDates(reservation), weight: "bold", size: "md", color: COLOR.primary },
+    { type: "text", text: reservationPeriod(reservation), weight: "bold", size: "md", color: COLOR.primary, wrap: true },
     // 廠區是預約當時的廠區
     { type: "text", text: liftLabel(site.name, lift.code), weight: "bold", size: "xl", color: COLOR.text, wrap: true },
     { type: "text", text: lift.name, size: "sm", color: COLOR.muted, wrap: true },
@@ -136,7 +144,7 @@ function myReservationCard(item: MyReservation, cancel: (item: MyReservation) =>
   if (reservation.note) {
     body.push({ type: "text", text: `備註：${reservation.note}`, size: "sm", color: COLOR.text, wrap: true });
   }
-  if (!cancellable) {
+  if (!action) {
     body.push(
       { type: "separator", margin: "md" },
       { type: "text", text: CANCEL_DEADLINE_MESSAGE, size: "xs", color: COLOR.muted, wrap: true },
@@ -146,9 +154,19 @@ function myReservationCard(item: MyReservation, cancel: (item: MyReservation) =>
     type: "bubble",
     size: "kilo",
     body: vbox(body, { spacing: "sm" }),
-    ...(cancellable ? { footer: vbox([button(cancel(item), { style: "secondary", color: COLOR.danger })]) } : {}),
+    ...(action ? { footer: vbox([button(action, { style: "secondary", color: COLOR.danger })]) } : {}),
   };
 }
+
+/** 舊按鈕的說明：每一天都取消時，依 DAY_CANCEL_REASONS 的順序取第一個出現的取消原因 */
+const CANCELLED_BECAUSE: Record<DayCancelReason, string> = {
+  user_cancelled: "這筆預約已經取消了",
+  manager_cancelled: "這筆預約已被管理者取消",
+  ended_early: "這筆預約已經取消了",
+  maintenance: "這筆預約因為自走車維修中已被取消",
+  retired: "這筆預約因為自走車除役已被取消",
+  user_disabled: "這筆預約已被取消",
+};
 
 type NotifiedLift = Pick<Lift, "code" | "name"> & { siteName: string };
 
@@ -195,20 +213,32 @@ export const replies = {
 
   /** 點「預約自走車」：快速回覆的日期選擇器 */
   pickDate: (range: DateRange, data: string) => datePicker("請選擇要使用的日期（按下方的「選擇日期」）。", range, data),
+  /** 選好開始日後：快速回覆選結束日的日期選擇器 */
+  pickEndDate: (start: string, range: DateRange, data: string) =>
+    datePicker(`開始日：${formatDateLabel(start)}\n請選擇結束日（按下方的「選擇日期」）；只用一天的話，選同一天。`, range, data),
   /** 選的日期不能預約：說明原因，再給一次日期選擇器 */
   dateOutOfRange: (reason: string, range: DateRange, data: string) => datePicker(`${reason}，請重新選擇日期。`, range, data),
   noLifts: () => text("目前沒有自走車可以預約，如有需要請聯絡管理者。"),
   noLiftsAtSite: () => text("這個廠區目前沒有自走車可以預約，請重新點「預約自走車」選擇其他廠區。"),
 
-  /** 選好日期後：快速回覆選廠區，附上那天可預約的台數 */
+  /** 選好結束日後：說明原因，再給一次選結束日的日期選擇器 */
+  endDateOutOfRange: (reason: string, range: DateRange, data: string) => datePicker(`${reason}，請重新選擇結束日。`, range, data),
+  /** 自己在選的日期裡已經有預約：不列車，回覆卡住的日期和那筆預約的車 */
+  alreadyReservedInRange: (held: { item: MyReservation; dates: string[] }[]) =>
+    text(
+      `你在 ${held.map(({ item, dates }) => `${formatDatesLabel(dates)}（${liftLabel(item.site.name, item.lift.code)}）`).join("、")}已經有預約了，` +
+        "一天只能預約一台。\n請重新點「預約自走車」選別的日期；要更改原本的預約，請到「我的預約」或聯絡管理者。",
+    ),
+
+  /** 選好結束日後：快速回覆選廠區，附上整段都可以預約的台數 */
   pickSite: (
-    date: string,
+    range: DateRange,
     sites: { site: Site; free: number }[],
     action: (site: Site, label: string) => PostbackAction,
   ): LineMessage =>
     choose(
-      `${formatDateLabel(date)}：請選擇廠區。`,
-      `${formatDateLabel(date)}：請選擇廠區`,
+      `${formatPeriodLabel(range)}：請選擇廠區。`,
+      `${formatPeriodLabel(range)}：請選擇廠區`,
       sites,
       ({ site, free }, max) => labelWithSuffix(site.name, free > 0 ? `（${free} 台可預約）` : "（已無空車）", max),
       ({ site }, label) => action(site, label),
@@ -216,42 +246,35 @@ export const replies = {
       ({ free }) => (free > 0 ? "primary" : "secondary"),
     ),
 
+  /** 這個廠區沒有任何車在這段日期整段都可以預約 */
+  noLiftsForRange: (site: Pick<Site, "name">, range: DateRange) =>
+    text(`${site.name}在 ${formatPeriodLabel(range)}沒有自走車整段都可以預約。\n請重新點「預約自走車」換別的日期或廠區。`),
+
   /**
-   * 某一天某個廠區的車況卡片：一張泡泡列出全部未除役的車，每台一列，用顏色標狀態；
-   * 可預約的附「預約」按鈕。openRepairs 是每台車的待處理報修件數；有報修的車仍然可以預約。
+   * 選車卡片：一張泡泡列出這個廠區這段日期整段都可以預約的車，每台一列，各附「預約」按鈕；
+   * 有待處理報修的車標示「已有人報修」（黃），仍然可以預約。
    */
-  dayCards(
-    date: string,
-    days: LiftDay[],
-    viewerId: number,
-    book: (day: LiftDay) => PostbackAction,
-    openRepairs: Record<number, number> = {},
-  ): FlexMessage {
-    const free = days.filter((d) => d.state === "available").length;
-    const site = days[0]?.site.name ?? "";
-    const rows = days.map((day) => {
-      const reported = (openRepairs[day.lift.id] ?? 0) > 0;
-      const status = dayStatus(day, viewerId, reported);
-      return listRow({
-        title: listLiftLabel(day.site.name, day.lift.code),
-        subtitle: truncate(day.lift.name, LIST_TEXT_MAX.name),
-        status,
-        // 狀態已經是別的（例如已被預約）時，報修另外用小字標出來
-        note: reported && status.label !== REPAIR_REPORTED_LABEL && day.state !== "maintenance"
+  liftCards(range: DateRange, lifts: RangeAvailableLift[], book: (lift: RangeAvailableLift) => PostbackAction): FlexMessage {
+    const site = lifts[0]?.site.name ?? "";
+    const rows = lifts.map((l) =>
+      listRow({
+        title: listLiftLabel(l.site.name, l.lift.code),
+        subtitle: truncate(l.lift.name, LIST_TEXT_MAX.name),
+        status: l.openRepairs > 0
           ? { label: REPAIR_REPORTED_LABEL, color: COLOR.warn }
-          : undefined,
-        action: day.state === "available" ? book(day) : undefined,
+          : { label: LIFT_STATUS_LABEL.available, color: COLOR.ok },
+        action: book(l),
         actionColor: COLOR.ok,
-      });
-    });
+      }),
+    );
     return flex(
-      `${formatDateLabel(date)}${site}的自走車車況：${free} 台可預約`,
+      `${formatPeriodLabel(range)} ${site}可以預約的自走車：${lifts.length} 台`,
       listBubble(
         [
-          // 往回捲動對話時，也看得出是哪一天的車況
-          { type: "text", text: formatDateLabel(date), size: "sm", weight: "bold", color: COLOR.primary },
-          { type: "text", text: `${site} 自走車車況`, size: "lg", weight: "bold", color: COLOR.text, wrap: true },
-          { type: "text", text: `共 ${days.length} 台，${free} 台可預約`, size: "xs", color: COLOR.muted },
+          // 往回捲動對話時，也看得出是哪一段日期
+          { type: "text", text: formatPeriodLabel(range), size: "sm", weight: "bold", color: COLOR.primary, wrap: true },
+          { type: "text", text: `${site} 可以預約的自走車`, size: "lg", weight: "bold", color: COLOR.text, wrap: true },
+          { type: "text", text: `整段都可以預約：${lifts.length} 台`, size: "xs", color: COLOR.muted },
         ],
         rows,
       ),
@@ -259,9 +282,9 @@ export const replies = {
   },
 
   /** 按下「預約」後：問要不要加備註，快速回覆「不用備註」 */
-  askReservationNote: (date: string, label: string, skip: PostbackAction) =>
+  askReservationNote: (range: DateRange, label: string, skip: PostbackAction) =>
     textWithQuickReply(
-      `預約 ${label} · ${formatDateLabel(date)}\n要加備註嗎？\n要加的話，直接回覆一則文字訊息；不用的話，按下方的「不用備註」。`,
+      `預約 ${label} · ${formatPeriodLabel(range)}\n要加備註嗎？\n要加的話，直接回覆一則文字訊息；不用的話，按下方的「不用備註」。`,
       [skip],
     ),
   reservationNoteRequired: (skip: PostbackAction) =>
@@ -270,32 +293,32 @@ export const replies = {
     textWithQuickReply(`${reason}，請重新輸入備註；不用備註的話，按下方的「不用備註」。`, [skip]),
 
   /**
-   * 預約成功的收據：日期、廠區、自走車、備註，附「我的預約」按鈕；
-   * 還在取消期限內時（呼叫端判斷，給了 cancel），在下面再附「取消預約」按鈕
+   * 預約成功的收據：日期範圍（含天數）、廠區、自走車、備註，附「我的預約」按鈕；
+   * 呼叫端給了 action 時（期限內的「取消預約」，或已經開始時的「結束」），在下面再附這個按鈕
    */
   reserved: (
-    date: string,
+    reservation: Reservation,
     lift: Lift,
     site: Site,
-    note: string,
     myReservations: PostbackAction,
-    cancel?: PostbackAction,
+    action?: PostbackAction,
   ): FlexMessage => {
+    const period = reservationPeriod(reservation);
     const rows = [
-      field("日期", formatDateLabel(date)),
+      field("日期", period),
       field("廠區", site.name),
       field("自走車", `${lift.code}（${lift.name}）`),
     ];
-    if (note) rows.push(field("備註", note));
+    if (reservation.note) rows.push(field("備註", reservation.note));
     return flex(
-      `預約成功：${formatDateLabel(date)} ${liftLabel(site.name, lift.code)}`,
+      `預約成功：${period} ${liftLabel(site.name, lift.code)}`,
       card({
         title: "預約成功",
         color: COLOR.ok,
         body: rows,
         buttons: [
           button(myReservations, { style: "secondary" }),
-          ...(cancel ? [button(cancel, { style: "secondary", color: COLOR.danger })] : []),
+          ...(action ? [button(action, { style: "secondary", color: COLOR.danger })] : []),
         ],
         stackButtons: true,
       }),
@@ -304,22 +327,23 @@ export const replies = {
   reserveFailed: (reason: string) => text(`預約失敗：${reason}`),
 
   noReservations: () => text("你目前沒有預約。\n點下方選單的「預約自走車」開始預約。"),
-  /** 我的預約：輪播，一筆一張；期限前的附「取消」按鈕 */
-  myReservations: (items: MyReservation[], cancel: (item: MyReservation) => PostbackAction): LineMessage[] =>
-    carousels(`我的預約：共 ${items.length} 筆`, items.map((item) => myReservationCard(item, cancel))),
-  /** 按下「取消」後先確認；按「確認」才取消，按「算了」保留 */
+  /** 我的預約：輪播，一段預約一張；期限前的附「取消」，已經開始、不是最後一天的附「結束」 */
+  myReservations: (items: MyReservation[], manage: (item: MyReservation) => PostbackAction | undefined): LineMessage[] =>
+    carousels(`我的預約：共 ${items.length} 筆`, items.map((item) => myReservationCard(item, manage))),
+  /** 按下「取消」後先確認；按「確認」才整段取消，按「算了」保留 */
   confirmCancel: (item: MyReservation, confirm: PostbackAction, keep: PostbackAction): FlexMessage => {
     const { reservation, lift, site } = item;
+    const period = reservationPeriod(reservation);
     const rows = [
-      field("日期", reservationDates(reservation)),
+      field("日期", period),
       field("自走車", fullLiftLabel(site.name, lift.code, lift.name)),
     ];
     if (reservation.note) rows.push(field("備註", reservation.note));
     return flex(
-      `確定取消 ${reservationDates(reservation)} ${liftLabel(site.name, lift.code)} 的預約？`,
+      `確定取消 ${period} ${liftLabel(site.name, lift.code)} 的預約？`,
       card({
         title: "確定取消？",
-        subtitle: "取消後這台車會開放給其他人預約",
+        subtitle: "整段都會取消，這台車會開放給其他人預約",
         color: COLOR.danger,
         body: rows,
         buttons: [
@@ -331,28 +355,74 @@ export const replies = {
   },
   cancelKept: () => text("好的，預約保留，沒有取消。"),
   cancelled: (reservation: Reservation, lift: Lift, site: Site) =>
-    text(`已取消預約。\n日期：${reservationDates(reservation)}\n自走車：${fullLiftLabel(site.name, lift.code, lift.name)}`),
-  cancelFailed: (reason: string) => text(`取消失敗：${reason}`),
-  /** 舊收據或舊卡片上的按鈕：這筆預約已被管理者改派到別台車，不取消 */
-  cancelReassigned: (date: string, lift: Pick<Lift, "code">, site: Pick<Site, "name">) =>
     text(
-      `取消失敗：你 ${formatDateLabel(date)} 的預約已被管理者改派到 ${liftLabel(site.name, lift.code)}，` +
-        "這張卡片上的車已經不是你的預約。請到「我的預約」確認後再操作。",
+      `已取消預約。\n日期：${formatPeriodLabel({ from: reservation.startDate, to: reservation.endDate })}\n` +
+        `自走車：${fullLiftLabel(site.name, lift.code, lift.name)}`,
+    ),
+  cancelFailed: (reason: string) => text(`取消失敗：${reason}`),
+
+  /** 按下「結束」後先確認；按「確認」才提早結束（今天照算，明天起釋出），按「算了」保留 */
+  confirmEndEarly: (item: MyReservation, today: string, confirm: PostbackAction, keep: PostbackAction): FlexMessage => {
+    const { reservation, lift, site } = item;
+    const period = reservationPeriod(reservation);
+    return flex(
+      `確定今天結束 ${period} ${liftLabel(site.name, lift.code)} 的預約？`,
+      card({
+        title: "確定今天結束？",
+        subtitle: `今天 ${formatDateLabel(today)} 照常使用，明天起的日子會開放給其他人預約`,
+        color: COLOR.danger,
+        body: [field("日期", period), field("自走車", fullLiftLabel(site.name, lift.code, lift.name))],
+        buttons: [
+          button(confirm, { style: "primary", color: COLOR.danger, flex: 1 }),
+          button(keep, { style: "secondary", flex: 1 }),
+        ],
+      }),
+    );
+  },
+  endKept: () => text("好的，預約保留，沒有結束。"),
+  /** 提早結束的確認：今天是最後一天，released 是釋出的日子 */
+  endedEarly: (today: string, released: DateRange, lift: Lift, site: Site) =>
+    text(
+      `已提早結束預約。\n今天 ${formatDateLabel(today)}是最後一天，照常使用 ${fullLiftLabel(site.name, lift.code, lift.name)}。\n` +
+        `${formatRangeLabel(released)} 已釋出，開放給其他人預約。`,
     ),
 
-  /** 推播：預約的自走車被設成維修中或已除役，這些日期的預約已被取消 */
+  /** 舊收據或舊卡片上的按鈕：這筆預約已被管理者改派到別台車；failed 是「取消失敗」或「提早結束失敗」 */
+  reassignedSince: (failed: string, reservation: Reservation, lift: Pick<Lift, "code"> | null, site: Pick<Site, "name"> | null) =>
+    text(
+      `${failed}：你 ${reservationPeriod(reservation)}的預約已被管理者改派到 ${liftLabel(site?.name ?? "", lift?.code ?? "")}，` +
+        "這張卡片上的車已經不是你的預約。請到「我的預約」確認後再操作。",
+    ),
+  /** 舊按鈕：這筆預約每一天都取消了，說明被誰取消 */
+  reservationCancelled: (reservation: Reservation, days: Pick<ReservationDay, "cancelReason">[]) => {
+    const reasons = days.flatMap((d) => (d.cancelReason ? [d.cancelReason] : []));
+    const reason = DAY_CANCEL_REASONS.find((r) => reasons.includes(r)) ?? "user_cancelled";
+    return text(`${CANCELLED_BECAUSE[reason]}（${formatPeriodLabel({ from: reservation.startDate, to: reservation.endDate })}）。`);
+  },
+  /** 舊按鈕：這筆預約已經提早結束；lastDay 是最後一天 */
+  reservationEndedEarly: (lastDay: string, today: string) =>
+    text(
+      lastDay === today
+        ? `這筆預約已經提早結束了，今天 ${formatDateLabel(today)}是最後一天。`
+        : `這筆預約已經提早結束了，最後一天是 ${formatDateLabel(lastDay)}。`,
+    ),
+  /** 舊按鈕：這筆預約的日子都過了 */
+  reservationEnded: (reservation: Reservation) => text(`這筆預約已經結束了（${reservationPeriod(reservation)}）。`),
+
+  /** 推播：預約的自走車被設成維修中或已除役，這些日子（今天起）的預約已被取消；連續的日子合成一段 */
   cancelledByLift: (lift: NotifiedLift, status: "maintenance" | "retired", dates: string[]): FlexMessage => {
     const reason = status === "maintenance" ? "進廠維修" : "已除役";
     const label = liftLabel(lift.siteName, lift.code);
+    const days = datesWithCount(dates);
     return flex(
-      `你預約的自走車 ${label} ${reason}，${dates.length} 筆預約已被取消`,
+      `你預約的自走車 ${label} ${reason}，${days}的預約已被取消`,
       card({
         title: "預約已取消",
         subtitle: `自走車${reason}`,
         color: COLOR.danger,
         body: [
           field("自走車", fullLiftLabel(lift.siteName, lift.code, lift.name)),
-          field("日期", dates.map((d) => formatDateLabel(d)).join("\n")),
+          field("取消的日子", days),
           { type: "separator", margin: "md" },
           {
             type: "text",
@@ -365,35 +435,35 @@ export const replies = {
       }),
     );
   },
-  /** 推播：管理者取消了他的預約 */
+  /** 推播：管理者取消了他的預約（整段或其中幾天）；range 是被取消的日子 */
   cancelledByManager: (range: DateRange, lift: NotifiedLift): FlexMessage =>
     flex(
-      `管理者已取消你 ${formatRangeLabel(range)} 的預約（${liftLabel(lift.siteName, lift.code)}）`,
+      `管理者已取消你 ${formatPeriodLabel(range)}的預約（${liftLabel(lift.siteName, lift.code)}）`,
       card({
         title: "預約已被管理者取消",
         color: COLOR.danger,
         body: [
-          field("日期", formatRangeLabel(range)),
+          field("取消的日子", formatPeriodLabel(range)),
           field("自走車", fullLiftLabel(lift.siteName, lift.code, lift.name)),
           { type: "separator", margin: "md" },
           { type: "text", text: "如有疑問請聯絡管理者。", size: "xs", color: COLOR.muted, wrap: true },
         ],
       }),
     ),
-  /** 推播：管理者把他的預約改派到同一天的另一台車；寫出「原車號 → 新車號」 */
+  /** 推播：管理者把他的預約（整段或其中幾天）改派到另一台車，可能在別的廠區；寫出「原廠區 原車號 → 新廠區 新車號」 */
   reassigned: (range: DateRange, from: NotifiedLift, to: NotifiedLift): FlexMessage => {
     const change = `${liftLabel(from.siteName, from.code)} → ${liftLabel(to.siteName, to.code)}`;
     return flex(
-      `管理者已改派你 ${formatRangeLabel(range)} 的預約：${change}`,
+      `管理者已改派你 ${formatPeriodLabel(range)}的預約：${change}`,
       card({
         title: "預約已改派",
         color: COLOR.primary,
         body: [
-          field("日期", formatRangeLabel(range)),
+          field("改派的日子", formatPeriodLabel(range)),
           field("改派", change, COLOR.primary),
           field("新的車", to.name),
           { type: "separator", margin: "md" },
-          { type: "text", text: "當天請使用新的自走車，如有疑問請聯絡管理者。", size: "xs", color: COLOR.muted, wrap: true },
+          { type: "text", text: "這幾天請使用新的自走車，如有疑問請聯絡管理者。", size: "xs", color: COLOR.muted, wrap: true },
         ],
       }),
     );

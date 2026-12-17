@@ -256,6 +256,11 @@ export function checkReservationRange(range: DateRange): RuleError | null {
   return null;
 }
 
+/** 開始日選好後，結束日可以選的範圍：開始日到開始日 + RESERVATION_MAX_DAYS - 1 天（含頭尾） */
+export function endDateWindow(startDate: string): DateRange {
+  return { from: startDate, to: addDaysToDate(startDate, RESERVATION_MAX_DAYS - 1) };
+}
+
 /** 使用者能不能預約這段日期：日期本身沒問題，而且開始日在今天到 USER_START_WINDOW_DAYS 天後 */
 export function checkUserReservableRange(now: Date, range: DateRange): RuleError | null {
   return checkReservationRange(range) ?? checkUserReservableDate(now, range.from);
@@ -274,6 +279,16 @@ export function userCanEndEarly(now: Date, reservation: Pick<Reservation, "activ
   const today = taipeiDate(now);
   const range = reservation.activeRange;
   return range !== null && range.from <= today && today < range.to;
+}
+
+/** 使用者現在不能提早結束這筆預約的原因；可以時是 null */
+export function cannotEndEarly(now: Date, reservation: Pick<Reservation, "activeRange">): RuleError | null {
+  if (userCanEndEarly(now, reservation)) return null;
+  const range = reservation.activeRange;
+  if (range && taipeiDate(now) < range.from) {
+    return { code: "cannot_end_early", message: "預約還沒開始，不能提早結束；要取消請在開始日前一天以前取消" };
+  }
+  return { code: "cannot_end_early", message: "今天已經是最後一天，不能提早結束" };
 }
 
 /** 過了取消期限時給使用者的說明；規則的錯誤訊息和 LINE 卡片共用 */
@@ -1548,15 +1563,6 @@ export function createReservationRules(store: Store) {
     },
   };
 
-  /** 使用者現在不能提早結束這筆預約的原因；可以時是 null */
-  function cannotEndEarly(now: Date, reservation: Reservation): RuleError | null {
-    if (userCanEndEarly(now, reservation)) return null;
-    const range = reservation.activeRange;
-    if (range && taipeiDate(now) < range.from) {
-      return { code: "cannot_end_early", message: "預約還沒開始，不能提早結束；要取消請在開始日前一天以前取消" };
-    }
-    return { code: "cannot_end_early", message: "今天已經是最後一天，不能提早結束" };
-  }
 
   const repairCommands = {
     /**
@@ -1875,6 +1881,16 @@ export function createReservationRules(store: Store) {
           ? [{ reservation, lift, site, cancellable: userCanCancel(now, reservation), endableEarly: userCanEndEarly(now, reservation) }]
           : [];
       });
+    },
+
+    /**
+     * 使用者自己的一筆預約和它的每一天（含已取消的，依日期排序）；找不到或不是他的時是 null。
+     * 給聊天室說明舊收據、舊卡片上的按鈕為什麼不能用了（已結束、已取消、已提早結束、已改派）。
+     */
+    async userReservation(userId: number, reservationId: number): Promise<{ reservation: Reservation; days: ReservationDay[] } | null> {
+      const reservation = await store.reservations.findById(reservationId);
+      if (!reservation || reservation.userId !== userId) return null;
+      return { reservation, days: await store.reservations.days(reservationId) };
     },
 
     /**
