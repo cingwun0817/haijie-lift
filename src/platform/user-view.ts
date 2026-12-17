@@ -25,7 +25,9 @@ export type UserLiftDay = {
 /** 我的預約的一筆 */
 export type UserReservation = {
   id: number;
+  /** 開始日和結束日（只有一天時相同） */
   date: string;
+  endDate: string;
   code: string;
   name: string;
   /** 預約當時的廠區 */
@@ -94,7 +96,8 @@ export async function loadUserPlatform(
     })),
     mine: reservations.map(({ reservation, lift, site: at, cancellable }) => ({
       id: reservation.id,
-      date: reservation.date,
+      date: reservation.startDate,
+      endDate: reservation.endDate,
       code: lift.code,
       name: lift.name,
       siteName: at.name,

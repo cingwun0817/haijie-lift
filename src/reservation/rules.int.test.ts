@@ -55,7 +55,7 @@ describe("預約規則模組（MariaDB）", () => {
 
     const results = await Promise.all(
       users.map((u) =>
-        rules.commands.reserve({ actor: { type: "user", userId: u.id }, now: admin.now }, { liftId: lift.value.id, date: "2026-12-14" }),
+        rules.commands.reserve({ actor: { type: "user", userId: u.id }, now: admin.now }, { liftId: lift.value.id, startDate: "2026-12-14" , endDate: "2026-12-14" }),
       ),
     );
 
@@ -75,8 +75,8 @@ describe("預約規則模組（MariaDB）", () => {
     const ctx: CommandContext = { actor: { type: "user", userId: registered.value.id }, now: admin.now };
 
     const results = await Promise.all([
-      rules.commands.reserve(ctx, { liftId: a.value.id, date: "2026-12-14" }),
-      rules.commands.reserve(ctx, { liftId: b.value.id, date: "2026-12-14" }),
+      rules.commands.reserve(ctx, { liftId: a.value.id, startDate: "2026-12-14", endDate: "2026-12-14" }),
+      rules.commands.reserve(ctx, { liftId: b.value.id, startDate: "2026-12-14", endDate: "2026-12-14" }),
     ]);
 
     expect(results.filter((r) => r.ok)).toHaveLength(1);
@@ -90,7 +90,7 @@ describe("預約規則模組（MariaDB）", () => {
     await rules.commands.activateUser(admin, registered.value.id);
     const ctx: CommandContext = { actor: { type: "user", userId: registered.value.id }, now: admin.now };
 
-    await rules.commands.reserve(ctx, { liftId: lift.value.id, date: "2026-12-27" });
+    await rules.commands.reserve(ctx, { liftId: lift.value.id, startDate: "2026-12-27", endDate: "2026-12-27" });
 
     const board = await rules.queries.board(admin.now);
     expect(board.rows[0].cells.find((c) => c.date === "2026-12-27")?.reservation?.userName).toBe("王小明");
@@ -104,7 +104,7 @@ describe("預約規則模組（MariaDB）", () => {
     await rules.commands.activateUser(admin, ming.value.id);
     await rules.commands.activateUser(admin, hua.value.id);
     const asMing: CommandContext = { actor: { type: "user", userId: ming.value.id }, now: admin.now };
-    const reserved = await rules.commands.reserve(asMing, { liftId: lift.value.id, date: "2026-12-14" });
+    const reserved = await rules.commands.reserve(asMing, { liftId: lift.value.id, startDate: "2026-12-14", endDate: "2026-12-14" });
     if (!reserved.ok) throw new Error("setup failed");
 
     const results = await Promise.all([
@@ -116,7 +116,7 @@ describe("預約規則模組（MariaDB）", () => {
     expect(results.find((r) => !r.ok)).toEqual({ ok: false, error: expect.objectContaining({ code: "reservation_not_active" }) });
     expect((await rules.queries.listAuditLog()).filter((e) => e.action === "reservation.cancelled")).toHaveLength(1);
     const asHua: CommandContext = { actor: { type: "user", userId: hua.value.id }, now: admin.now };
-    expect((await rules.commands.reserve(asHua, { liftId: lift.value.id, date: "2026-12-14" })).ok).toBe(true);
+    expect((await rules.commands.reserve(asHua, { liftId: lift.value.id, startDate: "2026-12-14", endDate: "2026-12-14" })).ok).toBe(true);
   });
 
   it("提交時遇到死結：整個交易撤回後重試，只取消一次、只寫一筆操作紀錄、只推播一次", async () => {
@@ -124,7 +124,7 @@ describe("預約規則模組（MariaDB）", () => {
     const ming = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "王小明", phone: "0912345678", trade: "partition" });
     if (!lift.ok || !ming.ok) throw new Error("setup failed");
     await rules.commands.activateUser(admin, ming.value.id);
-    const reserved = await rules.commands.adminReserve(admin, { userId: ming.value.id, liftId: lift.value.id, date: "2026-12-14" });
+    const reserved = await rules.commands.adminReserve(admin, { userId: ming.value.id, liftId: lift.value.id, startDate: "2026-12-14", endDate: "2026-12-14" });
     if (!reserved.ok) throw new Error("setup failed");
     // 連線池的第一次提交改成丟出死結（還沒提交，交易由儲存撤回）
     let deadlocks = 1;
@@ -213,7 +213,7 @@ describe("預約規則模組（MariaDB）", () => {
       if (!lift.ok) throw new Error("setup failed");
       const users = await activeUsers(["王小明", "李小華", "陳大文"]);
       for (const [i, u] of users.entries()) {
-        const r = await rules.commands.reserve(as(u), { liftId: lift.value.id, date: `2026-12-1${4 + i}` });
+        const r = await rules.commands.reserve(as(u), { liftId: lift.value.id, startDate: `2026-12-1${4 + i}`, endDate: `2026-12-1${4 + i}` });
         if (!r.ok) throw new Error("setup failed");
       }
       const auditBefore = (await rules.queries.listAuditLog()).length;
@@ -228,8 +228,8 @@ describe("預約規則模組（MariaDB）", () => {
               ...tx,
               reservations: {
                 ...tx.reservations,
-                async cancel(id, c) {
-                  const done = await tx.reservations.cancel(id, c);
+                async cancelDays(id, range, c) {
+                  const done = await tx.reservations.cancelDays(id, range, c);
                   if (++cancels === 2) throw new Error("boom");
                   return done;
                 },
@@ -242,7 +242,7 @@ describe("預約規則模組（MariaDB）", () => {
 
       expect(cancels).toBe(2);
       expect((await rules.queries.findLift(lift.value.id))?.status).toBe("available");
-      expect(await createMariaDbStore(db.pool).reservations.listActive({ from: "2026-12-13", to: "2026-12-31" })).toHaveLength(3);
+      expect(await createMariaDbStore(db.pool).reservations.listActiveDays({ from: "2026-12-13", to: "2026-12-31" })).toHaveLength(3);
       expect(await rules.queries.listAuditLog()).toHaveLength(auditBefore);
     });
 
@@ -250,12 +250,12 @@ describe("預約規則模組（MariaDB）", () => {
       const lift = await rules.commands.createLift(admin, { siteId, code: "A-01", name: "一號車", note: "" });
       if (!lift.ok) throw new Error("setup failed");
       const [ming] = await activeUsers(["王小明"]);
-      const r = await rules.commands.reserve(as(ming), { liftId: lift.value.id, date: "2026-12-14" });
+      const r = await rules.commands.reserve(as(ming), { liftId: lift.value.id, startDate: "2026-12-14", endDate: "2026-12-14" });
       if (!r.ok) throw new Error("setup failed");
 
       const result = await rules.commands.setLiftStatus(admin, lift.value.id, "maintenance");
 
-      expect(result.ok && result.value.cancelled.map((c) => [c.id, c.userName])).toEqual([[r.value.id, "王小明"]]);
+      expect(result.ok && result.value.cancelled.map((c) => [c.reservation.id, c.reservation.userName])).toEqual([[r.value.id, "王小明"]]);
       expect(await createMariaDbStore(db.pool).reservations.findById(r.value.id)).toEqual(
         expect.objectContaining({ status: "cancelled", cancelledBy: { type: "admin", adminId: 1 } }),
       );
@@ -274,15 +274,15 @@ describe("預約規則模組（MariaDB）", () => {
 
         const [change, ...reserves] = await Promise.all([
           rules.commands.setLiftStatus(admin, lift.value.id, "maintenance"),
-          ...users.map((u, i) => rules.commands.reserve(as(u), { liftId: lift.value.id, date: `2026-12-${14 + i}` })),
+          ...users.map((u, i) => rules.commands.reserve(as(u), { liftId: lift.value.id, startDate: `2026-12-${14 + i}`, endDate: `2026-12-${14 + i}` })),
         ]);
 
         if (!change.ok) throw new Error(change.error.message);
         const succeeded = reserves.flatMap((r) => (r.ok ? [r.value.id] : []));
         // 先成立的預約都被連帶取消；晚到的預約被擋下，原因是維修中
-        expect(change.value.cancelled.map((c) => c.id).sort()).toEqual(succeeded.sort());
+        expect(change.value.cancelled.map((c) => c.reservation.id).sort()).toEqual(succeeded.sort());
         for (const r of reserves) if (!r.ok) expect(r.error.code).toBe("lift_unavailable");
-        const active = await createMariaDbStore(db.pool).reservations.listActive({ from: "2026-12-13", to: "2026-12-31" });
+        const active = await createMariaDbStore(db.pool).reservations.listActiveDays({ from: "2026-12-13", to: "2026-12-31" });
         expect(active.filter((r) => r.liftId === lift.value.id)).toEqual([]);
         await rules.commands.setLiftStatus(admin, lift.value.id, "retired");
       }
@@ -294,7 +294,7 @@ describe("預約規則模組（MariaDB）", () => {
       if (!lift.ok) throw new Error("setup failed");
       const reservations: Reservation[] = [];
       for (const [i, u] of users.entries()) {
-        const r = await rules.commands.reserve(as(u), { liftId: lift.value.id, date: `2026-12-${14 + i}` });
+        const r = await rules.commands.reserve(as(u), { liftId: lift.value.id, startDate: `2026-12-${14 + i}`, endDate: `2026-12-${14 + i}` });
         if (!r.ok) throw new Error("setup failed");
         reservations.push(r.value);
       }
@@ -347,7 +347,7 @@ describe("預約規則模組（MariaDB）", () => {
           const [change, ...reserves] = await Promise.allSettled([
             rules.commands.setLiftStatus(admin, lift.value.id, status),
             ...users.map((u, d) =>
-              rules.commands.reserve({ actor: { type: "user", userId: u.id }, now: admin.now }, { liftId: lift.value.id, date: `2026-12-${14 + d}` }),
+              rules.commands.reserve({ actor: { type: "user", userId: u.id }, now: admin.now }, { liftId: lift.value.id, startDate: `2026-12-${14 + d}`, endDate: `2026-12-${14 + d}` }),
             ),
           ]);
 
@@ -359,7 +359,7 @@ describe("預約規則模組（MariaDB）", () => {
           }
           if (change.status === "fulfilled" && change.value.ok) {
             const succeeded = reserves.flatMap((r) => (r.status === "fulfilled" && r.value.ok ? [r.value.value.id] : []));
-            const cancelled = change.value.value.cancelled.map((c) => c.id);
+            const cancelled = change.value.value.cancelled.map((c) => c.reservation.id);
             if (cancelled.sort().join() !== succeeded.sort().join()) failures.push(`第 ${i} 輪：連帶取消 ${cancelled}，成立的預約 ${succeeded}`);
           }
           if (status === "maintenance") await rules.commands.setLiftStatus(admin, lift.value.id, "retired");
@@ -387,7 +387,7 @@ describe("預約規則模組（MariaDB）", () => {
 
           const [change, ...reserves] = await Promise.allSettled([
             rules.commands.disableUser(admin, ming.id),
-            ...liftIds.map((liftId, d) => rules.commands.reserve(as, { liftId, date: `2026-12-${14 + d}` })),
+            ...liftIds.map((liftId, d) => rules.commands.reserve(as, { liftId, startDate: `2026-12-${14 + d}`, endDate: `2026-12-${14 + d}` })),
           ]);
 
           if (change.status === "rejected") failures.push(`第 ${i} 輪停用：${change.reason}`);
@@ -398,7 +398,7 @@ describe("預約規則模組（MariaDB）", () => {
           }
           if (change.status === "fulfilled" && change.value.ok) {
             const succeeded = reserves.flatMap((r) => (r.status === "fulfilled" && r.value.ok ? [r.value.value.id] : []));
-            const cancelled = change.value.value.cancelled.map((c) => c.id);
+            const cancelled = change.value.value.cancelled.map((c) => c.reservation.id);
             if (cancelled.sort().join() !== succeeded.sort().join()) failures.push(`第 ${i} 輪：連帶取消 ${cancelled}，成立的預約 ${succeeded}`);
           }
         }
@@ -421,7 +421,7 @@ describe("預約規則模組（MariaDB）", () => {
           const status = i % 2 === 0 ? "maintenance" : "retired";
           const lift = await rules.commands.createLift(admin, { siteId, code: `S-${i}`, name: "車", note: "" });
           if (!lift.ok) throw new Error(lift.error.message);
-          const reserved = await rules.commands.reserve(asMing, { liftId: lift.value.id, date: "2026-12-14" });
+          const reserved = await rules.commands.reserve(asMing, { liftId: lift.value.id, startDate: "2026-12-14", endDate: "2026-12-14" });
           if (!reserved.ok) throw new Error(reserved.error.message);
 
           const [cancelled, changed] = await Promise.allSettled([
@@ -472,7 +472,7 @@ describe("預約規則模組（MariaDB）", () => {
           for (const [d, liftId] of liftIds.entries()) {
             // 每輪用不同的日期，前幾輪取消的預約不會擋到
             const date = new Date(Date.UTC(2026, 11, 14 + (i % 300) + d * 300)).toISOString().slice(0, 10);
-            const r = await rules.commands.adminReserve(admin, { userId: registered.value.id, liftId, date });
+            const r = await rules.commands.adminReserve(admin, { userId: registered.value.id, liftId, startDate: date, endDate: date });
             if (!r.ok) throw new Error(r.error.message);
             reservations.push(r.value);
           }
@@ -520,7 +520,7 @@ describe("預約規則模組（MariaDB）", () => {
           const target = await rules.commands.createLift(admin, { siteId, code: `T-${i}`, name: "車", note: "" });
           if (!target.ok) throw new Error(target.error.message);
           const date = new Date(Date.UTC(2026, 11, 14 + (i % 300))).toISOString().slice(0, 10);
-          const reserved = await rules.commands.adminReserve(admin, { userId: registered.value.id, liftId: from.value.id, date });
+          const reserved = await rules.commands.adminReserve(admin, { userId: registered.value.id, liftId: from.value.id, startDate: date, endDate: date });
           if (!reserved.ok) throw new Error(reserved.error.message);
 
           const results = await Promise.allSettled([
@@ -533,10 +533,10 @@ describe("預約規則模組（MariaDB）", () => {
             if (r.status === "rejected") failures.push(`第 ${i} 輪：${r.reason}`);
             else if (!r.value.ok && !expected.includes(r.value.error.code)) failures.push(`第 ${i} 輪：${r.value.error.message}`);
           }
-          const active = await createMariaDbStore(db.pool).reservations.listActive({ from: date, to: date });
+          const active = await createMariaDbStore(db.pool).reservations.listActiveDays({ from: date, to: date });
           if (active.some((r) => r.liftId === target.value.id)) failures.push(`第 ${i} 輪：${status}的車還有有效預約`);
           // 還有效（被改派又被連帶取消之外的情況）就取消，下一輪同一天可以再預約
-          if (active.some((r) => r.id === reserved.value.id)) await rules.commands.adminCancelReservation(admin, reserved.value.id);
+          if (active.some((r) => r.reservationId === reserved.value.id)) await rules.commands.adminCancelReservation(admin, reserved.value.id);
           if (status === "maintenance") await rules.commands.setLiftStatus(admin, target.value.id, "retired");
         }
 
@@ -718,15 +718,15 @@ describe("預約規則模組（MariaDB）", () => {
     it("停用後，狀態、連帶取消和操作紀錄都寫入資料庫並可讀回；預約天數只算有效預約", async () => {
       const [a, b] = await lifts(2);
       const ming = await activeUser("王小明");
-      const kept = await rules.commands.reserve(as(ming), { liftId: a, date: "2026-12-13" });
-      const later = await rules.commands.reserve(as(ming), { liftId: b, date: "2026-12-14" });
+      const kept = await rules.commands.reserve(as(ming), { liftId: a, startDate: "2026-12-13", endDate: "2026-12-13" });
+      const later = await rules.commands.reserve(as(ming), { liftId: b, startDate: "2026-12-14", endDate: "2026-12-14" });
       if (!kept.ok || !later.ok) throw new Error("setup failed");
       // 隔天才停用：12/13 的預約已經過去，不會被取消
       const nextDay: CommandContext = { ...admin, now: new Date("2026-12-14T01:00:00Z") };
 
       const result = await rules.commands.disableUser(nextDay, ming.id);
 
-      expect(result.ok && result.value.cancelled.map((r) => r.id)).toEqual([later.value.id]);
+      expect(result.ok && result.value.cancelled.map((r) => r.reservation.id)).toEqual([later.value.id]);
       const store = createMariaDbStore(db.pool);
       expect((await store.users.findById(ming.id))?.status).toBe("disabled");
       expect((await store.reservations.findById(later.value.id))?.status).toBe("cancelled");
@@ -745,13 +745,13 @@ describe("預約規則模組（MariaDB）", () => {
 
         const [change, ...reserves] = await Promise.all([
           rules.commands.disableUser(admin, ming.id),
-          ...liftIds.map((liftId, i) => rules.commands.reserve(as(ming), { liftId, date: `2026-12-${14 + i}` })),
+          ...liftIds.map((liftId, i) => rules.commands.reserve(as(ming), { liftId, startDate: `2026-12-${14 + i}`, endDate: `2026-12-${14 + i}` })),
         ]);
 
         if (!change.ok) throw new Error(change.error.message);
         const succeeded = reserves.flatMap((r) => (r.ok ? [r.value.id] : []));
         // 先成立的預約都被連帶取消；晚到的預約被擋下，原因是帳號已停用
-        expect(change.value.cancelled.map((c) => c.id).sort()).toEqual(succeeded.sort());
+        expect(change.value.cancelled.map((c) => c.reservation.id).sort()).toEqual(succeeded.sort());
         for (const r of reserves) if (!r.ok) expect(r.error.code).toBe("user_not_active");
         expect(await createMariaDbStore(db.pool).reservations.listActiveForUser(ming.id, "2026-12-13")).toEqual([]);
       }
@@ -762,7 +762,7 @@ describe("預約規則模組（MariaDB）", () => {
       const ming = await activeUser("王小明");
       const reservations: Reservation[] = [];
       for (const [i, liftId] of liftIds.entries()) {
-        const r = await rules.commands.reserve(as(ming), { liftId, date: `2026-12-${14 + i}` });
+        const r = await rules.commands.reserve(as(ming), { liftId, startDate: `2026-12-${14 + i}`, endDate: `2026-12-${14 + i}` });
         if (!r.ok) throw new Error("setup failed");
         reservations.push(r.value);
       }
@@ -797,7 +797,7 @@ describe("預約規則模組（MariaDB）", () => {
       const ming = await activeUser("王小明");
       const [a01, a02] = [await lift("A-01"), await lift("A-02")];
 
-      const created = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: a01, date: "2026-11-30", note: "補登" });
+      const created = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: a01, startDate: "2026-11-30", endDate: "2026-11-30", note: "補登" });
       if (!created.ok) throw new Error(created.error.message);
       const moved = await rules.commands.reassignReservation(admin, created.value.id, a02);
       if (!moved.ok) throw new Error(moved.error.message);
@@ -821,8 +821,8 @@ describe("預約規則模組（MariaDB）", () => {
     it("同時把兩筆預約改派到同一台車的同一天：只有一筆成功，另一筆回報已被預約", async () => {
       const [ming, hua] = [await activeUser("王小明"), await activeUser("李小華")];
       const [a01, a02, a03] = [await lift("A-01"), await lift("A-02"), await lift("A-03")];
-      const r1 = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: a01, date: "2026-12-20" });
-      const r2 = await rules.commands.adminReserve(admin, { userId: hua.id, liftId: a02, date: "2026-12-20" });
+      const r1 = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: a01, startDate: "2026-12-20", endDate: "2026-12-20" });
+      const r2 = await rules.commands.adminReserve(admin, { userId: hua.id, liftId: a02, startDate: "2026-12-20", endDate: "2026-12-20" });
       if (!r1.ok || !r2.ok) throw new Error("setup failed");
 
       const results = await Promise.all([
@@ -832,7 +832,7 @@ describe("預約規則模組（MariaDB）", () => {
 
       expect(results.filter((r) => r.ok)).toHaveLength(1);
       expect(results.filter((r) => !r.ok).map((r) => !r.ok && r.error.code)).toEqual(["lift_taken"]);
-      const sameDay = await createMariaDbStore(db.pool).reservations.listActive({ from: "2026-12-20", to: "2026-12-20" });
+      const sameDay = await createMariaDbStore(db.pool).reservations.listActiveDays({ from: "2026-12-20", to: "2026-12-20" });
       expect(sameDay.filter((r) => r.liftId === a03)).toHaveLength(1);
       expect(await rules.queries.listAuditLog({ action: "reservation.reassigned" })).toHaveLength(1);
     });
@@ -849,7 +849,7 @@ describe("預約規則模組（MariaDB）", () => {
         let reassignedWins = 0;
 
         for (let i = 0; i < ROUNDS; i++) {
-          const created = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: a01, date: dayOf(i) });
+          const created = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: a01, startDate: dayOf(i), endDate: dayOf(i) });
           if (!created.ok) throw new Error(created.error.message);
           const id = created.value.id;
 
@@ -880,7 +880,7 @@ describe("預約規則模組（MariaDB）", () => {
         const [a01, a02, a03] = [await lift("A-01"), await lift("A-02"), await lift("A-03")];
 
         for (let i = 0; i < ROUNDS; i++) {
-          const created = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: a01, date: dayOf(i) });
+          const created = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: a01, startDate: dayOf(i), endDate: dayOf(i) });
           if (!created.ok) throw new Error(created.error.message);
           const id = created.value.id;
 
@@ -898,7 +898,7 @@ describe("預約規則模組（MariaDB）", () => {
             before: { liftId: (first.summary.after as { liftId: number }).liftId },
             after: { liftId: final.liftId },
           });
-          const lastResult = results.find((r) => r.ok && r.value.liftId === final.liftId)!;
+          const lastResult = results.find((r) => r.ok && r.value.reassigned.liftId === final.liftId)!;
           expect(lastResult.ok && lastResult.notifications[0]).toMatchObject({
             from: { id: (first.summary.after as { liftId: number }).liftId },
           });
@@ -910,7 +910,7 @@ describe("預約規則模組（MariaDB）", () => {
         const [a01, a02] = [await lift("A-01"), await lift("A-02")];
 
         for (let i = 0; i < ROUNDS; i++) {
-          const created = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: a01, date: dayOf(i) });
+          const created = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: a01, startDate: dayOf(i), endDate: dayOf(i) });
           if (!created.ok) throw new Error(created.error.message);
           const id = created.value.id;
 
@@ -948,7 +948,7 @@ describe("預約規則模組（MariaDB）", () => {
       const a02 = await lift("A-02", at("2026-01-05T08:00:01"));
       await rules.commands.setLiftStatus(at("2026-09-14T23:59:59"), a01, "maintenance");
       await rules.commands.setLiftStatus(at("2026-09-15T00:00:00"), a01, "available");
-      const reserved = await rules.commands.adminReserve(at("2026-12-10T08:00:00"), { userId: registered.value.id, liftId: a01, date: "2026-12-20" });
+      const reserved = await rules.commands.adminReserve(at("2026-12-10T08:00:00"), { userId: registered.value.id, liftId: a01, startDate: "2026-12-20", endDate: "2026-12-20" });
       if (!reserved.ok) throw new Error(reserved.error.message);
       const moved = await rules.commands.reassignReservation(at("2026-12-10T09:00:00"), reserved.value.id, a02);
       if (!moved.ok) throw new Error(moved.error.message);

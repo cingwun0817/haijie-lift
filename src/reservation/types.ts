@@ -146,8 +146,8 @@ export type RegistrationDraft = {
   updatedAt: Date;
 };
 
-/** 使用者停用的結果：停用後的使用者，以及因此被取消的預約（依日期排序） */
-export type UserDisableOutcome = { user: User; cancelled: Reservation[] };
+/** 使用者停用的結果：停用後的使用者，以及因此被取消的預約和日子（今天起；依開始日排序） */
+export type UserDisableOutcome = { user: User; cancelled: { reservation: Reservation; days: DateRange }[] };
 
 /**
  * 每位使用者的預約天數，只計算有效的日子（取消和提早結束釋出的日子不算）。

@@ -49,7 +49,8 @@ export default async function ReservationsPage({ searchParams }: { searchParams:
   // 只把畫面用得到的欄位傳給瀏覽器
   const data: ReservationRow[] = rows.map((r) => ({
     id: r.reservation.id,
-    date: r.reservation.date,
+    date: r.reservation.startDate,
+    endDate: r.reservation.endDate,
     liftId: r.lift.id,
     liftLabel: liftLabel(r.site.name, r.lift.code),
     liftName: r.lift.name,

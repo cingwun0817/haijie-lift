@@ -39,7 +39,7 @@ async function lift(code: string): Promise<Lift> {
 }
 
 async function reserve(u: User, l: Lift, date: string, at: Date = now): Promise<Reservation> {
-  const result = await rules.commands.reserve(inChat(u, at), { liftId: l.id, date });
+  const result = await rules.commands.reserve(inChat(u, at), { liftId: l.id, startDate: date, endDate: date });
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
 }
@@ -54,19 +54,50 @@ describe("停用使用者", () => {
 
     const result = await rules.commands.disableUser(systemAdmin, ming.id);
 
-    expect(result).toEqual({
-      ok: true,
-      value: {
-        user: { ...ming, status: "disabled" },
-        cancelled: [
-          { ...today, status: "cancelled", cancelledAt: now, cancelledBy: systemAdmin.actor },
-          { ...later, status: "cancelled", cancelledAt: now, cancelledBy: systemAdmin.actor },
-        ],
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.user).toEqual({ ...ming, status: "disabled" });
+    expect(result.value.cancelled).toEqual([
+      {
+        reservation: expect.objectContaining({ ...today, status: "cancelled", activeRange: null, activeDays: 0, cancelledAt: now, cancelledBy: systemAdmin.actor }),
+        days: { from: "2026-12-14", to: "2026-12-14" },
       },
-      notifications: [],
-    });
+      {
+        reservation: expect.objectContaining({ ...later, status: "cancelled", activeRange: null, activeDays: 0, cancelledAt: now, cancelledBy: systemAdmin.actor }),
+        days: { from: "2026-12-20", to: "2026-12-20" },
+      },
+    ]);
+    expect(result.notifications).toEqual([]);
     expect(await store.reservations.findById(yesterday.id)).toEqual(yesterday);
     expect(await rules.queries.myReservations(ming.id, now)).toEqual([]);
+  });
+
+  it("進行中的預約：過去的日子保留，今天起取消（原因：停用）；還沒開始的整段取消；不推播", async () => {
+    const [a01, a02] = [await lift("A-01"), await lift("A-02")];
+    const ming = await person("王小明");
+    const ongoing = await rules.commands.adminReserve(systemAdmin, { userId: ming.id, liftId: a01.id, startDate: "2026-12-11", endDate: "2026-12-16" });
+    const upcoming = await reserve(ming, a02, "2026-12-20");
+    if (!ongoing.ok) throw new Error(ongoing.error.message);
+
+    const result = await rules.commands.disableUser(systemAdmin, ming.id);
+    if (!result.ok) throw new Error(result.error.message);
+
+    expect(result.value.cancelled.map((c) => [c.reservation.id, c.days])).toEqual([
+      [ongoing.value.id, { from: "2026-12-14", to: "2026-12-16" }],
+      [upcoming.id, { from: "2026-12-20", to: "2026-12-20" }],
+    ]);
+    expect(await store.reservations.findById(ongoing.value.id)).toEqual(
+      expect.objectContaining({ status: "active", activeRange: { from: "2026-12-11", to: "2026-12-13" } }),
+    );
+    expect((await store.reservations.days(ongoing.value.id)).map((d) => d.cancelReason)).toEqual([
+      null,
+      null,
+      null,
+      "user_disabled",
+      "user_disabled",
+      "user_disabled",
+    ]);
+    expect((await store.reservations.findById(upcoming.id))?.status).toBe("cancelled");
+    expect(result.notifications).toEqual([]);
   });
 
   it("別人的預約不受影響", async () => {
@@ -98,7 +129,14 @@ describe("停用使用者", () => {
           channel: "platform",
           action: "reservation.cancelled",
           target: { type: "reservation", id: r.id },
-          summary: expect.objectContaining({ date: "2026-12-15", userId: ming.id, liftCode: "A-01", reason: "user.disabled" }),
+          summary: expect.objectContaining({
+            startDate: "2026-12-15",
+            endDate: "2026-12-15",
+            days: { from: "2026-12-15", to: "2026-12-15" },
+            userId: ming.id,
+            liftCode: "A-01",
+            reason: "user.disabled",
+          }),
         }),
         expect.objectContaining({
           actor: { type: "user", userId: manager.id },
@@ -148,7 +186,7 @@ describe("已停用的使用者不能預約", () => {
     const ming = await person("王小明");
     await rules.commands.disableUser(systemAdmin, ming.id);
 
-    expect(await rules.commands.reserve(inChat(ming), { liftId: a01.id, date: "2026-12-15" })).toEqual({
+    expect(await rules.commands.reserve(inChat(ming), { liftId: a01.id, startDate: "2026-12-15", endDate: "2026-12-15" })).toEqual({
       ok: false,
       error: { code: "user_not_active", message: "你的帳號已停用，如有需要請聯絡管理者" },
     });
@@ -174,7 +212,7 @@ describe("已停用的使用者不能預約", () => {
       return u && { ...u, status: "active" };
     };
 
-    const result = await rules.commands.reserve(inChat(ming), { liftId: a01.id, date: "2026-12-15" });
+    const result = await rules.commands.reserve(inChat(ming), { liftId: a01.id, startDate: "2026-12-15", endDate: "2026-12-15" });
 
     expect(result).toEqual({ ok: false, error: { code: "user_not_active", message: "你的帳號已停用，如有需要請聯絡管理者" } });
     expect(await store.reservations.listActiveForUser(ming.id, "2026-12-01")).toEqual([]);
@@ -202,7 +240,7 @@ describe("重新啟用", () => {
     );
     expect((await store.reservations.findById(r.id))?.status).toBe("cancelled");
     // 重新啟用後可以再預約
-    expect((await rules.commands.reserve(inChat(ming), { liftId: a01.id, date: "2026-12-15" })).ok).toBe(true);
+    expect((await rules.commands.reserve(inChat(ming), { liftId: a01.id, startDate: "2026-12-15", endDate: "2026-12-15" })).ok).toBe(true);
   });
 });
 
@@ -279,8 +317,10 @@ describe("停用、重新啟用的權限", () => {
 describe("預約天數統計", () => {
   /** 直接寫入儲存，建立任意日期的預約（不受預約期間限制） */
   async function seed(u: User, l: Lift, date: string, cancelled = false): Promise<void> {
-    const r = await store.reservations.insert({ date, liftId: l.id, siteId, userId: u.id, createdAt: now, createdBy: { type: "user", userId: u.id } });
-    if (cancelled) await store.reservations.cancel(r.id, { at: now, by: { type: "user", userId: u.id } });
+    const r = await store.reservations.insert({ startDate: date, endDate: date, liftId: l.id, siteId, userId: u.id, createdAt: now, createdBy: { type: "user", userId: u.id } });
+    if (cancelled) {
+      await store.reservations.cancelDays(r.id, { from: date, to: date }, { at: now, by: { type: "user", userId: u.id }, reason: "user_cancelled" });
+    }
   }
 
   it("本月和累計只計算有效預約，已取消的不計入；本月包含本月還沒到的日期", async () => {

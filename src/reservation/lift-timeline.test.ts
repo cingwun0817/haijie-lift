@@ -47,13 +47,13 @@ describe("自走車詳細頁的時間軸", () => {
     const ming = await user("王小明", at("2026-12-01T10:00:00"));
     const hua = await user("李小華", at("2026-12-01T10:00:01"));
 
-    const r1 = ok(await rules.commands.reserve(chat(ming, at("2026-12-02T08:00:00")), { liftId: a01.id, date: "2026-12-03" }));
+    const r1 = ok(await rules.commands.reserve(chat(ming, at("2026-12-02T08:00:00")), { liftId: a01.id, startDate: "2026-12-03" , endDate: "2026-12-03" }));
     ok(await rules.commands.cancelReservation(chat(ming, at("2026-12-02T09:00:00")), r1.id));
     // 改派出去：A-01 → A-02
-    const r2 = ok(await rules.commands.reserve(chat(ming, at("2026-12-03T08:00:00")), { liftId: a01.id, date: "2026-12-10" }));
+    const r2 = ok(await rules.commands.reserve(chat(ming, at("2026-12-03T08:00:00")), { liftId: a01.id, startDate: "2026-12-10" , endDate: "2026-12-10" }));
     ok(await rules.commands.reassignReservation(admin(at("2026-12-03T09:00:00")), r2.id, a02.id));
     // 改派進來：A-02 → A-01
-    const r3 = ok(await rules.commands.reserve(chat(hua, at("2026-12-04T08:00:00")), { liftId: a02.id, date: "2026-12-11" }));
+    const r3 = ok(await rules.commands.reserve(chat(hua, at("2026-12-04T08:00:00")), { liftId: a02.id, startDate: "2026-12-11" , endDate: "2026-12-11" }));
     ok(await rules.commands.reassignReservation(admin(at("2026-12-04T09:00:00")), r3.id, a01.id));
     const repair = ok(await rules.commands.reportRepair(chat(ming, at("2026-12-05T08:00:00")), { liftId: a01.id, description: "異音" }));
     ok(await rules.commands.resolveRepair(admin(at("2026-12-05T09:00:00")), repair.id, { resolution: "已上油" }));

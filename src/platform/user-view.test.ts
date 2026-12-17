@@ -40,7 +40,7 @@ async function user(name: string): Promise<User> {
 async function reserve(u: User, l: Lift, date: string, at: Date = now, note?: string) {
   const result = await rules.commands.reserve(
     { actor: { type: "user", userId: u.id }, channel: "chat", now: at },
-    { liftId: l.id, date, note },
+    { liftId: l.id, startDate: date, endDate: date, note },
   );
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
@@ -150,8 +150,8 @@ describe("使用者的唯讀平台", () => {
     const view = await loadUserPlatform(rules, await viewerOf(ming), {}, now);
 
     expect(view.mine).toEqual([
-      { id: today.id, date: "2026-12-13", code: "A-01", name: "A-01 號車", siteName: "北廠", note: "", cancellable: false },
-      { id: later.id, date: "2026-12-20", code: "A-01", name: "A-01 號車", siteName: "北廠", note: "下午才用", cancellable: true },
+      { id: today.id, date: "2026-12-13", endDate: "2026-12-13", code: "A-01", name: "A-01 號車", siteName: "北廠", note: "", cancellable: false },
+      { id: later.id, date: "2026-12-20", endDate: "2026-12-20", code: "A-01", name: "A-01 號車", siteName: "北廠", note: "下午才用", cancellable: true },
     ]);
     expect(view.days.find((d) => d.liftId === a01.id)).toMatchObject({ holderName: "王小明", mine: true });
   });

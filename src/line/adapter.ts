@@ -1,9 +1,9 @@
-import { formatDateLabel, taipeiDate } from "@/lib/taipei-time";
+import { formatDateLabel, formatRangeLabel, taipeiDate } from "@/lib/taipei-time";
 import {
   CANCEL_DEADLINE_MESSAGE,
   checkUserReservableDate,
   missingProfileField,
-  reservationWindow,
+  userStartWindow,
   userCanCancel,
   type ReservationRules,
 } from "@/reservation/rules";
@@ -78,15 +78,15 @@ function textOf(event: MessageEvent): string | null {
   return event.message.type === "text" && "text" in event.message ? event.message.text : null;
 }
 
-type CancelTarget = { id: number; liftId: number; date: string };
+type CancelTarget = { id: number; liftId: number; endDate: string; startDate: string };
 
 /** 「取消」（我的預約）或「取消預約」（收據）按鈕；label 是「廠區＋編號」 */
 export function cancelAction(r: CancelTarget, label: string, buttonLabel = "取消"): PostbackAction {
   return {
     type: "postback",
     label: buttonLabel,
-    data: new URLSearchParams({ action: CANCEL_ACTION, reservation: String(r.id), lift: String(r.liftId), date: r.date }).toString(),
-    displayText: `${buttonLabel} ${label} · ${formatDateLabel(r.date)}`,
+    data: new URLSearchParams({ action: CANCEL_ACTION, reservation: String(r.id), lift: String(r.liftId), date: r.endDate }).toString(),
+    displayText: `${buttonLabel} ${label} · ${formatRangeLabel({ from: r.startDate, to: r.endDate })}`,
   };
 }
 
@@ -193,9 +193,9 @@ function notificationMessages(notification: Notification, platformUrl: string | 
     case "reservation.cancelled_by_lift":
       return [replies.cancelledByLift(notification.lift, notification.liftStatus, notification.dates)];
     case "reservation.cancelled_by_manager":
-      return [replies.cancelledByManager(notification.date, notification.lift)];
+      return [replies.cancelledByManager(notification.range, notification.lift)];
     case "reservation.reassigned":
-      return [replies.reassigned(notification.date, notification.from, notification.to)];
+      return [replies.reassigned(notification.range, notification.from, notification.to)];
   }
 }
 
@@ -364,7 +364,7 @@ export function createLineAdapter({
     const at = now();
     const badDate = checkUserReservableDate(at, date);
     if (!badDate) return null;
-    return [replies.dateOutOfRange(badDate.message, reservationWindow(at), menuPostbackData(MENU_ACTIONS.reserve))];
+    return [replies.dateOutOfRange(badDate.message, userStartWindow(at), menuPostbackData(MENU_ACTIONS.reserve))];
   }
 
   /**
@@ -372,7 +372,7 @@ export function createLineAdapter({
    * 所以先回覆一個範圍在當下算好的日期選擇器；選好日期後（params.date）再請他選廠區。
    */
   async function onReserve(date: string | undefined): Promise<LineMessage[]> {
-    if (!date) return [replies.pickDate(reservationWindow(now()), menuPostbackData(MENU_ACTIONS.reserve))];
+    if (!date) return [replies.pickDate(userStartWindow(now()), menuPostbackData(MENU_ACTIONS.reserve))];
     const bad = checkDate(date);
     if (bad) return bad;
     // 只列出有未除役自走車的廠區
@@ -419,7 +419,7 @@ export function createLineAdapter({
     const liftId = idParam(params, "lift");
     const date = params.get("date") ?? "";
     if (liftId === null) return [replies.reserveFailed("找不到這台自走車")];
-    const blocked = await rules.queries.checkReserve(asUser(user), { liftId, date });
+    const blocked = await rules.queries.checkReserve(asUser(user), { liftId, startDate: date, endDate: date });
     if (blocked) return [replies.reserveFailed(blocked.message)];
     const lift = await rules.queries.findLift(liftId);
     if (!lift) return [replies.reserveFailed("找不到這台自走車")];
@@ -432,7 +432,9 @@ export function createLineAdapter({
   async function onBookWithoutNote(user: User, params: URLSearchParams): Promise<LineMessage[]> {
     const liftId = idParam(params, "lift");
     if (liftId === null) return [replies.reserveFailed("找不到這台自走車")];
-    return reservedReply(await rules.commands.reserve(asUser(user), { liftId, date: params.get("date") ?? "" }));
+    // 聊天室目前一次預約一天（選一段日期的流程見 #73）
+    const date = params.get("date") ?? "";
+    return reservedReply(await rules.commands.reserve(asUser(user), { liftId, startDate: date, endDate: date }));
   }
 
   /** 收到備註：建立預約並回覆確認；備註不合格時請他重新輸入 */
@@ -441,7 +443,7 @@ export function createLineAdapter({
     if (!draft) return [replies.useMenu()];
     const skip = bookWithoutNoteAction(draft.liftId, draft.date);
     if (text === null || !text.trim()) return [replies.reservationNoteRequired(skip)];
-    const result = await rules.commands.reserve(asUser(user), { liftId: draft.liftId, date: draft.date, note: text });
+    const result = await rules.commands.reserve(asUser(user), { liftId: draft.liftId, startDate: draft.date, endDate: draft.date, note: text });
     if (!result.ok && result.error.code === "invalid_input") return [replies.reservationNoteInvalid(result.error.message, skip)];
     noteDrafts.delete(lineUserId);
     return reservedReply(result);
@@ -454,8 +456,8 @@ export function createLineAdapter({
     const [lift, site] = await Promise.all([rules.queries.findLift(r.liftId), rules.queries.findSite(r.siteId)]);
     if (!lift || !site) return [];
     // 還在取消期限內（預約日前一天以前）才附「取消預約」；預約當天的收據不附
-    const cancel = userCanCancel(now(), r.date) ? cancelAction(r, liftLabel(site.name, lift.code), "取消預約") : undefined;
-    return [replies.reserved(r.date, lift, site, r.note, MY_RESERVATIONS, cancel)];
+    const cancel = userCanCancel(now(), r) ? cancelAction(r, liftLabel(site.name, lift.code), "取消預約") : undefined;
+    return [replies.reserved(r.startDate, lift, site, r.note, MY_RESERVATIONS, cancel)];
   }
 
   async function onMyReservations(user: User): Promise<LineMessage[]> {
@@ -474,7 +476,7 @@ export function createLineAdapter({
   function reassignedSince(item: MyReservation, params: URLSearchParams): LineMessage[] | null {
     const liftId = idParam(params, "lift");
     if (liftId === null || liftId === item.reservation.liftId) return null;
-    return [replies.cancelReassigned(item.reservation.date, item.lift, item.site)];
+    return [replies.cancelReassigned(item.reservation.startDate, item.lift, item.site)];
   }
 
   /**
@@ -509,7 +511,7 @@ export function createLineAdapter({
     if (!result.ok) {
       if (result.error.code === "reservation_reassigned") {
         const moved = await findMine(user, reservationId);
-        if (moved) return [replies.cancelReassigned(moved.reservation.date, moved.lift, moved.site)];
+        if (moved) return [replies.cancelReassigned(moved.reservation.startDate, moved.lift, moved.site)];
       }
       return [replies.cancelFailed(result.error.message)];
     }

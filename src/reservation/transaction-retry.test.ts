@@ -62,7 +62,7 @@ async function setup() {
   }
   const reservations = [];
   for (const [i, u] of users.entries()) {
-    const r = await rules.commands.reserve({ actor: { type: "user", userId: u.id }, now }, { liftId: lift.value.id, date: `2026-12-1${4 + i}` });
+    const r = await rules.commands.reserve({ actor: { type: "user", userId: u.id }, now }, { liftId: lift.value.id, startDate: `2026-12-1${4 + i}`, endDate: `2026-12-1${4 + i}` });
     if (!r.ok) throw new Error("setup failed");
     reservations.push(r.value);
   }
@@ -100,7 +100,7 @@ describe("交易遇到死結或鎖等待逾時時自動重試", () => {
 
     expect(control.attempts).toBe(3);
     if (!result.ok) throw new Error(result.error.message);
-    expect(result.value.cancelled.map((r) => r.id)).toEqual(reservations.map((r) => r.id));
+    expect(result.value.cancelled.map((c) => c.reservation.id)).toEqual(reservations.map((r) => r.id));
     expect(result.notifications.map((n) => n.userId)).toEqual(reservations.map((r) => r.userId));
     expect((await auditActions()).slice(0, 3).sort()).toEqual(["lift.maintenance_started", "reservation.cancelled", "reservation.cancelled"]);
     expect(await auditActions()).toHaveLength(before.length + 3);
@@ -160,7 +160,7 @@ describe("交易外讀到的預約在交易開始前剛被改派：以改派後�
     const result = await rules.commands.adminCancelReservation(admin, reservations[0].id);
 
     if (!result.ok) throw new Error(result.error.message);
-    expect(result.value).toMatchObject({ status: "cancelled", liftId: b.value.id });
+    expect(result.value.reservation).toMatchObject({ status: "cancelled", liftId: b.value.id });
     expect(result.notifications).toEqual([expect.objectContaining({ lift: expect.objectContaining({ code: "B-01" }) })]);
     const [entry] = await rules.queries.listAuditLog();
     expect(entry).toMatchObject({ action: "reservation.cancelled", summary: expect.objectContaining({ liftId: b.value.id }) });
@@ -175,7 +175,7 @@ describe("交易外讀到的預約在交易開始前剛被改派：以改派後�
     const result = await rules.commands.disableUser(admin, users[0].id);
 
     if (!result.ok) throw new Error(result.error.message);
-    expect(result.value.cancelled).toEqual([expect.objectContaining({ id: reservations[0].id, liftId: b.value.id })]);
+    expect(result.value.cancelled.map((c) => c.reservation)).toEqual([expect.objectContaining({ id: reservations[0].id, liftId: b.value.id })]);
   });
 });
 
@@ -201,7 +201,7 @@ describe("交易外讀到的資料在交易開始前剛被別人改掉：以鎖�
     rules = createReservationRules(
       raceBeforeNextTransaction(inner, async (s) => {
         const u = await s.users.insert({ lineUserId: "U-race", name: "插隊", status: "active", role: "user", note: "", createdAt: now });
-        await s.reservations.insert({ date: "2026-12-21", liftId: lift.id, siteId: lift.siteId, userId: u.id, createdAt: now, createdBy: { type: "user", userId: u.id } });
+        await s.reservations.insert({ startDate: "2026-12-21", endDate: "2026-12-21", liftId: lift.id, siteId: lift.siteId, userId: u.id, createdAt: now, createdBy: { type: "user", userId: u.id } });
       }),
     );
 
@@ -210,7 +210,7 @@ describe("交易外讀到的資料在交易開始前剛被別人改掉：以鎖�
     if (!result.ok) throw new Error(result.error.message);
     const all = await inner.reservations.list({ liftId: lift.id });
     expect(all).toHaveLength(3);
-    expect(result.value.cancelled.map((r) => r.id).sort()).toEqual(all.map((r) => r.id).sort());
+    expect(result.value.cancelled.map((c) => c.reservation.id).sort()).toEqual(all.map((r) => r.id).sort());
     expect(all.every((r) => r.status === "cancelled")).toBe(true);
   });
 
@@ -227,7 +227,7 @@ describe("交易外讀到的資料在交易開始前剛被別人改掉：以鎖�
     if (!south.ok) throw new Error("setup failed");
     rules = createReservationRules(raceBeforeNextTransaction(inner, (s) => moveDirectly(s, lift.id, south.value.id)));
 
-    const result = await rules.commands.reserve({ actor: { type: "user", userId: users[0].id }, now }, { liftId: lift.id, date: "2026-12-20" });
+    const result = await rules.commands.reserve({ actor: { type: "user", userId: users[0].id }, now }, { liftId: lift.id, startDate: "2026-12-20" , endDate: "2026-12-20" });
 
     if (!result.ok) throw new Error(result.error.message);
     expect(result.value.siteId).toBe(south.value.id);
@@ -248,7 +248,7 @@ describe("交易外讀到的資料在交易開始前剛被別人改掉：以鎖�
     const result = await rules.commands.reassignReservation(admin, reservations[0].id, b.value.id);
 
     if (!result.ok) throw new Error(result.error.message);
-    expect(result.value).toMatchObject({ liftId: b.value.id, siteId: south.value.id });
+    expect(result.value.reassigned).toMatchObject({ liftId: b.value.id, siteId: south.value.id });
     expect(result.notifications).toEqual([expect.objectContaining({ to: expect.objectContaining({ code: "B-01", siteName: "南廠" }) })]);
   });
 });

@@ -38,7 +38,7 @@ async function user(name: string): Promise<User> {
 const as = (u: User, at: Date = before): CommandContext => ({ actor: { type: "user", userId: u.id }, now: at });
 
 async function reserve(u: User, l: Lift, date: string, at: Date = before): Promise<Reservation> {
-  const result = await rules.commands.reserve(as(u, at), { liftId: l.id, date });
+  const result = await rules.commands.reserve(as(u, at), { liftId: l.id, startDate: date, endDate: date });
   if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
   return result.value;
 }
@@ -86,7 +86,7 @@ describe("設成維修中", () => {
     if (!result.ok) throw new Error("failed");
 
     expect(result.value.lift).toEqual(expect.objectContaining({ id: a01.id, status: "maintenance" }));
-    expect(result.value.cancelled.map((r) => [r.id, r.date, r.userId, r.userName, r.status])).toEqual([
+    expect(result.value.cancelled.map((c) => [c.reservation.id, c.days.from, c.reservation.userId, c.reservation.userName, c.reservation.status])).toEqual([
       [today.id, "2026-12-15", ming.id, "王小明", "cancelled"],
       [huaDay.id, "2026-12-16", hua.id, "李小華", "cancelled"],
       [later.id, "2026-12-20", ming.id, "王小明", "cancelled"],
@@ -134,13 +134,15 @@ describe("設成維修中", () => {
             action: "reservation.cancelled",
             target: { type: "reservation", id: r.id },
             summary: {
-              date: (r as Reservation).date,
+              startDate: (r as Reservation).startDate,
+              endDate: (r as Reservation).endDate,
               liftId: a01.id,
               liftCode: "A-01",
               siteId,
               siteName: "北廠",
               userId: u.id,
               userName: (u as User).name,
+              days: { from: (r as Reservation).startDate, to: (r as Reservation).endDate },
               reason: "lift.maintenance_started",
             },
           }),
@@ -166,7 +168,7 @@ describe("設成維修中", () => {
     const ming = await user("王小明");
     await rules.commands.setLiftStatus(admin, a01.id, "maintenance");
 
-    expect(await rules.commands.reserve(as(ming, now), { liftId: a01.id, date: "2026-12-16" })).toEqual({
+    expect(await rules.commands.reserve(as(ming, now), { liftId: a01.id, startDate: "2026-12-16", endDate: "2026-12-16" })).toEqual({
       ok: false,
       error: { code: "lift_unavailable", message: "自走車 北廠 A-01 維修中，不能預約" },
     });
@@ -189,7 +191,7 @@ describe("解除維修中", () => {
     });
     expect((await store.reservations.findById(today.id))?.status).toBe("cancelled");
     expect((await store.reservations.findById(later.id))?.status).toBe("cancelled");
-    expect((await rules.commands.reserve(as(ming, now), { liftId: a01.id, date: "2026-12-21" })).ok).toBe(true);
+    expect((await rules.commands.reserve(as(ming, now), { liftId: a01.id, startDate: "2026-12-21", endDate: "2026-12-21" })).ok).toBe(true);
   });
 
   it("寫入一筆解除維修中的操作紀錄", async () => {
@@ -350,5 +352,47 @@ describe("今天以後的預約筆數", () => {
     expect(await rules.queries.upcomingReservationCounts(now)).toEqual({ [a01.id]: 3, [b01.id]: 1 });
     await rules.commands.setLiftStatus(admin, a01.id, "maintenance");
     expect(await rules.queries.upcomingReservationCounts(now)).toEqual({ [b01.id]: 1 });
+  });
+});
+
+describe("一段日期的預約遇到維修中、除役", () => {
+  it.each([
+    ["maintenance", "maintenance"],
+    ["retired", "retired"],
+  ] as const)("設成 %s：進行中的預約保留過去的日子、今天起取消；還沒開始的整段取消；推播受影響的使用者和被取消的日子", async (status, reason) => {
+    const a01 = await lift("A-01", "一號車");
+    const ming = await user("王小明");
+    const hua = await user("李小華");
+    // 今天是 12/15：王小明 12/13–12/17 進行中，李小華 12/18–12/19 還沒開始
+    const ongoing = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: a01.id, startDate: "2026-12-13", endDate: "2026-12-17" });
+    const upcoming = await rules.commands.reserve(as(hua), { liftId: a01.id, startDate: "2026-12-18", endDate: "2026-12-19" });
+    if (!ongoing.ok || !upcoming.ok) throw new Error("setup failed");
+
+    const result = await rules.commands.setLiftStatus(admin, a01.id, status);
+    if (!result.ok) throw new Error(result.error.message);
+
+    expect(result.value.cancelled.map((c) => [c.reservation.id, c.days])).toEqual([
+      [ongoing.value.id, { from: "2026-12-15", to: "2026-12-17" }],
+      [upcoming.value.id, { from: "2026-12-18", to: "2026-12-19" }],
+    ]);
+    expect(await store.reservations.findById(ongoing.value.id)).toEqual(
+      expect.objectContaining({ status: "active", activeRange: { from: "2026-12-13", to: "2026-12-14" } }),
+    );
+    expect((await store.reservations.days(ongoing.value.id)).map((d) => d.cancelReason)).toEqual([null, null, reason, reason, reason]);
+    expect((await store.reservations.findById(upcoming.value.id))?.status).toBe("cancelled");
+    const liftRef = { id: a01.id, code: "A-01", name: "一號車", siteName: "北廠" };
+    expect(result.notifications).toEqual([
+      { userId: ming.id, kind: "reservation.cancelled_by_lift", lift: liftRef, liftStatus: status, dates: ["2026-12-15", "2026-12-16", "2026-12-17"] },
+      { userId: hua.id, kind: "reservation.cancelled_by_lift", lift: liftRef, liftStatus: status, dates: ["2026-12-18", "2026-12-19"] },
+    ]);
+    // 每筆受影響的預約各寫一筆取消紀錄，寫明被取消的日子
+    const cancelled = await rules.queries.listAuditLog({ action: "reservation.cancelled" });
+    expect(cancelled.map((e) => [e.target.id, (e.summary as { days: unknown }).days])).toEqual(
+      expect.arrayContaining([
+        [ongoing.value.id, { from: "2026-12-15", to: "2026-12-17" }],
+        [upcoming.value.id, { from: "2026-12-18", to: "2026-12-19" }],
+      ]),
+    );
+    expect(cancelled).toHaveLength(2);
   });
 });

@@ -5,14 +5,16 @@ import { Alert, Button, Card, DatePicker, Empty, Flex, Modal, Select, Table, Tag
 import dayjs from "dayjs";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { formatDateLabel } from "@/lib/taipei-time";
+import { formatRangeLabel } from "@/lib/taipei-time";
 import type { DateRange, ReservationStatus } from "@/reservation/types";
 import { ManageReservation, ReserveForm, type ManagedReservation, type SiteOption, type UserOption } from "./reservation-dialogs";
 
 /** 列表的一列：只放畫面用得到的欄位 */
 export type ReservationRow = {
   id: number;
+  /** 開始日和結束日（只有一天時相同） */
   date: string;
+  endDate: string;
   liftId: number;
   /** 「預約當時的廠區＋編號」 */
   liftLabel: string;
@@ -115,7 +117,7 @@ export function ReservationsTable({
       title: "日期",
       dataIndex: "date",
       width: 120,
-      render: (d: string) => <span style={{ whiteSpace: "nowrap" }}>{formatDateLabel(d)}</span>,
+      render: (_: string, r) => <span style={{ whiteSpace: "nowrap" }}>{formatRangeLabel({ from: r.date, to: r.endDate })}</span>,
     },
     {
       title: "自走車",
@@ -187,6 +189,7 @@ export function ReservationsTable({
                 reservation: {
                   id: r.id,
                   date: r.date,
+                  endDate: r.endDate,
                   liftId: r.liftId,
                   liftLabel: `${r.liftLabel}（${r.liftName}）`,
                   userName: r.userName,
@@ -296,7 +299,7 @@ export function ReservationsTable({
       </Card>
 
       <Modal
-        title={dialog?.kind === "manage" ? `預約：${formatDateLabel(dialog.reservation.date)} ${dialog.reservation.liftLabel}` : "補登預約"}
+        title={dialog?.kind === "manage" ? `預約：${formatRangeLabel({ from: dialog.reservation.date, to: dialog.reservation.endDate })} ${dialog.reservation.liftLabel}` : "補登預約"}
         open={dialogOpen}
         onCancel={() => setDialogOpen(false)}
         footer={null}

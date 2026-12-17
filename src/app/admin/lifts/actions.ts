@@ -41,7 +41,8 @@ export async function moveLiftAction(liftId: number, siteId: number): Promise<Li
 }
 
 /** 因為狀態變更而被取消的一筆預約：畫面列出來，給管理者改派 */
-export type CancelledReservationItem = { id: number; date: string; userName: string };
+/** 因為設定狀態而被取消的預約：被取消的日子從 date 到 endDate */
+export type CancelledReservationItem = { id: number; date: string; endDate: string; userName: string };
 
 export type SetLiftStatusResult =
   | {
@@ -61,7 +62,7 @@ export async function setLiftStatusAction(liftId: number, status: LiftStatus): P
   revalidatePath("/admin", "layout");
   return {
     ok: true,
-    cancelled: result.value.cancelled.map((r) => ({ id: r.id, date: r.date, userName: r.userName })),
+    cancelled: result.value.cancelled.map((c) => ({ id: c.reservation.id, date: c.days.from, endDate: c.days.to, userName: c.reservation.userName })),
     notifyFailed: report.failed,
   };
 }

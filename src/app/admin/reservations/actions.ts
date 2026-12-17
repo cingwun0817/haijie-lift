@@ -17,18 +17,20 @@ export type ReservationActionResult =
 /** 補登、改派時可以選的自走車：那天可以預約的車 */
 export type AvailableLiftOption = { id: number; code: string; name: string; siteId: number; siteName: string };
 
-/** 管理者補登：替已啟用的使用者預約任何日期，可以填備註 */
+/** 管理者補登：替已啟用的使用者預約任何日期，可以填備註；endDate 沒有給時只預約一天 */
 export async function adminReserveAction(input: {
   userId: number;
   liftId: number;
   date: string;
+  endDate?: string;
   note?: string;
 }): Promise<ReservationActionResult> {
   const ctx = await adminContext();
   const result = await app().rules.commands.adminReserve(ctx, {
     userId: Number(input?.userId),
     liftId: Number(input?.liftId),
-    date: asString(input?.date),
+    startDate: asString(input?.date),
+    endDate: asString(input?.endDate ?? input?.date),
     note: asString(input?.note),
   });
   if (!result.ok) return result;
@@ -58,13 +60,12 @@ export async function reassignReservationAction(reservationId: number, liftId: n
   return { ok: true, notifyFailed: report.failed };
 }
 
-/** 某一天可以預約的自走車（任何日期），依廠區、再依編號排序；給補登和改派的選單用 */
-export async function availableLiftsAction(date: string): Promise<AvailableLiftOption[]> {
+/** 某段日期（任何日期，endDate 沒有給時是一天）整段都可以預約的自走車，依廠區、再依編號排序；給補登和改派的選單用 */
+export async function availableLiftsAction(date: string, endDate?: string): Promise<AvailableLiftOption[]> {
   await adminContext();
-  const day = asString(date);
-  if (!isDateString(day)) return [];
-  const days = await app().rules.queries.dayStatus(day);
-  return days
-    .filter((d) => d.state === "available")
-    .map(({ lift, site }) => ({ id: lift.id, code: lift.code, name: lift.name, siteId: site.id, siteName: site.name }));
+  const from = asString(date);
+  const to = asString(endDate ?? date);
+  if (!isDateString(from) || !isDateString(to)) return [];
+  const lifts = await app().rules.queries.availableLiftsForRange({ from, to });
+  return lifts.map(({ lift, site }) => ({ id: lift.id, code: lift.code, name: lift.name, siteId: site.id, siteName: site.name }));
 }

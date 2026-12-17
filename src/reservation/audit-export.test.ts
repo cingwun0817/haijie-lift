@@ -57,7 +57,7 @@ describe("操作紀錄下載 CSV", () => {
     const a03 = await lift(north, "A-03", at("2026-12-01T09:00:01"));
     const ming = await user("王小明", at("2026-12-01T10:00:00"));
     const boss = await user("陳主任", at("2026-12-01T10:00:01"), "manager");
-    const r = ok(await rules.commands.reserve(chat(ming, at("2026-12-10T08:00:00")), { liftId: a01.id, date: "2026-12-14", note: "早上用" }));
+    const r = ok(await rules.commands.reserve(chat(ming, at("2026-12-10T08:00:00")), { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-14", note: "早上用" }));
     ok(await rules.commands.reassignReservation(platform(boss, at("2026-12-10T09:30:05")), r.id, a03.id));
     ok(await rules.commands.moveLift(admin(at("2026-12-11T08:00:00")), a01.id, south.id));
     ok(await rules.commands.disableUser(platform(boss, at("2026-12-12T08:00:00")), ming.id));
@@ -123,7 +123,7 @@ describe("操作紀錄下載 CSV", () => {
     const north = await site("北廠");
     const a01 = await lift(north, "A-01");
     const ming = await user("=HYPERLINK(\"http://x\")");
-    ok(await rules.commands.reserve(chat(ming), { liftId: a01.id, date: "2026-12-16", note: "@SUM(1+1)" }));
+    ok(await rules.commands.reserve(chat(ming), { liftId: a01.id, startDate: "2026-12-16", endDate: "2026-12-16", note: "@SUM(1+1)" }));
     ok(await rules.commands.updateLift(admin(), a01.id, { name: "+1", note: "" }));
 
     const csv = await exportCsv(admin(), { action: "reservation.created" });
@@ -157,7 +157,7 @@ describe("操作紀錄下載 CSV", () => {
     const a01 = await lift(north, "A-01", at("2026-12-01T09:00:00"));
     const ming = await user("王小明", at("2026-12-01T10:00:00"));
     const boss = await user("陳主任", at("2026-12-01T10:00:01"), "manager");
-    ok(await rules.commands.reserve(chat(ming, at("2026-12-10T08:00:00")), { liftId: a01.id, date: "2026-12-14" }));
+    ok(await rules.commands.reserve(chat(ming, at("2026-12-10T08:00:00")), { liftId: a01.id, startDate: "2026-12-14" , endDate: "2026-12-14" }));
 
     const query: AuditLogQuery = { from: "2026-12-01", to: "2026-12-15", userId: ming.id, liftId: a01.id, siteId: north.id, action: "reservation.created", actorRole: "user", channel: "chat" };
     expect(ok(await rules.commands.exportAuditLog(platform(boss), query))).toHaveLength(1);
