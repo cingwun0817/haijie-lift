@@ -1,21 +1,42 @@
 import { UniqueViolationError, type Admin, type Store } from "./store";
-import type { AuditEntry, AuditFilter, Lift, RegistrationDraft, RepairReport, Reservation, Site, User } from "./types";
+import { datesOf, summarizeReservation, type ReservationHeader } from "./reservation-days";
+import type { AuditEntry, AuditFilter, Lift, RegistrationDraft, RepairReport, ReservationDay, Site, User } from "./types";
 
 type State = {
   sites: Site[];
   lifts: Lift[];
   users: User[];
   registrationDrafts: RegistrationDraft[];
-  reservations: Reservation[];
+  reservations: ReservationHeader[];
+  reservationDays: ReservationDay[];
   repairReports: RepairReport[];
   auditLog: AuditEntry[];
   admins: Admin[];
   nextId: { site: number; lift: number; user: number; reservation: number; repair: number; audit: number; admin: number };
 };
 
-/** 依日期、再依 id 排序 */
-function byDateThenId(a: Reservation, b: Reservation): number {
-  return a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id;
+/** 依開始日、再依 id 排序 */
+function byStartThenId(a: ReservationHeader, b: ReservationHeader): number {
+  return a.startDate < b.startDate ? -1 : a.startDate > b.startDate ? 1 : a.id - b.id;
+}
+
+/** 依日期、再依自走車 id 排序 */
+function byDateThenLift(a: ReservationDay, b: ReservationDay): number {
+  return a.date < b.date ? -1 : a.date > b.date ? 1 : a.liftId - b.liftId;
+}
+
+function newDay(header: ReservationHeader, date: string): ReservationDay {
+  return {
+    reservationId: header.id,
+    date,
+    liftId: header.liftId,
+    siteId: header.siteId,
+    userId: header.userId,
+    status: "active",
+    cancelReason: null,
+    cancelledAt: null,
+    cancelledBy: null,
+  };
 }
 
 /** 以字碼比較（和 MariaDB 的 utf8mb4_bin 一致） */
@@ -35,6 +56,7 @@ export function createMemoryStore(): Store {
     users: [],
     registrationDrafts: [],
     reservations: [],
+    reservationDays: [],
     repairReports: [],
     auditLog: [],
     admins: [],
@@ -48,6 +70,31 @@ export function createMemoryStore(): Store {
     const result = lock.then(run);
     lock = result.catch(() => {});
     return result;
+  }
+
+  /** 這筆預約的每一天（原本的物件，依日期排序） */
+  function daysOf(id: number): ReservationDay[] {
+    return state.reservationDays.filter((d) => d.reservationId === id).sort(byDateThenLift);
+  }
+
+  function reservationOf(header: ReservationHeader) {
+    return structuredClone(summarizeReservation(header, daysOf(header.id)));
+  }
+
+  function activeDays(match: (d: ReservationDay) => boolean): ReservationDay[] {
+    return state.reservationDays
+      .filter((d) => d.status === "active" && match(d))
+      .sort(byDateThenLift)
+      .map((d) => structuredClone(d));
+  }
+
+  /** 這幾天這台車已有別筆預約的有效日子時丟出唯一性錯誤 */
+  function checkLiftFree(liftId: number, days: readonly ReservationDay[], exceptId: number): void {
+    const dates = new Set(days.filter((d) => d.status === "active").map((d) => d.date));
+    const taken = state.reservationDays.some(
+      (d) => d.reservationId !== exceptId && d.status === "active" && d.liftId === liftId && dates.has(d.date),
+    );
+    if (taken) throw new UniqueViolationError("liftDate");
   }
 
   // 交易內使用的儲存：直接操作資料，巢狀的 transaction 沿用同一個交易
@@ -174,77 +221,104 @@ export function createMemoryStore(): Store {
 
     reservations: {
       async insert(input) {
-        const sameDay = state.reservations.filter((r) => r.status === "active" && r.date === input.date);
-        if (sameDay.some((r) => r.liftId === input.liftId)) throw new UniqueViolationError("liftDate");
-        if (sameDay.some((r) => r.userId === input.userId)) throw new UniqueViolationError("userDate");
-        const reservation: Reservation = structuredClone({
+        const range = { from: input.startDate, to: input.endDate };
+        const dates = datesOf(range);
+        const taken = state.reservationDays.filter((d) => d.status === "active" && dates.includes(d.date));
+        if (taken.some((d) => d.liftId === input.liftId)) throw new UniqueViolationError("liftDate");
+        if (taken.some((d) => d.userId === input.userId)) throw new UniqueViolationError("userDate");
+        const header: ReservationHeader = structuredClone({
           id: state.nextId.reservation++,
-          ...input,
+          startDate: input.startDate,
+          endDate: input.endDate,
+          liftId: input.liftId,
+          siteId: input.siteId,
+          userId: input.userId,
+          createdAt: input.createdAt,
+          createdBy: input.createdBy,
           note: input.note ?? "",
-          status: "active",
-          cancelledAt: null,
-          cancelledBy: null,
+          splitFromId: null,
         });
-        state.reservations.push(reservation);
-        return structuredClone(reservation);
+        state.reservations.push(header);
+        for (const date of dates) state.reservationDays.push(newDay(header, date));
+        return reservationOf(header);
       },
       async findById(id) {
-        const r = state.reservations.find((x) => x.id === id);
-        return r ? structuredClone(r) : null;
+        const header = state.reservations.find((x) => x.id === id);
+        return header ? reservationOf(header) : null;
       },
       async lock(id) {
         return inTx.reservations.findById(id);
       },
-      async cancel(id, { at, by }) {
-        const r = state.reservations.find((x) => x.id === id && x.status === "active");
-        if (!r) return null;
-        Object.assign(r, structuredClone({ status: "cancelled", cancelledAt: at, cancelledBy: by }));
-        return structuredClone(r);
+      async days(id) {
+        return daysOf(id).map((d) => structuredClone(d));
+      },
+      async cancelDays(id, range, { at, by, reason }) {
+        const targets = daysOf(id).filter((d) => d.status === "active" && d.date >= range.from && d.date <= range.to);
+        for (const d of targets) {
+          Object.assign(d, structuredClone({ status: "cancelled", cancelReason: reason, cancelledAt: at, cancelledBy: by }));
+        }
+        return targets.map((d) => structuredClone(d));
+      },
+      async split(id, range, to, meta) {
+        const header = state.reservations.find((x) => x.id === id);
+        if (!header) return null;
+        const moving = daysOf(id).filter((d) => d.date >= range.from && d.date <= range.to);
+        if (moving.length === 0) return null;
+        if (to.liftId !== header.liftId) checkLiftFree(to.liftId, moving, id);
+        const created: ReservationHeader = structuredClone({
+          id: state.nextId.reservation++,
+          startDate: moving[0].date,
+          endDate: moving[moving.length - 1].date,
+          liftId: to.liftId,
+          siteId: to.siteId,
+          userId: header.userId,
+          createdAt: meta.createdAt,
+          createdBy: meta.createdBy,
+          note: header.note,
+          splitFromId: id,
+        });
+        state.reservations.push(created);
+        for (const d of moving) Object.assign(d, { reservationId: created.id, liftId: to.liftId, siteId: to.siteId });
+        const rest = daysOf(id);
+        if (rest.length > 0) Object.assign(header, { startDate: rest[0].date, endDate: rest[rest.length - 1].date });
+        return reservationOf(created);
       },
       async reassign(id, to) {
-        const r = state.reservations.find((x) => x.id === id && x.status === "active");
-        if (!r) return null;
-        const taken = state.reservations.some(
-          (x) => x.id !== id && x.status === "active" && x.date === r.date && x.liftId === to.liftId,
-        );
-        if (taken) throw new UniqueViolationError("liftDate");
-        Object.assign(r, { liftId: to.liftId, siteId: to.siteId });
-        return structuredClone(r);
+        const header = state.reservations.find((x) => x.id === id);
+        if (!header) return null;
+        const days = daysOf(id);
+        if (!days.some((d) => d.status === "active")) return null;
+        checkLiftFree(to.liftId, days, id);
+        Object.assign(header, { liftId: to.liftId, siteId: to.siteId });
+        for (const d of days) Object.assign(d, { liftId: to.liftId, siteId: to.siteId });
+        return reservationOf(header);
       },
       async list(filter = {}) {
         const rows = state.reservations
           .filter(
             (r) =>
-              (filter.from === undefined || r.date >= filter.from) &&
-              (filter.to === undefined || r.date <= filter.to) &&
+              (filter.from === undefined || r.endDate >= filter.from) &&
+              (filter.to === undefined || r.startDate <= filter.to) &&
               (filter.liftId === undefined || r.liftId === filter.liftId) &&
               (filter.userId === undefined || r.userId === filter.userId) &&
               (filter.siteId === undefined || r.siteId === filter.siteId),
           )
-          .map((r) => structuredClone(r))
-          .sort(byDateThenId);
+          .sort(byStartThenId)
+          .map(reservationOf);
         return filter.limit === undefined ? rows : rows.slice(0, filter.limit);
       },
+      async listActiveDays({ from, to }) {
+        return activeDays((d) => d.date >= from && d.date <= to);
+      },
       async listActiveForUser(userId, from) {
-        return state.reservations
-          .filter((r) => r.status === "active" && r.userId === userId && r.date >= from)
-          .map((r) => structuredClone(r))
-          .sort(byDateThenId);
+        const ids = new Set(activeDays((d) => d.userId === userId && d.date >= from).map((d) => d.reservationId));
+        return state.reservations.filter((r) => ids.has(r.id)).sort(byStartThenId).map(reservationOf);
       },
-      async lockActiveForUser(userId, from) {
-        return inTx.reservations.listActiveForUser(userId, from);
+      async lockActiveDaysForLift(liftId, from) {
+        return activeDays((d) => d.liftId === liftId && d.date >= from);
       },
-      async lockActiveForLift(liftId, from) {
-        return state.reservations
-          .filter((r) => r.status === "active" && r.liftId === liftId && r.date >= from)
-          .map((r) => structuredClone(r))
-          .sort(byDateThenId);
-      },
-      async listActive({ from, to }) {
-        return state.reservations
-          .filter((r) => r.status === "active" && r.date >= from && r.date <= to)
-          .map((r) => structuredClone(r))
-          .sort(byDateThenId);
+      async lockActiveDaysForUser(userId, from) {
+        return activeDays((d) => d.userId === userId && d.date >= from);
       },
     },
 

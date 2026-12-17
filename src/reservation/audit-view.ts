@@ -44,7 +44,7 @@ export type AuditEntryView = {
   /**
    * 下載 CSV 的分欄，沒有時是空字串：
    * 廠區（自走車和廠區用目前的廠區，預約和報修用當時的廠區）、自走車編號與名稱（目前的）、
-   * 預約日期（跟預約有關的紀錄才有）、對象使用者（被預約、被改派、被停用等的人，目前的名字）。
+   * 預約日期範圍（跟預約有關的紀錄才有，例如 2026-12-20 – 2026-12-25；只有一天時只寫那一天）、對象使用者（被預約、被改派、被停用等的人，目前的名字）。
    */
   siteName: string;
   liftCode: string;
@@ -99,6 +99,27 @@ function diff(summary: Record<string, unknown>, labels: Record<string, string>):
 
 function roleLabel(value: unknown): string {
   return ROLES.includes(value as Role) ? ACTOR_ROLE_LABEL[value as Role] : str(value);
+}
+
+/** 「2026-12-20 – 2026-12-25」；只有一天時只寫那一天；沒有日期時是空字串 */
+function rangeText(from: unknown, to: unknown): string {
+  const a = str(from);
+  const b = str(to) || a;
+  if (!a) return "";
+  return a === b ? a : `${a} – ${b}`;
+}
+
+/** 只處理其中幾天時寫明是哪幾天，例如「2026-12-22 – 2026-12-23」；處理整段時是空字串 */
+function partialDays(summary: Record<string, unknown>): string {
+  const days = record(summary.days);
+  const text = rangeText(days.from, days.to);
+  return text && text !== rangeText(summary.startDate, summary.endDate) ? text : "";
+}
+
+/** 拆段時寫明拆出來的預約，例如「拆出預約 #12」 */
+function splitText(summary: Record<string, unknown>): string {
+  const ids = [num(summary.reassignedReservationId), num(summary.splitReservationId)].filter((id): id is number => id !== null);
+  return ids.length > 0 ? `拆出預約 ${ids.map((id) => `#${id}`).join("、")}` : "";
 }
 
 function cancelledCount(summary: Record<string, unknown>): string {
@@ -172,7 +193,7 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
       liftName = (liftId !== null ? lookups.lifts.get(liftId)?.name : undefined) ?? "";
       const label = liftLabel(site, code);
       if (entry.target.type === "reservation") {
-        reservationDate = str(s.date);
+        reservationDate = rangeText(s.startDate, s.endDate) || str(s.date);
         subjectName = userName(num(s.userId), str(s.userName));
         targetLabel = `預約 ${reservationDate} ${label}（${subjectName}）`;
       } else {
@@ -223,13 +244,27 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
     case "reservation.created":
       detail = str(s.note) ? `備註：${str(s.note)}` : "";
       break;
-    case "reservation.cancelled":
-      detail = CANCEL_REASON_LABEL[str(s.reason)] ? `原因：${CANCEL_REASON_LABEL[str(s.reason)]}` : "";
+    case "reservation.cancelled": {
+      const days = partialDays(s);
+      detail = [
+        days ? `取消 ${days}` : "",
+        CANCEL_REASON_LABEL[str(s.reason)] ? `原因：${CANCEL_REASON_LABEL[str(s.reason)]}` : "",
+        splitText(s),
+      ]
+        .filter(Boolean)
+        .join("；");
+      break;
+    }
+    case "reservation.ended_early":
+      detail = str(record(s.days).from) ? `提早結束：${str(record(s.days).from)} 起釋出` : "";
       break;
     case "reservation.reassigned": {
       const lift = (side: Record<string, unknown>) =>
         liftLabel(siteName(num(side.siteId), str(side.siteName)), liftCode(num(side.liftId), str(side.liftCode)));
-      detail = `自走車：${lift(record(s.before))} → ${lift(record(s.after))}`;
+      const days = partialDays(s);
+      detail = [`${days ? `改派 ${days}：` : "自走車："}${lift(record(s.before))} → ${lift(record(s.after))}`, splitText(s)]
+        .filter(Boolean)
+        .join("；");
       break;
     }
     case "repair.reported":

@@ -37,6 +37,8 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
         date: c.date,
         state: c.state,
         reservationId: c.reservation?.id ?? null,
+        reservationStart: c.reservation?.startDate ?? null,
+        reservationEnd: c.reservation?.endDate ?? null,
         userName: c.reservation?.userName ?? null,
         userPhone: c.reservation?.userPhone ?? null,
         userTrade: c.reservation?.userTrade ? TRADE_LABEL[c.reservation.userTrade] : null,

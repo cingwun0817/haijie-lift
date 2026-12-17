@@ -142,13 +142,13 @@ describe("報修", () => {
     const a01 = await lift(await site("北廠"), "A-01");
     const ming = await user("王小明");
     const hua = await user("李小華");
-    await rules.commands.reserve(chat(hua), { liftId: a01.id, date: "2026-12-15" });
+    await rules.commands.reserve(chat(hua), { liftId: a01.id, startDate: "2026-12-15", endDate: "2026-12-15" });
 
     await report(ming, a01);
 
     expect(await rules.queries.findLift(a01.id)).toEqual(a01);
     expect((await rules.queries.availableLifts("2026-12-14")).map((l) => l.id)).toEqual([a01.id]);
-    expect((await rules.commands.reserve(chat(ming), { liftId: a01.id, date: "2026-12-14" })).ok).toBe(true);
+    expect((await rules.commands.reserve(chat(ming), { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-14" })).ok).toBe(true);
     expect((await rules.queries.dayStatus("2026-12-15"))[0]).toEqual(expect.objectContaining({ state: "reserved" }));
   });
 

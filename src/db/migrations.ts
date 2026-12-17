@@ -204,7 +204,104 @@ export const migrations: { id: string; statements: string[] }[] = [
         MODIFY trade ENUM('partition', 'square_tube', 'grouting', 'putty', 'public_works') NULL`,
     ],
   },
+  {
+    id: "0012_reservation_days",
+    // 預約改成一段日期，底層保留每天一列（ADR-0002，owner 2026-12-17 核准）：
+    // reservations 是一段預約（開始日、結束日、使用者、自走車、廠區、備註、從哪一筆拆出來），
+    // reservation_days 是其中的每一天，帶自己的狀態和取消資訊；「一天一車一人」的兩個唯一索引搬到每天的列上。
+    // 既有的每一筆預約變成開始日＝結束日的預約，預約編號不變，並建立一列對應的日子，狀態和取消資訊一起搬。
+    // 每一步都寫成可以重跑：中途失敗（DDL 無法撤回）時，重新啟動會從頭再套用一次。
+    statements: [
+      `CREATE TABLE IF NOT EXISTS reservation_days (
+        reservation_id INT UNSIGNED NOT NULL,
+        date DATE NOT NULL,
+        lift_id INT UNSIGNED NOT NULL,
+        site_id INT UNSIGNED NOT NULL,
+        user_id INT UNSIGNED NOT NULL,
+        status ENUM('active', 'cancelled') NOT NULL DEFAULT 'active',
+        cancel_reason ENUM('user_cancelled', 'manager_cancelled', 'ended_early', 'maintenance', 'retired', 'user_disabled') NULL,
+        cancelled_at DATETIME(3) NULL,
+        cancelled_by_type ENUM('admin', 'user') NULL,
+        cancelled_by_id INT UNSIGNED NULL,
+        updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+        active_flag TINYINT AS (IF(status = 'active', 1, NULL)) PERSISTENT,
+        PRIMARY KEY (reservation_id, date),
+        UNIQUE KEY uq_reservation_days_lift_date (lift_id, date, active_flag),
+        UNIQUE KEY uq_reservation_days_user_date (user_id, date, active_flag),
+        KEY idx_reservation_days_date (date),
+        KEY idx_reservation_days_site_date (site_id, date),
+        CONSTRAINT fk_reservation_days_reservation FOREIGN KEY (reservation_id) REFERENCES reservations (id),
+        CONSTRAINT fk_reservation_days_lift FOREIGN KEY (lift_id) REFERENCES lifts (id),
+        CONSTRAINT fk_reservation_days_site FOREIGN KEY (site_id) REFERENCES sites (id),
+        CONSTRAINT fk_reservation_days_user FOREIGN KEY (user_id) REFERENCES users (id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+      `ALTER TABLE reservations
+        ADD COLUMN IF NOT EXISTS start_date DATE NULL AFTER id,
+        ADD COLUMN IF NOT EXISTS end_date DATE NULL AFTER start_date,
+        ADD COLUMN IF NOT EXISTS split_from_id INT UNSIGNED NULL AFTER note`,
+      // 原本的 date 欄位在最後一步才移除；重跑時它可能已經不在，所以下面兩步只在它還在時執行。
+      // 取消的原因：設成維修中、除役、停用連帶取消的，操作紀錄裡記有原因；
+      // 其他的，取消者是預約人本人時算使用者取消，否則算管理者取消
+      ...whenColumnExists(
+        "reservations",
+        "date",
+        `INSERT INTO reservation_days
+          (reservation_id, date, lift_id, site_id, user_id, status, cancel_reason, cancelled_at, cancelled_by_type, cancelled_by_id)
+        SELECT r.id, r.date, r.lift_id, r.site_id, r.user_id, r.status,
+          IF(r.status = 'active', NULL, COALESCE(
+            (SELECT CASE JSON_VALUE(a.summary, '$.reason')
+                WHEN 'lift.maintenance_started' THEN 'maintenance'
+                WHEN 'lift.retired' THEN 'retired'
+                WHEN 'user.disabled' THEN 'user_disabled'
+              END
+              FROM audit_log a
+              WHERE a.action = 'reservation.cancelled' AND a.target_type = 'reservation' AND a.target_id = r.id
+              ORDER BY a.id DESC LIMIT 1),
+            IF(r.cancelled_by_type = 'user' AND r.cancelled_by_id = r.user_id, 'user_cancelled', 'manager_cancelled'))),
+          r.cancelled_at, r.cancelled_by_type, r.cancelled_by_id
+        FROM reservations r
+        WHERE NOT EXISTS (SELECT 1 FROM reservation_days d WHERE d.reservation_id = r.id)`,
+      ),
+      ...whenColumnExists("reservations", "date", `UPDATE reservations SET start_date = date, end_date = date WHERE start_date IS NULL`),
+      // 外鍵需要索引：先加上新的索引，再拿掉原本以天為單位的索引
+      `ALTER TABLE reservations
+        MODIFY COLUMN start_date DATE NOT NULL,
+        MODIFY COLUMN end_date DATE NOT NULL,
+        ADD KEY IF NOT EXISTS idx_reservations_lift (lift_id),
+        ADD KEY IF NOT EXISTS idx_reservations_user (user_id),
+        ADD KEY IF NOT EXISTS idx_reservations_site_start (site_id, start_date),
+        ADD KEY IF NOT EXISTS idx_reservations_range (start_date, end_date)`,
+      `ALTER TABLE reservations
+        DROP INDEX IF EXISTS uq_reservations_lift_date,
+        DROP INDEX IF EXISTS uq_reservations_user_date,
+        DROP INDEX IF EXISTS idx_reservations_date,
+        DROP INDEX IF EXISTS idx_reservations_site_date`,
+      `ALTER TABLE reservations
+        DROP COLUMN IF EXISTS active_flag,
+        DROP COLUMN IF EXISTS date,
+        DROP COLUMN IF EXISTS status,
+        DROP COLUMN IF EXISTS cancelled_at,
+        DROP COLUMN IF EXISTS cancelled_by_type,
+        DROP COLUMN IF EXISTS cancelled_by_id`,
+      `ALTER TABLE reservations
+        ADD CONSTRAINT fk_reservations_split_from FOREIGN KEY IF NOT EXISTS (split_from_id) REFERENCES reservations (id)`,
+    ],
+  },
 ];
+
+/**
+ * 只在資料表還有這個欄位時執行 sql（給可以重跑的 migration 用；sql 裡的單引號會跳脫）。
+ * EXECUTE IMMEDIATE 的參數不能有子查詢，所以先把要執行的 SQL 放進連線的變數；兩句要在同一個連線上依序執行。
+ */
+function whenColumnExists(table: string, column: string, sql: string): string[] {
+  return [
+    `SET @haijie_migration_sql = (
+      SELECT IF(COUNT(*) > 0, '${sql.replace(/'/g, "''")}', 'DO 0')
+      FROM information_schema.columns
+      WHERE table_schema = DATABASE() AND table_name = '${table}' AND column_name = '${column}')`,
+    "EXECUTE IMMEDIATE @haijie_migration_sql",
+  ];
+}
 
 /** 套用尚未執行的 migration。可重複呼叫。 */
 export async function migrate(pool: Pool): Promise<void> {

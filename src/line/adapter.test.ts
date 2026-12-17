@@ -621,7 +621,7 @@ function skipNoteButton(): { data: string } {
 }
 
 describe("預約自走車", () => {
-  it("點「預約自走車」時，回覆一個日期選擇器，只能選今天到 14 天後", async () => {
+  it("點「預約自走車」時，回覆一個日期選擇器，開始日只能選今天到 30 天後", async () => {
     await activeUser("U1", "王小明");
 
     await send(menu("U1", "reserve"));
@@ -635,7 +635,7 @@ describe("預約自走車", () => {
       mode: "date",
       initial: "2026-12-13",
       min: "2026-12-13",
-      max: "2026-12-27",
+      max: "2027-01-12",
     });
   });
 
@@ -647,7 +647,7 @@ describe("預約自走車", () => {
     await send(menu("U1", "reserve"));
 
     expect(quickReplies()[0]).toEqual(
-      expect.objectContaining({ initial: "2026-12-14", min: "2026-12-14", max: "2026-12-28" }),
+      expect.objectContaining({ initial: "2026-12-14", min: "2026-12-14", max: "2027-01-13" }),
     );
   });
 
@@ -658,7 +658,7 @@ describe("預約自走車", () => {
     await site("空廠區"); // 沒有自走車的廠區不列出
     const hua = await activeUser("U2", "李小華");
     await activeUser("U1", "王小明");
-    await rules.commands.reserve({ actor: { type: "user", userId: hua.id }, now }, { liftId: north.id, date: "2026-12-14" });
+    await rules.commands.reserve({ actor: { type: "user", userId: hua.id }, now }, { liftId: north.id, startDate: "2026-12-14" , endDate: "2026-12-14" });
 
     await send(postback("U1", "action=reserve", "2026-12-14"));
 
@@ -674,7 +674,7 @@ describe("預約自走車", () => {
     const a01 = await createLift("A-01", "一號車");
     const hua = await activeUser("U2", "李小華");
     await activeUser("U1", "王小明");
-    await rules.commands.reserve({ actor: { type: "user", userId: hua.id }, now }, { liftId: a01.id, date: "2026-12-14" });
+    await rules.commands.reserve({ actor: { type: "user", userId: hua.id }, now }, { liftId: a01.id, startDate: "2026-12-14" , endDate: "2026-12-14" });
 
     await send(postback("U1", "action=reserve", "2026-12-14"));
 
@@ -689,9 +689,9 @@ describe("預約自走車", () => {
     const hua = await activeUser("U2", "李小華");
     await activeUser("U1", "王小明");
     const ming = await rules.queries.findUserByLineUserId("U1");
-    await rules.commands.reserve({ actor: { type: "user", userId: hua.id }, now }, { liftId: a01.id, date: "2026-12-14" });
+    await rules.commands.reserve({ actor: { type: "user", userId: hua.id }, now }, { liftId: a01.id, startDate: "2026-12-14" , endDate: "2026-12-14" });
     const c01 = (await rules.queries.listLifts()).find((l) => l.code === "C-01")!;
-    await rules.commands.reserve({ actor: { type: "user", userId: ming!.id }, now }, { liftId: c01.id, date: "2026-12-14" });
+    await rules.commands.reserve({ actor: { type: "user", userId: ming!.id }, now }, { liftId: c01.id, startDate: "2026-12-14" , endDate: "2026-12-14" });
 
     await pickSite("U1", "2026-12-14", "北廠");
 
@@ -721,7 +721,7 @@ describe("預約自走車", () => {
 
     await send(postback("U1", `action=site&site=${(await site()).id}&date=2026-12-12`));
 
-    expect(lastReply()).toEqual([expect.objectContaining({ type: "text", text: expect.stringContaining("只能預約今天到 14 天後") })]);
+    expect(lastReply()).toEqual([expect.objectContaining({ type: "text", text: expect.stringContaining("開始日只能選今天到 30 天後") })]);
     expect(quickReplies()[0]).toEqual(expect.objectContaining({ type: "datetimepicker" }));
   });
 
@@ -761,7 +761,7 @@ describe("預約自走車", () => {
     await createLift("A-01", "一號車");
     await activeUser("U1", "王小明");
 
-    await send(postback("U1", "action=reserve", "2026-12-28"));
+    await send(postback("U1", "action=reserve", "2027-01-13"));
 
     expect(lastReply()).toEqual([expect.objectContaining({ type: "text", text: expect.stringContaining("請重新選擇日期") })]);
     expect(quickReplies()[0]).toEqual(expect.objectContaining({ type: "datetimepicker" }));
@@ -898,7 +898,7 @@ describe("預約自走車", () => {
     const a01 = await createLift("A-01", "一號車");
     await activeUser("U1", "王小明");
     const u2 = await activeUser("U2", "李小華");
-    await rules.commands.reserve({ actor: { type: "user", userId: u2.id }, now }, { liftId: a01.id, date: "2026-12-14" });
+    await rules.commands.reserve({ actor: { type: "user", userId: u2.id }, now }, { liftId: a01.id, startDate: "2026-12-14" , endDate: "2026-12-14" });
 
     await send(postback("U1", `action=book&lift=${a01.id}&date=2026-12-14`));
 
@@ -928,7 +928,7 @@ describe("預約自走車", () => {
 describe("我的預約與取消", () => {
   async function reserveAs(lineUserId: string, liftId: number, date: string) {
     const u = await rules.queries.findUserByLineUserId(lineUserId);
-    const result = await rules.commands.reserve({ actor: { type: "user", userId: u!.id }, now }, { liftId, date });
+    const result = await rules.commands.reserve({ actor: { type: "user", userId: u!.id }, now }, { liftId, startDate: date, endDate: date });
     if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
     return result.value;
   }
@@ -967,8 +967,8 @@ describe("我的預約與取消", () => {
     const b01 = await createLift("B-01", "二號車");
     const u1 = await activeUser("U1", "王小明");
     const ctx = { actor: { type: "user" as const, userId: u1.id }, now };
-    await rules.commands.reserve(ctx, { liftId: a01.id, date: "2026-12-14", note: "早上 7 點到場" });
-    await rules.commands.reserve(ctx, { liftId: b01.id, date: "2026-12-15" });
+    await rules.commands.reserve(ctx, { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-14", note: "早上 7 點到場" });
+    await rules.commands.reserve(ctx, { liftId: b01.id, startDate: "2026-12-15", endDate: "2026-12-15" });
 
     await send(menu("U1", "my-reservations"));
 
@@ -1098,7 +1098,7 @@ describe("預約收據上的「取消預約」", () => {
   }
 
   async function reservationOf(userId: number, date: string) {
-    return (await rules.queries.myReservations(userId, now)).find((i) => i.reservation.date === date);
+    return (await rules.queries.myReservations(userId, now)).find((i) => i.reservation.startDate === date);
   }
 
   it("期限內的收據在「我的預約」下面附「取消預約」，帶這筆預約和當時的車", async () => {
@@ -1165,7 +1165,7 @@ describe("預約收據上的「取消預約」", () => {
         channel: "chat",
         action: "reservation.cancelled",
         target: { type: "reservation", id: target.id },
-        summary: expect.objectContaining({ date: "2026-12-14", liftId: a01.id }),
+        summary: expect.objectContaining({ startDate: "2026-12-14", endDate: "2026-12-14", liftId: a01.id }),
       }),
     );
   });
@@ -1281,7 +1281,7 @@ describe("預約收據上的「取消預約」", () => {
   it("我的預約的「取消」→「確認」：車子沒被改派時照常取消", async () => {
     const a01 = await createLift("A-01", "一號車");
     const u1 = await activeUser("U1", "王小明");
-    await rules.commands.reserve({ actor: { type: "user", userId: u1.id }, now }, { liftId: a01.id, date: "2026-12-14" });
+    await rules.commands.reserve({ actor: { type: "user", userId: u1.id }, now }, { liftId: a01.id, startDate: "2026-12-14" , endDate: "2026-12-14" });
     await send(menu("U1", "my-reservations"));
     const cancelButton = bubbles(lastReply())[0].buttons.find((b) => b.label === "取消") as { data: string };
     await send(postback("U1", cancelButton.data));
@@ -1327,8 +1327,8 @@ describe("維修中與除役", () => {
     const ming = await activeUser("U1", "王小明");
     await activeUser("U2", "李小華");
     const asMing = { actor: { type: "user" as const, userId: ming.id }, now };
-    await rules.commands.reserve(asMing, { liftId: a01.id, date: "2026-12-16" });
-    await rules.commands.reserve(asMing, { liftId: a01.id, date: "2026-12-14" });
+    await rules.commands.reserve(asMing, { liftId: a01.id, startDate: "2026-12-16", endDate: "2026-12-16" });
+    await rules.commands.reserve(asMing, { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-14" });
     const result = await rules.commands.setLiftStatus(admin, a01.id, "maintenance");
     if (!result.ok) throw new Error("setup failed");
 
@@ -1347,7 +1347,7 @@ describe("維修中與除役", () => {
   it("車被除役時，推播說明車已除役", async () => {
     const a01 = await createLift("A-01", "一號車");
     const ming = await activeUser("U1", "王小明");
-    await rules.commands.reserve({ actor: { type: "user", userId: ming.id }, now }, { liftId: a01.id, date: "2026-12-14" });
+    await rules.commands.reserve({ actor: { type: "user", userId: ming.id }, now }, { liftId: a01.id, startDate: "2026-12-14" , endDate: "2026-12-14" });
     const result = await rules.commands.setLiftStatus(admin, a01.id, "retired");
     if (!result.ok) throw new Error("setup failed");
 
@@ -1366,7 +1366,7 @@ describe("管理者取消與改派的推播", () => {
     const a01 = await createLift("A-01", "一號車");
     const ming = await activeUser("U1", "王小明");
     await activeUser("U2", "李小華");
-    const reserved = await rules.commands.reserve({ actor: { type: "user", userId: ming.id }, now }, { liftId: a01.id, date: "2026-12-14" });
+    const reserved = await rules.commands.reserve({ actor: { type: "user", userId: ming.id }, now }, { liftId: a01.id, startDate: "2026-12-14" , endDate: "2026-12-14" });
     if (!reserved.ok) throw new Error("setup failed");
     const result = await rules.commands.adminCancelReservation(admin, reserved.value.id);
     if (!result.ok) throw new Error("setup failed");
@@ -1390,7 +1390,7 @@ describe("管理者取消與改派的推播", () => {
     const a01 = await createLift("A-01", "一號車");
     const b02 = await createLift("B-02", "南廠二號", "南廠");
     const ming = await activeUser("U1", "王小明");
-    const reserved = await rules.commands.reserve({ actor: { type: "user", userId: ming.id }, now }, { liftId: a01.id, date: "2026-12-14" });
+    const reserved = await rules.commands.reserve({ actor: { type: "user", userId: ming.id }, now }, { liftId: a01.id, startDate: "2026-12-14" , endDate: "2026-12-14" });
     if (!reserved.ok) throw new Error("setup failed");
     const result = await rules.commands.reassignReservation(admin, reserved.value.id, b02.id);
     if (!result.ok) throw new Error("setup failed");

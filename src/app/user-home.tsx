@@ -5,7 +5,7 @@ import { Button, Card, DatePicker, Empty, Flex, Select, Tag, Typography } from "
 import dayjs from "dayjs";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTransition, type ReactNode } from "react";
-import { formatDateLabel } from "@/lib/taipei-time";
+import { formatDateLabel, formatRangeLabel } from "@/lib/taipei-time";
 import type { UserLiftDay, UserPlatformView } from "@/platform/user-view";
 import { liftLabel } from "@/reservation/types";
 import { BrandMark } from "./brand-mark";
@@ -150,7 +150,7 @@ function MyReservations({ view }: { view: UserPlatformView }) {
                 )
               }
             >
-              <Typography.Text strong>{formatDateLabel(r.date)}</Typography.Text>
+              <Typography.Text strong>{formatRangeLabel({ from: r.date, to: r.endDate })}</Typography.Text>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 {liftLabel(r.siteName, r.code)}（{r.name}）
               </Typography.Text>

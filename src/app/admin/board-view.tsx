@@ -39,8 +39,10 @@ type SiteSummary = { id: number; name: string };
 type Cell = {
   date: string;
   state: LiftDayState;
-  /** 有預約時是預約的 id */
+  /** 有預約時是預約的 id 和它的開始日、結束日 */
   reservationId: number | null;
+  reservationStart: string | null;
+  reservationEnd: string | null;
   userName: string | null;
   /** 預約人目前的電話和工種（顯示用的文字）；沒有填時是 null */
   userPhone: string | null;
@@ -438,7 +440,8 @@ export function BoardView({
             key={openCount}
             reservation={{
               id: dialog.cell.reservationId,
-              date: dialog.cell.date,
+              date: dialog.cell.reservationStart ?? dialog.cell.date,
+              endDate: dialog.cell.reservationEnd ?? dialog.cell.date,
               liftId: dialog.lift.id,
               liftLabel: `${liftLabel(dialog.lift.siteName, dialog.lift.code)}（${dialog.lift.name}）`,
               userName: dialog.cell.userName ?? "",

@@ -21,14 +21,18 @@ const lift = (id: number, code: string, name = `${id} 號車`, siteId = 1): Lift
 function reservation(id: number, liftId: number, userId: number, userName: string, date = DATE): ReservationView {
   return {
     id,
-    date,
+    startDate: date,
+    endDate: date,
     liftId,
     siteId: 1,
     userId,
     status: "active",
+    activeRange: { from: date, to: date },
+    activeDays: 1,
     createdAt: new Date("2026-12-13T09:00:00+08:00"),
     createdBy: { type: "user", userId },
     note: "",
+    splitFromId: null,
     cancelledAt: null,
     cancelledBy: null,
     userName,
@@ -319,7 +323,7 @@ describe("收據（Flex）", () => {
     const longSite = { ...site(ch.repeat(SITE_NAME_MAX_LENGTH)), id: 999_999 };
     const l = { ...lift(999_999_999, ch.repeat(64), ch.repeat(255)), siteId: longSite.id };
     const cancel = cancelAction(
-      { id: 999_999_999, liftId: l.id, date: DATE },
+      { id: 999_999_999, liftId: l.id, startDate: DATE , endDate: DATE },
       `${longSite.name} ${l.code}`,
       "取消預約",
     );
@@ -353,6 +357,7 @@ describe("我的預約（Flex 輪播）與取消確認", () => {
     lift: lift(1, "A-01", "一號車"),
     site: site(),
     cancellable,
+    endableEarly: false,
   });
   const cancel = (i: MyReservation) => action("取消", `action=cancel&reservation=${i.reservation.id}`);
 
@@ -391,7 +396,7 @@ describe("推播（Flex 通知卡）", () => {
   const notified = { code: "A-01", name: "一號車", siteName: "北廠" };
 
   it("改派寫出「原車號 → 新車號」", () => {
-    const message = replies.reassigned(DATE, notified, { code: "B-02", name: "南廠二號", siteName: "南廠" });
+    const message = replies.reassigned({ from: DATE, to: DATE }, notified, { code: "B-02", name: "南廠二號", siteName: "南廠" });
 
     expect(message.altText).toBe("管理者已改派你 12/14（一） 的預約：北廠 A-01 → 南廠 B-02");
     expect(texts(message.contents).map((t) => t.text)).toContain("北廠 A-01 → 南廠 B-02");
@@ -415,13 +420,13 @@ describe("替代文字（altText）", () => {
       replies.reserved(DATE, l, site(), "", my),
       replies.repairReported(DATE, l, site(), "壞".repeat(500)),
       ...replies.myReservations(
-        [{ reservation: reservation(1, 1, 7, "王小明"), lift: l, site: site(), cancellable: true }],
+        [{ reservation: reservation(1, 1, 7, "王小明"), lift: l, site: site(), cancellable: true, endableEarly: false }],
         () => action("取消"),
       ),
-      replies.confirmCancel({ reservation: reservation(1, 1, 7, "王小明"), lift: l, site: site(), cancellable: true }, my, my),
+      replies.confirmCancel({ reservation: reservation(1, 1, 7, "王小明"), lift: l, site: site(), cancellable: true, endableEarly: false }, my, my),
       replies.cancelledByLift({ code: "A-01", name: "一號車", siteName: "北廠" }, "maintenance", [DATE]),
-      replies.cancelledByManager(DATE, { code: "A-01", name: "一號車", siteName: "北廠" }),
-      replies.reassigned(DATE, { code: "A-01", name: "一號車", siteName: "北廠" }, { code: "A-02", name: "二號車", siteName: "北廠" }),
+      replies.cancelledByManager({ from: DATE, to: DATE }, { code: "A-01", name: "一號車", siteName: "北廠" }),
+      replies.reassigned({ from: DATE, to: DATE }, { code: "A-01", name: "一號車", siteName: "北廠" }, { code: "A-02", name: "二號車", siteName: "北廠" }),
       replies.activated(null),
     ];
 

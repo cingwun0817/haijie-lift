@@ -46,8 +46,8 @@ async function person(name: string, role: Role = "user"): Promise<User> {
   return changed.value;
 }
 
-async function reserveFor(by: CommandContext, u: User, l: Lift, date: string, note?: string): Promise<Reservation> {
-  const result = await rules.commands.adminReserve(by, { userId: u.id, liftId: l.id, date, note });
+async function reserveFor(by: CommandContext, u: User, l: Lift, date: string, note?: string, endDate = date): Promise<Reservation> {
+  const result = await rules.commands.adminReserve(by, { userId: u.id, liftId: l.id, startDate: date, endDate, note });
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
 }
@@ -58,13 +58,14 @@ describe("管理者補登", () => {
     const ming = await person("王小明");
     const a01 = await lift(north, "A-01");
 
-    const result = await rules.commands.adminReserve(onPlatform(boss), { userId: ming.id, liftId: a01.id, date: "2026-11-30" });
+    const result = await rules.commands.adminReserve(onPlatform(boss), { userId: ming.id, liftId: a01.id, startDate: "2026-11-30", endDate: "2026-11-30" });
 
     expect(result).toEqual({
       ok: true,
       notifications: [],
       value: expect.objectContaining({
-        date: "2026-11-30",
+        startDate: "2026-11-30",
+        endDate: "2026-11-30",
         liftId: a01.id,
         siteId: north.id,
         userId: ming.id,
@@ -81,7 +82,8 @@ describe("管理者補登", () => {
       action: "reservation.created",
       target: { type: "reservation", id: result.ok ? result.value.id : -1 },
       summary: {
-        date: "2026-11-30",
+        startDate: "2026-11-30",
+        endDate: "2026-11-30",
         liftId: a01.id,
         liftCode: "A-01",
         siteId: north.id,
@@ -99,7 +101,7 @@ describe("管理者補登", () => {
 
     const r = await reserveFor(systemAdmin, ming, a01, "2027-01-20");
 
-    expect(r.date).toBe("2027-01-20");
+    expect([r.startDate, r.endDate]).toEqual(["2027-01-20", "2027-01-20"]);
   });
 
   it("補登時可以填備註（去掉頭尾空白）；超過長度上限時擋下", async () => {
@@ -109,7 +111,7 @@ describe("管理者補登", () => {
     const r = await reserveFor(systemAdmin, ming, a01, "2026-12-16", "  早上 7 點到場  ");
 
     expect(r.note).toBe("早上 7 點到場");
-    const tooLong = await rules.commands.adminReserve(systemAdmin, { userId: ming.id, liftId: a01.id, date: "2026-12-17", note: "字".repeat(201) });
+    const tooLong = await rules.commands.adminReserve(systemAdmin, { userId: ming.id, liftId: a01.id, startDate: "2026-12-17", endDate: "2026-12-17", note: "字".repeat(201) });
     expect(tooLong).toEqual({ ok: false, error: { code: "invalid_input", message: "備註最多 200 個字" } });
   });
 
@@ -119,11 +121,15 @@ describe("管理者補登", () => {
     const b01 = await lift(south, "B-01");
     await reserveFor(systemAdmin, ming, a01, "2026-12-01");
 
-    const result = await rules.commands.adminReserve(systemAdmin, { userId: ming.id, liftId: b01.id, date: "2026-12-01" });
+    const result = await rules.commands.adminReserve(systemAdmin, { userId: ming.id, liftId: b01.id, startDate: "2026-12-01", endDate: "2026-12-01" });
 
     expect(result).toEqual({
       ok: false,
-      error: { code: "user_has_reservation", message: "王小明在 12/1（二）已經預約了自走車 北廠 A-01，一天只能預約一台" },
+      error: {
+        code: "user_has_reservation",
+        message: "王小明在 12/1（二）已經預約了自走車 北廠 A-01，一天只能預約一台",
+        blockedDates: ["2026-12-01"],
+      },
     });
   });
 
@@ -133,11 +139,11 @@ describe("管理者補登", () => {
     const a01 = await lift(north, "A-01");
     await reserveFor(systemAdmin, hua, a01, "2026-12-01");
 
-    const result = await rules.commands.adminReserve(systemAdmin, { userId: ming.id, liftId: a01.id, date: "2026-12-01" });
+    const result = await rules.commands.adminReserve(systemAdmin, { userId: ming.id, liftId: a01.id, startDate: "2026-12-01", endDate: "2026-12-01" });
 
     expect(result).toEqual({
       ok: false,
-      error: { code: "lift_taken", message: "自走車 北廠 A-01 在 12/1（二）已被李小華預約，請改選別台" },
+      error: { code: "lift_taken", message: "自走車 北廠 A-01 在 12/1（二）已被李小華預約，請改選別台或換日期", blockedDates: ["2026-12-01"] },
     });
   });
 
@@ -148,11 +154,11 @@ describe("管理者補登", () => {
     const gone = await person("離職者");
     await rules.commands.disableUser(systemAdmin, gone.id);
 
-    expect(await rules.commands.adminReserve(systemAdmin, { userId: registered.value.id, liftId: a01.id, date: "2026-12-16" })).toEqual({
+    expect(await rules.commands.adminReserve(systemAdmin, { userId: registered.value.id, liftId: a01.id, startDate: "2026-12-16", endDate: "2026-12-16" })).toEqual({
       ok: false,
       error: { code: "user_not_active", message: "新人尚未啟用，不能預約" },
     });
-    expect(await rules.commands.adminReserve(systemAdmin, { userId: gone.id, liftId: a01.id, date: "2026-12-16" })).toEqual({
+    expect(await rules.commands.adminReserve(systemAdmin, { userId: gone.id, liftId: a01.id, startDate: "2026-12-16", endDate: "2026-12-16" })).toEqual({
       ok: false,
       error: { code: "user_not_active", message: "離職者已停用，不能預約" },
     });
@@ -163,7 +169,7 @@ describe("管理者補登", () => {
     const a01 = await lift(north, "A-01");
     await rules.commands.setLiftStatus(systemAdmin, a01.id, "maintenance");
 
-    const result = await rules.commands.adminReserve(systemAdmin, { userId: ming.id, liftId: a01.id, date: "2026-12-16" });
+    const result = await rules.commands.adminReserve(systemAdmin, { userId: ming.id, liftId: a01.id, startDate: "2026-12-16", endDate: "2026-12-16" });
 
     expect(result).toEqual({ ok: false, error: { code: "lift_unavailable", message: "自走車 北廠 A-01 維修中，不能預約" } });
   });
@@ -172,7 +178,7 @@ describe("管理者補登", () => {
     const ming = await person("王小明");
     const a01 = await lift(north, "A-01");
 
-    expect(await rules.commands.adminReserve(systemAdmin, { userId: ming.id, liftId: a01.id, date: "2026-13-01" })).toEqual({
+    expect(await rules.commands.adminReserve(systemAdmin, { userId: ming.id, liftId: a01.id, startDate: "2026-13-01", endDate: "2026-13-01" })).toEqual({
       ok: false,
       error: { code: "invalid_input", message: "日期格式不正確" },
     });
@@ -184,12 +190,12 @@ describe("管理者補登", () => {
     const a01 = await lift(north, "A-01");
 
     for (const ctx of [onPlatform(ming), inChat(boss)]) {
-      expect(await rules.commands.adminReserve(ctx, { userId: ming.id, liftId: a01.id, date: "2026-12-16" })).toEqual({
+      expect(await rules.commands.adminReserve(ctx, { userId: ming.id, liftId: a01.id, startDate: "2026-12-16", endDate: "2026-12-16" })).toEqual({
         ok: false,
         error: { code: "forbidden", message: "只有管理者可以執行這個動作" },
       });
     }
-    expect(await store.reservations.listActive({ from: "2026-12-16", to: "2026-12-16" })).toEqual([]);
+    expect(await store.reservations.listActiveDays({ from: "2026-12-16", to: "2026-12-16" })).toEqual([]);
   });
 });
 
@@ -204,12 +210,15 @@ describe("管理者取消預約", () => {
 
     expect(result).toEqual({
       ok: true,
-      value: { ...r, status: "cancelled", cancelledAt: now, cancelledBy: { type: "user", userId: boss.id } },
+      value: {
+        reservation: { ...r, status: "cancelled", activeRange: null, activeDays: 0, cancelledAt: now, cancelledBy: { type: "user", userId: boss.id } },
+        split: null,
+      },
       notifications: [
         {
           userId: ming.id,
           kind: "reservation.cancelled_by_manager",
-          date: "2026-12-15",
+          range: { from: "2026-12-15", to: "2026-12-15" },
           lift: { id: a01.id, code: "A-01", name: "一號車", siteName: "北廠" },
         },
       ],
@@ -278,12 +287,12 @@ describe("管理者改派預約", () => {
 
     expect(result).toEqual({
       ok: true,
-      value: { ...r, liftId: b02.id, siteId: south.id },
+      value: { reassigned: { ...r, liftId: b02.id, siteId: south.id }, split: null },
       notifications: [
         {
           userId: ming.id,
           kind: "reservation.reassigned",
-          date: "2026-12-16",
+          range: { from: "2026-12-16", to: "2026-12-16" },
           from: { id: a01.id, code: "A-01", name: "一號車", siteName: "北廠" },
           to: { id: b02.id, code: "B-02", name: "二號車", siteName: "南廠" },
         },
@@ -310,13 +319,15 @@ describe("管理者改派預約", () => {
       action: "reservation.reassigned",
       target: { type: "reservation", id: r.id },
       summary: {
-        date: "2026-12-16",
+        startDate: "2026-12-16",
+        endDate: "2026-12-16",
         liftId: b02.id,
         liftCode: "B-02",
         siteId: south.id,
         siteName: "南廠",
         userId: ming.id,
         userName: "王小明",
+        days: { from: "2026-12-16", to: "2026-12-16" },
         before: { liftId: a01.id, liftCode: "A-01", siteId: north.id, siteName: "北廠" },
         after: { liftId: b02.id, liftCode: "B-02", siteId: south.id, siteName: "南廠" },
       },
@@ -335,7 +346,7 @@ describe("管理者改派預約", () => {
 
     const result = await rules.commands.reassignReservation(systemAdmin, r.id, a02.id);
 
-    expect(result.ok && result.value.liftId).toBe(a02.id);
+    expect(result.ok && result.value.reassigned.liftId).toBe(a02.id);
   });
 
   it("一天一車仍然擋：新的車那天已經被別人預約時擋下，預約不變", async () => {
@@ -350,7 +361,7 @@ describe("管理者改派預約", () => {
 
     expect(result).toEqual({
       ok: false,
-      error: { code: "lift_taken", message: "自走車 北廠 A-02 在 12/16（三）已被李小華預約，請改選別台" },
+      error: { code: "lift_taken", message: "自走車 北廠 A-02 在 12/16（三）已被李小華預約，請改選別台或換日期", blockedDates: ["2026-12-16"] },
     });
     expect(await store.reservations.findById(r.id)).toEqual(r);
     expect((await rules.queries.listAuditLog({ action: "reservation.reassigned" }))).toEqual([]);
@@ -399,6 +410,178 @@ describe("管理者改派預約", () => {
   });
 });
 
+describe("管理者處理一段日期", () => {
+  /** 某位使用者的預約，依開始日排序：[開始日, 結束日, 車號, 廠區, 有效範圍] */
+  async function segments(u: User) {
+    const { rows } = await rules.queries.reservationList({ userId: u.id });
+    return rows.map((r) => [r.reservation.startDate, r.reservation.endDate, r.lift.code, r.site.name, r.reservation.activeRange]);
+  }
+
+  it("管理者可以建立開始日在過去的一段預約；超過 14 天被擋", async () => {
+    const ming = await person("王小明");
+    const a01 = await lift(north, "A-01");
+
+    const past = await rules.commands.adminReserve(systemAdmin, { userId: ming.id, liftId: a01.id, startDate: "2026-11-20", endDate: "2026-12-03" });
+    const tooLong = await rules.commands.adminReserve(systemAdmin, { userId: ming.id, liftId: a01.id, startDate: "2026-12-20", endDate: "2027-01-03" });
+
+    expect(past.ok && past.value.activeDays).toBe(14);
+    expect(tooLong).toEqual({ ok: false, error: { code: "date_out_of_range", message: "一次最多預約 14 天" } });
+  });
+
+  it("管理者補登一段日期時有一天卡住，整段不成立並回傳卡住的日期", async () => {
+    const ming = await person("王小明");
+    const hua = await person("李小華");
+    const a01 = await lift(north, "A-01");
+    await reserveFor(systemAdmin, hua, a01, "2026-12-22");
+
+    const result = await rules.commands.adminReserve(systemAdmin, { userId: ming.id, liftId: a01.id, startDate: "2026-12-20", endDate: "2026-12-25" });
+
+    expect(!result.ok && result.error.blockedDates).toEqual(["2026-12-22"]);
+    expect(await segments(ming)).toEqual([]);
+  });
+
+  it("取消中間幾天：前後變成兩段，都是同一位使用者；操作紀錄一筆寫明取消的日子和拆出來的預約；推播被取消的日子", async () => {
+    const ming = await person("王小明");
+    const a01 = await lift(north, "A-01", "一號車");
+    const r = await reserveFor(systemAdmin, ming, a01, "2026-12-20", "早上到", "2026-12-25");
+
+    const result = await rules.commands.adminCancelReservation(systemAdmin, r.id, { from: "2026-12-22", to: "2026-12-23" });
+    if (!result.ok) throw new Error(result.error.message);
+
+    expect(await segments(ming)).toEqual([
+      ["2026-12-20", "2026-12-23", "A-01", "北廠", { from: "2026-12-20", to: "2026-12-21" }],
+      ["2026-12-24", "2026-12-25", "A-01", "北廠", { from: "2026-12-24", to: "2026-12-25" }],
+    ]);
+    expect(result.value.split).toEqual(expect.objectContaining({ userId: ming.id, splitFromId: r.id, note: "早上到" }));
+    expect(result.notifications).toEqual([
+      {
+        userId: ming.id,
+        kind: "reservation.cancelled_by_manager",
+        range: { from: "2026-12-22", to: "2026-12-23" },
+        lift: { id: a01.id, code: "A-01", name: "一號車", siteName: "北廠" },
+      },
+    ]);
+    const entries = await rules.queries.listAuditLog({ action: "reservation.cancelled" });
+    expect(entries).toHaveLength(1);
+    expect(entries[0].summary).toEqual(
+      expect.objectContaining({
+        startDate: "2026-12-20",
+        endDate: "2026-12-25",
+        days: { from: "2026-12-22", to: "2026-12-23" },
+        splitReservationId: result.value.split?.id,
+      }),
+    );
+  });
+
+  it("取消開頭或結尾幾天不拆段；只能取消有效的日子", async () => {
+    const ming = await person("王小明");
+    const a01 = await lift(north, "A-01");
+    const r = await reserveFor(systemAdmin, ming, a01, "2026-12-20", undefined, "2026-12-25");
+
+    await rules.commands.adminCancelReservation(systemAdmin, r.id, { from: "2026-12-24", to: "2026-12-25" });
+    await rules.commands.adminCancelReservation(systemAdmin, r.id, { from: "2026-12-20", to: "2026-12-20" });
+
+    expect(await segments(ming)).toEqual([["2026-12-20", "2026-12-25", "A-01", "北廠", { from: "2026-12-21", to: "2026-12-23" }]]);
+    expect(await rules.commands.adminCancelReservation(systemAdmin, r.id, { from: "2026-12-23", to: "2026-12-24" })).toEqual({
+      ok: false,
+      error: { code: "invalid_input", message: "只能處理這筆預約有效的日子（12/21（一）–12/23（三））" },
+    });
+  });
+
+  it("改派中間幾天到別的廠區的車：變成三段，中間那段在新車上記成新廠區，前後留在原本的車和廠區；推播含原廠區、原車號和新廠區、新車號", async () => {
+    const boss = await person("陳經理", "manager");
+    const ming = await person("王小明");
+    const a03 = await lift(north, "3", "三號車");
+    const b05 = await lift(south, "5", "五號車");
+    const r = await reserveFor(systemAdmin, ming, a03, "2026-12-20", undefined, "2026-12-25");
+
+    const result = await rules.commands.reassignReservation(onPlatform(boss), r.id, b05.id, { from: "2026-12-22", to: "2026-12-23" });
+    if (!result.ok) throw new Error(result.error.message);
+
+    expect(await segments(ming)).toEqual([
+      ["2026-12-20", "2026-12-21", "3", "北廠", { from: "2026-12-20", to: "2026-12-21" }],
+      ["2026-12-22", "2026-12-23", "5", "南廠", { from: "2026-12-22", to: "2026-12-23" }],
+      ["2026-12-24", "2026-12-25", "3", "北廠", { from: "2026-12-24", to: "2026-12-25" }],
+    ]);
+    expect(result.value.reassigned).toEqual(expect.objectContaining({ liftId: b05.id, siteId: south.id, splitFromId: r.id }));
+    expect(result.value.split).toEqual(expect.objectContaining({ liftId: a03.id, siteId: north.id, splitFromId: r.id }));
+    expect(result.notifications).toEqual([
+      {
+        userId: ming.id,
+        kind: "reservation.reassigned",
+        range: { from: "2026-12-22", to: "2026-12-23" },
+        from: { id: a03.id, code: "3", name: "三號車", siteName: "北廠" },
+        to: { id: b05.id, code: "5", name: "五號車", siteName: "南廠" },
+      },
+    ]);
+    const [entry] = await rules.queries.listAuditLog({ action: "reservation.reassigned" });
+    expect(entry.summary).toEqual(
+      expect.objectContaining({
+        days: { from: "2026-12-22", to: "2026-12-23" },
+        reassignedReservationId: result.value.reassigned.id,
+        splitReservationId: result.value.split?.id,
+      }),
+    );
+    expect(await rules.queries.listAuditLog({ action: "reservation.reassigned" })).toHaveLength(1);
+  });
+
+  it("改派開頭幾天：變成兩段，原本那筆留下後面的日子", async () => {
+    const ming = await person("王小明");
+    const a01 = await lift(north, "A-01");
+    const a02 = await lift(north, "A-02");
+    const r = await reserveFor(systemAdmin, ming, a01, "2026-12-20", undefined, "2026-12-25");
+
+    await rules.commands.reassignReservation(systemAdmin, r.id, a02.id, { from: "2026-12-20", to: "2026-12-21" });
+
+    expect(await segments(ming)).toEqual([
+      ["2026-12-20", "2026-12-21", "A-02", "北廠", { from: "2026-12-20", to: "2026-12-21" }],
+      ["2026-12-22", "2026-12-25", "A-01", "北廠", { from: "2026-12-22", to: "2026-12-25" }],
+    ]);
+    expect((await store.reservations.findById(r.id))?.startDate).toBe("2026-12-22");
+  });
+
+  it("整段改派時預約編號不變，每一天都換到新車", async () => {
+    const ming = await person("王小明");
+    const a01 = await lift(north, "A-01");
+    const b01 = await lift(south, "B-01");
+    const r = await reserveFor(systemAdmin, ming, a01, "2026-12-20", undefined, "2026-12-22");
+
+    const result = await rules.commands.reassignReservation(systemAdmin, r.id, b01.id);
+
+    expect(result.ok && result.value.reassigned.id).toBe(r.id);
+    expect(await segments(ming)).toEqual([["2026-12-20", "2026-12-22", "B-01", "南廠", { from: "2026-12-20", to: "2026-12-22" }]]);
+  });
+
+  it("改派目標車在那幾天有任何一天被預約時，整個改派不成立，什麼都不變", async () => {
+    const ming = await person("王小明");
+    const hua = await person("李小華");
+    const a01 = await lift(north, "A-01");
+    const a02 = await lift(north, "A-02");
+    const r = await reserveFor(systemAdmin, ming, a01, "2026-12-20", undefined, "2026-12-25");
+    await reserveFor(systemAdmin, hua, a02, "2026-12-23");
+
+    const result = await rules.commands.reassignReservation(systemAdmin, r.id, a02.id, { from: "2026-12-21", to: "2026-12-24" });
+
+    expect(result).toEqual({
+      ok: false,
+      error: { code: "lift_taken", message: "自走車 北廠 A-02 在 12/23（三）已被李小華預約，請改選別台或換日期", blockedDates: ["2026-12-23"] },
+    });
+    expect(await segments(ming)).toEqual([["2026-12-20", "2026-12-25", "A-01", "北廠", { from: "2026-12-20", to: "2026-12-25" }]]);
+    expect(await rules.queries.listAuditLog({ action: "reservation.reassigned" })).toEqual([]);
+  });
+
+  it("本月和累計的預約天數只算有效的日子", async () => {
+    const ming = await person("王小明");
+    const a01 = await lift(north, "A-01");
+    const r = await reserveFor(systemAdmin, ming, a01, "2026-12-28", undefined, "2027-01-03");
+    await rules.commands.adminCancelReservation(systemAdmin, r.id, { from: "2026-12-30", to: "2026-12-31" });
+    const old = await reserveFor(systemAdmin, ming, a01, "2026-11-01", undefined, "2026-11-02");
+    await rules.commands.adminCancelReservation(systemAdmin, old.id);
+
+    expect(await rules.queries.reservationDayCounts(now)).toEqual({ [ming.id]: { thisMonth: 2, total: 5 } });
+  });
+});
+
 describe("推播清單", () => {
   const a01 = { id: 1, code: "A-01", name: "一號車" };
   const b02 = { id: 2, code: "B-02", name: "二號車" };
@@ -406,19 +589,19 @@ describe("推播清單", () => {
   const southSite: Site = { id: 11, name: "南廠", status: "active" };
 
   it("取消：通知預約的使用者本人一則，寫出日期和自走車", () => {
-    expect(managerCancelNotifications({ date: "2026-12-16", userId: 7 }, a01, northSite, 3)).toEqual([
-      { userId: 7, kind: "reservation.cancelled_by_manager", date: "2026-12-16", lift: { ...a01, siteName: "北廠" } },
+    expect(managerCancelNotifications({ userId: 7 }, { from: "2026-12-16", to: "2026-12-16" }, a01, northSite, 3)).toEqual([
+      { userId: 7, kind: "reservation.cancelled_by_manager", range: { from: "2026-12-16", to: "2026-12-16" }, lift: { ...a01, siteName: "北廠" } },
     ]);
     // 系統管理員沒有 userId
-    expect(managerCancelNotifications({ date: "2026-12-16", userId: 7 }, a01, northSite, null)).toHaveLength(1);
+    expect(managerCancelNotifications({ userId: 7 }, { from: "2026-12-16", to: "2026-12-16" }, a01, northSite, null)).toHaveLength(1);
   });
 
   it("改派：通知預約的使用者本人一則，含原本和新的車號", () => {
-    expect(reassignNotifications({ date: "2026-12-16", userId: 7 }, { lift: a01, site: northSite }, { lift: b02, site: southSite }, 3)).toEqual([
+    expect(reassignNotifications({ userId: 7 }, { from: "2026-12-16", to: "2026-12-16" }, { lift: a01, site: northSite }, { lift: b02, site: southSite }, 3)).toEqual([
       {
         userId: 7,
         kind: "reservation.reassigned",
-        date: "2026-12-16",
+        range: { from: "2026-12-16", to: "2026-12-16" },
         from: { ...a01, siteName: "北廠" },
         to: { ...b02, siteName: "南廠" },
       },
@@ -426,8 +609,8 @@ describe("推播清單", () => {
   });
 
   it("管理者處理的是自己的預約時不推播", () => {
-    expect(managerCancelNotifications({ date: "2026-12-16", userId: 3 }, a01, northSite, 3)).toEqual([]);
-    expect(reassignNotifications({ date: "2026-12-16", userId: 3 }, { lift: a01, site: northSite }, { lift: b02, site: southSite }, 3)).toEqual([]);
+    expect(managerCancelNotifications({ userId: 3 }, { from: "2026-12-16", to: "2026-12-16" }, a01, northSite, 3)).toEqual([]);
+    expect(reassignNotifications({ userId: 3 }, { from: "2026-12-16", to: "2026-12-16" }, { lift: a01, site: northSite }, { lift: b02, site: southSite }, 3)).toEqual([]);
   });
 });
 
@@ -497,7 +680,7 @@ describe("預約管理頁", () => {
     const a01 = await lift(north, "A-01");
     for (let i = 0; i <= RESERVATION_LIST_PAGE_SIZE; i++) {
       const date = new Date(Date.UTC(2026, 0, 1) + i * 86_400_000).toISOString().slice(0, 10);
-      await store.reservations.insert({ date, liftId: a01.id, siteId: north.id, userId: ming.id, createdAt: now, createdBy: systemAdmin.actor });
+      await store.reservations.insert({ startDate: date, endDate: date, liftId: a01.id, siteId: north.id, userId: ming.id, createdAt: now, createdBy: systemAdmin.actor });
     }
 
     const { rows, truncated } = await rules.queries.reservationList();

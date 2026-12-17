@@ -43,7 +43,7 @@ describe("操作紀錄頁", () => {
     const north = await site("北廠", new Date("2026-12-13T08:00:00+08:00"));
     const a01 = await lift(north, "A-01", new Date("2026-12-13T08:01:00+08:00"));
     const ming = await user("王小明", new Date("2026-12-13T08:02:00+08:00"));
-    ok(await rules.commands.reserve(chat(ming, new Date("2026-12-13T09:00:00+08:00")), { liftId: a01.id, date: "2026-12-14" }));
+    ok(await rules.commands.reserve(chat(ming, new Date("2026-12-13T09:00:00+08:00")), { liftId: a01.id, startDate: "2026-12-14" , endDate: "2026-12-14" }));
     // 改名之後，舊紀錄顯示新名字
     ok(await rules.commands.updateUser(admin(new Date("2026-12-13T10:00:00+08:00")), ming.id, { name: "王大明", note: "" }));
 
@@ -87,7 +87,7 @@ describe("操作紀錄頁", () => {
     const a01 = await lift(north, "A-01", new Date("2026-12-11T10:00:00+08:00"));
     const b01 = await lift(south, "B-01", new Date("2026-12-12T23:59:00+08:00"));
     const ming = await user("王小明", new Date("2026-12-13T00:00:00+08:00"));
-    ok(await rules.commands.reserve(chat(ming), { liftId: a01.id, date: "2026-12-14" }));
+    ok(await rules.commands.reserve(chat(ming), { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-14" }));
     ok(await rules.commands.reportRepair(chat(ming), { liftId: b01.id, description: "異音" }));
 
     const page = async (query: Parameters<ReservationRules["queries"]["auditLogPage"]>[0]) =>

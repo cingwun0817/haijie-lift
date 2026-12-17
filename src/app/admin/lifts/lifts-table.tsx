@@ -35,7 +35,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition, type ReactNode } from "react";
-import { formatDateLabel } from "@/lib/taipei-time";
+import { formatRangeLabel } from "@/lib/taipei-time";
 import { LIFT_STATUS_LABEL, liftLabel, type Lift, type LiftStatus, type Site } from "@/reservation/types";
 import {
   createLiftAction,
@@ -178,7 +178,7 @@ function StatusDone({
           >
             <Flex gap={12} align="center" style={{ minWidth: 0 }}>
               <Typography.Text strong style={{ minWidth: 92 }}>
-                {formatDateLabel(r.date)}
+                {formatRangeLabel({ from: r.date, to: r.endDate })}
               </Typography.Text>
               <Typography.Text ellipsis>{r.userName}</Typography.Text>
             </Flex>

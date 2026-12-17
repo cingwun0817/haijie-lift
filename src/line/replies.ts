@@ -1,4 +1,4 @@
-import { formatDateLabel } from "@/lib/taipei-time";
+import { formatDateLabel, formatRangeLabel } from "@/lib/taipei-time";
 import { CANCEL_DEADLINE_MESSAGE } from "@/reservation/rules";
 import {
   LIFT_STATUS_LABEL,
@@ -23,6 +23,11 @@ import type {
   TextMessage,
   UriAction,
 } from "./client";
+/** 預約的日期：只有一天時是那一天，否則是開始日到結束日 */
+function reservationDates(r: Pick<Reservation, "startDate" | "endDate">): string {
+  return formatRangeLabel({ from: r.startDate, to: r.endDate });
+}
+
 import { button, card, COLOR, field, flex, FULL_WIDTH_BUTTON_LABEL_MAX, LINE_LIMITS, LIST_TEXT_MAX, listLiftLabel, listRow, textWithQuickReply, truncate, vbox } from "./flex";
 
 // 官方帳號回覆和推播的訊息。集中在這裡，方便之後統一調整語氣。
@@ -123,7 +128,7 @@ function listBubble(heading: FlexComponent[], rows: FlexComponent[]): FlexBubble
 function myReservationCard(item: MyReservation, cancel: (item: MyReservation) => PostbackAction): FlexBubble {
   const { reservation, lift, site, cancellable } = item;
   const body: FlexComponent[] = [
-    { type: "text", text: formatDateLabel(reservation.date), weight: "bold", size: "md", color: COLOR.primary },
+    { type: "text", text: reservationDates(reservation), weight: "bold", size: "md", color: COLOR.primary },
     // 廠區是預約當時的廠區
     { type: "text", text: liftLabel(site.name, lift.code), weight: "bold", size: "xl", color: COLOR.text, wrap: true },
     { type: "text", text: lift.name, size: "sm", color: COLOR.muted, wrap: true },
@@ -306,12 +311,12 @@ export const replies = {
   confirmCancel: (item: MyReservation, confirm: PostbackAction, keep: PostbackAction): FlexMessage => {
     const { reservation, lift, site } = item;
     const rows = [
-      field("日期", formatDateLabel(reservation.date)),
+      field("日期", reservationDates(reservation)),
       field("自走車", fullLiftLabel(site.name, lift.code, lift.name)),
     ];
     if (reservation.note) rows.push(field("備註", reservation.note));
     return flex(
-      `確定取消 ${formatDateLabel(reservation.date)} ${liftLabel(site.name, lift.code)} 的預約？`,
+      `確定取消 ${reservationDates(reservation)} ${liftLabel(site.name, lift.code)} 的預約？`,
       card({
         title: "確定取消？",
         subtitle: "取消後這台車會開放給其他人預約",
@@ -326,7 +331,7 @@ export const replies = {
   },
   cancelKept: () => text("好的，預約保留，沒有取消。"),
   cancelled: (reservation: Reservation, lift: Lift, site: Site) =>
-    text(`已取消預約。\n日期：${formatDateLabel(reservation.date)}\n自走車：${fullLiftLabel(site.name, lift.code, lift.name)}`),
+    text(`已取消預約。\n日期：${reservationDates(reservation)}\n自走車：${fullLiftLabel(site.name, lift.code, lift.name)}`),
   cancelFailed: (reason: string) => text(`取消失敗：${reason}`),
   /** 舊收據或舊卡片上的按鈕：這筆預約已被管理者改派到別台車，不取消 */
   cancelReassigned: (date: string, lift: Pick<Lift, "code">, site: Pick<Site, "name">) =>
@@ -361,14 +366,14 @@ export const replies = {
     );
   },
   /** 推播：管理者取消了他的預約 */
-  cancelledByManager: (date: string, lift: NotifiedLift): FlexMessage =>
+  cancelledByManager: (range: DateRange, lift: NotifiedLift): FlexMessage =>
     flex(
-      `管理者已取消你 ${formatDateLabel(date)} 的預約（${liftLabel(lift.siteName, lift.code)}）`,
+      `管理者已取消你 ${formatRangeLabel(range)} 的預約（${liftLabel(lift.siteName, lift.code)}）`,
       card({
         title: "預約已被管理者取消",
         color: COLOR.danger,
         body: [
-          field("日期", formatDateLabel(date)),
+          field("日期", formatRangeLabel(range)),
           field("自走車", fullLiftLabel(lift.siteName, lift.code, lift.name)),
           { type: "separator", margin: "md" },
           { type: "text", text: "如有疑問請聯絡管理者。", size: "xs", color: COLOR.muted, wrap: true },
@@ -376,15 +381,15 @@ export const replies = {
       }),
     ),
   /** 推播：管理者把他的預約改派到同一天的另一台車；寫出「原車號 → 新車號」 */
-  reassigned: (date: string, from: NotifiedLift, to: NotifiedLift): FlexMessage => {
+  reassigned: (range: DateRange, from: NotifiedLift, to: NotifiedLift): FlexMessage => {
     const change = `${liftLabel(from.siteName, from.code)} → ${liftLabel(to.siteName, to.code)}`;
     return flex(
-      `管理者已改派你 ${formatDateLabel(date)} 的預約：${change}`,
+      `管理者已改派你 ${formatRangeLabel(range)} 的預約：${change}`,
       card({
         title: "預約已改派",
         color: COLOR.primary,
         body: [
-          field("日期", formatDateLabel(date)),
+          field("日期", formatRangeLabel(range)),
           field("改派", change, COLOR.primary),
           field("新的車", to.name),
           { type: "separator", margin: "md" },

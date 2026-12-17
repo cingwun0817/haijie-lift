@@ -251,8 +251,8 @@ describe("自走車的廠區", () => {
     const a01 = await lift(north, "A-01");
     const ming = await user("王小明");
     const hua = await user("李小華");
-    await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-13" });
-    await rules.commands.reserve(as(hua), { liftId: a01.id, date: "2026-12-20" });
+    await rules.commands.reserve(as(ming), { liftId: a01.id, startDate: "2026-12-13", endDate: "2026-12-13" });
+    await rules.commands.reserve(as(hua), { liftId: a01.id, startDate: "2026-12-20", endDate: "2026-12-20" });
     const auditBefore = (await rules.queries.listAuditLog()).length;
 
     expect(await rules.commands.moveLift(admin, a01.id, south.id)).toEqual({
@@ -272,8 +272,8 @@ describe("自走車的廠區", () => {
     const a01 = await lift(north, "A-01");
     const ming = await user("王小明");
     const hua = await user("李小華");
-    await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-13" });
-    const later = await rules.commands.reserve(as(hua), { liftId: a01.id, date: "2026-12-20" });
+    await rules.commands.reserve(as(ming), { liftId: a01.id, startDate: "2026-12-13", endDate: "2026-12-13" });
+    const later = await rules.commands.reserve(as(hua), { liftId: a01.id, startDate: "2026-12-20", endDate: "2026-12-20" });
     if (!later.ok) throw new Error("setup failed");
     await rules.commands.cancelReservation(as(hua), later.value.id);
 
@@ -429,7 +429,7 @@ describe("預約記下預約當時的廠區", () => {
     const a01 = await lift(north, "A-01");
     const ming = await user("王小明");
 
-    const result = await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-14" });
+    const result = await rules.commands.reserve(as(ming), { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-14" });
 
     expect(result).toEqual(expect.objectContaining({ ok: true, value: expect.objectContaining({ siteId: north.id }) }));
     expect((await rules.queries.listAuditLog())[0].summary).toEqual(
@@ -442,7 +442,7 @@ describe("預約記下預約當時的廠區", () => {
     const south = await site("南廠");
     const a01 = await lift(north, "A-01");
     const ming = await user("王小明");
-    const reserved = await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-13" });
+    const reserved = await rules.commands.reserve(as(ming), { liftId: a01.id, startDate: "2026-12-13", endDate: "2026-12-13" });
     if (!reserved.ok) throw new Error("setup failed");
 
     const tomorrow: CommandContext = { ...admin, now: new Date("2026-12-14T08:00:00+08:00") };
@@ -450,7 +450,7 @@ describe("預約記下預約當時的廠區", () => {
 
     expect((await store.reservations.findById(reserved.value.id))?.siteId).toBe(north.id);
     // 換廠區後的新預約記下新的廠區
-    const next = await rules.commands.reserve(as(ming, tomorrow.now), { liftId: a01.id, date: "2026-12-15" });
+    const next = await rules.commands.reserve(as(ming, tomorrow.now), { liftId: a01.id, startDate: "2026-12-15", endDate: "2026-12-15" });
     expect(next).toEqual(expect.objectContaining({ ok: true, value: expect.objectContaining({ siteId: south.id }) }));
   });
 
@@ -459,11 +459,11 @@ describe("預約記下預約當時的廠區", () => {
     const a01 = await lift(north, "A-01");
     const ming = await user("王小明");
     const hua = await user("李小華");
-    await rules.commands.reserve(as(ming), { liftId: a01.id, date: "2026-12-14" });
+    await rules.commands.reserve(as(ming), { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-14" });
 
-    expect(await rules.commands.reserve(as(hua), { liftId: a01.id, date: "2026-12-14" })).toEqual({
+    expect(await rules.commands.reserve(as(hua), { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-14" })).toEqual({
       ok: false,
-      error: { code: "lift_taken", message: "自走車 北廠 A-01 在 12/14（一）已被王小明預約，請改選別台" },
+      error: { code: "lift_taken", message: "自走車 北廠 A-01 在 12/14（一）已被王小明預約，請改選別台或換日期", blockedDates: ["2026-12-14"] },
     });
   });
 });
@@ -498,7 +498,7 @@ describe("車況依廠區分組", () => {
   it("可以只看某個廠區", async () => {
     const { south, southA01, southB01 } = await setup();
     const ming = await user("王小明");
-    await rules.commands.reserve(as(ming), { liftId: southA01.id, date: "2026-12-14" });
+    await rules.commands.reserve(as(ming), { liftId: southA01.id, startDate: "2026-12-14", endDate: "2026-12-14" });
 
     expect((await rules.queries.dayStatus("2026-12-14", { siteId: south.id })).map((d) => d.lift.id)).toEqual([
       southA01.id,
@@ -516,7 +516,7 @@ describe("車況依廠區分組", () => {
   it("「我的預約」顯示預約當時的廠區", async () => {
     const { north, northA01 } = await setup();
     const ming = await user("王小明");
-    await rules.commands.reserve(as(ming), { liftId: northA01.id, date: "2026-12-14" });
+    await rules.commands.reserve(as(ming), { liftId: northA01.id, startDate: "2026-12-14", endDate: "2026-12-14" });
 
     expect(await rules.queries.myReservations(ming.id, now)).toEqual([
       expect.objectContaining({ lift: northA01, site: north, cancellable: true }),

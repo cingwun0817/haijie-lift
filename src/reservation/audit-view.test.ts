@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { describeAuditEntry, type AuditLookups } from "./audit-view";
-import type { AuditEntry } from "./types";
+import { AUDIT_ACTIONS, isAuditAction, type AuditEntry } from "./types";
 
 const lookups: AuditLookups = {
   users: new Map([
@@ -112,5 +112,68 @@ describe("操作紀錄的顯示", () => {
       targetLabel: "預約 2026-12-14 北廠 C-01（王小明）",
       detail: "自走車：南區廠 A-01 → 北廠 C-01",
     });
+  });
+});
+
+describe("一段日期的預約紀錄", () => {
+  const range = { startDate: "2026-12-20", endDate: "2026-12-25", liftId: 7, liftCode: "A-01", siteId: 1, siteName: "北廠", userId: 3, userName: "王小明" };
+
+  it("預約日期寫成日期範圍；只有一天時只寫那一天；舊的單日紀錄照樣顯示", () => {
+    const created = describe1({ action: "reservation.created", target: { type: "reservation", id: 20 }, summary: { ...range, note: "" } });
+    expect(created).toMatchObject({ reservationDate: "2026-12-20 – 2026-12-25", targetLabel: "預約 2026-12-20 – 2026-12-25 北廠 A-01（王小明）" });
+
+    const oneDay = describe1({ action: "reservation.created", target: { type: "reservation", id: 21 }, summary: { ...range, endDate: "2026-12-20" } });
+    expect(oneDay.reservationDate).toBe("2026-12-20");
+
+    const legacy = describe1({ action: "reservation.created", target: { type: "reservation", id: 22 }, summary: { date: "2026-12-14", liftId: 7, siteId: 1, userId: 3 } });
+    expect(legacy.reservationDate).toBe("2026-12-14");
+  });
+
+  it("取消其中幾天時寫明是哪幾天和拆出來的預約；整段取消時不另外寫", () => {
+    const partial = describe1({
+      action: "reservation.cancelled",
+      target: { type: "reservation", id: 20 },
+      summary: { ...range, days: { from: "2026-12-22", to: "2026-12-23" }, splitReservationId: 31 },
+    });
+    expect(partial.detail).toBe("取消 2026-12-22 – 2026-12-23；拆出預約 #31");
+
+    const whole = describe1({
+      action: "reservation.cancelled",
+      target: { type: "reservation", id: 20 },
+      summary: { ...range, days: { from: "2026-12-20", to: "2026-12-25" } },
+    });
+    expect(whole.detail).toBe("");
+  });
+
+  it("提早結束寫明從哪一天起釋出；動作名稱是「提早結束」", () => {
+    const ended = describe1({
+      action: "reservation.ended_early",
+      target: { type: "reservation", id: 20 },
+      summary: { ...range, days: { from: "2026-12-23", to: "2026-12-25" }, lastDay: "2026-12-22" },
+    });
+    expect(ended).toMatchObject({ actionLabel: "提早結束", detail: "提早結束：2026-12-23 起釋出" });
+  });
+
+  it("改派其中幾天時寫明是哪幾天、原本和新的廠區與車號", () => {
+    const moved = describe1({
+      action: "reservation.reassigned",
+      target: { type: "reservation", id: 20 },
+      summary: {
+        ...range,
+        days: { from: "2026-12-22", to: "2026-12-23" },
+        before: { liftId: 7, liftCode: "A-01", siteId: 1, siteName: "北廠" },
+        after: { liftId: 8, liftCode: "5", siteId: 2, siteName: "南區廠" },
+        reassignedReservationId: 31,
+        splitReservationId: 32,
+      },
+    });
+    expect(moved.detail).toBe("改派 2026-12-22 – 2026-12-23：北廠 A-01 → 南區廠 5；拆出預約 #31、#32");
+  });
+});
+
+describe("操作紀錄篩選選單", () => {
+  it("可以選「提早結束」：選單列出這個動作，網址參數也認得", () => {
+    expect(AUDIT_ACTIONS).toContain("reservation.ended_early");
+    expect(isAuditAction("reservation.ended_early")).toBe(true);
   });
 });

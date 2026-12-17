@@ -67,7 +67,7 @@ describe("migration 0008_sites", () => {
       ["A-01", sites[0].id],
       ["B-01", sites[0].id],
     ]);
-    const [reservation] = await store.reservations.listActive({ from: "2026-12-14", to: "2026-12-14" });
+    const [reservation] = await store.reservations.list();
     expect(reservation.siteId).toBe(sites[0].id);
   });
 
@@ -102,7 +102,7 @@ describe("migration 0008_sites", () => {
     const sites = await store.sites.list();
     expect(sites.map((s) => s.name)).toEqual(["預設廠區"]);
     expect((await store.lifts.list()).map((l) => l.siteId)).toEqual([sites[0].id, sites[0].id]);
-    const [reservation] = await store.reservations.listActive({ from: "2026-12-14", to: "2026-12-14" });
+    const [reservation] = await store.reservations.list();
     expect(reservation.siteId).toBe(sites[0].id);
   });
 });
@@ -161,10 +161,11 @@ describe("migration 0010_reservation_note", () => {
     await migrate(db.pool);
 
     const store = createMariaDbStore(db.pool);
-    const [existing] = await store.reservations.listActive({ from: "2026-12-14", to: "2026-12-14" });
-    expect(existing).toMatchObject({ date: "2026-12-14", liftId: 1, userId: 1, note: "" });
+    const [existing] = await store.reservations.list();
+    expect(existing).toMatchObject({ startDate: "2026-12-14", endDate: "2026-12-14", liftId: 1, userId: 1, note: "" });
     const created = await store.reservations.insert({
-      date: "2026-12-15",
+      startDate: "2026-12-15",
+      endDate: "2026-12-15",
       liftId: 1,
       siteId: 1,
       userId: 1,
@@ -251,5 +252,103 @@ describe("migration 0011_trade_public_works", () => {
     });
     await store.users.update(other.id, { trade: "public_works" });
     expect((await store.users.findByLineUserId("U2"))?.trade).toBe("public_works");
+  });
+});
+
+describe("migration 0012_reservation_days", () => {
+  beforeEach(async () => {
+    await migrateUntil("0011_trade_public_works");
+  });
+
+  afterAll(async () => {
+    await migrate(db.pool);
+    await db.reset();
+  });
+
+  /** 0010 時的資料：兩台車、兩位使用者、四筆單日預約（有效、本人取消、管理者取消、維修中連帶取消） */
+  async function seedSingleDayReservations() {
+    await db.pool.query(`INSERT INTO sites (id, name) VALUES (1, '北廠'), (2, '南廠')`);
+    await db.pool.query(`INSERT INTO lifts (id, site_id, code, name, note) VALUES (1, 1, 'A-01', '一號車', ''), (2, 2, 'B-01', '二號車', '')`);
+    await db.pool.query(
+      `INSERT INTO users (id, line_user_id, name, status, note, created_at)
+       VALUES (1, 'U1', '王小明', 'active', '', NOW(3)), (2, 'U2', '李小華', 'active', '', NOW(3))`,
+    );
+    await db.pool.query(
+      `INSERT INTO reservations
+        (id, date, lift_id, site_id, user_id, status, created_at, created_by_type, created_by_id, note, cancelled_at, cancelled_by_type, cancelled_by_id)
+       VALUES
+        (11, '2026-12-14', 1, 1, 1, 'active', '2026-12-10 01:00:00.000', 'user', 1, '早上到場', NULL, NULL, NULL),
+        (12, '2026-12-15', 1, 1, 1, 'cancelled', '2026-12-10 01:00:00.000', 'user', 1, '', '2026-12-11 02:00:00.000', 'user', 1),
+        (13, '2026-12-15', 2, 2, 2, 'cancelled', '2026-12-10 01:00:00.000', 'admin', 1, '', '2026-12-11 03:00:00.000', 'admin', 1),
+        (14, '2026-12-16', 2, 2, 2, 'cancelled', '2026-12-10 01:00:00.000', 'user', 2, '補登', '2026-12-11 04:00:00.000', 'user', 5)`,
+    );
+    await db.pool.query(
+      `INSERT INTO audit_log (occurred_at, actor_type, actor_id, actor_role, channel, action, target_type, target_id, summary)
+       VALUES ('2026-12-11 04:00:00.000', 'user', 5, 'manager', 'platform', 'reservation.cancelled', 'reservation', 14,
+         '{"date":"2026-12-16","reason":"lift.maintenance_started"}')`,
+    );
+  }
+
+  it("既有預約搬成開始日＝結束日的預約：編號、狀態、取消資訊、備註、廠區不變", async () => {
+    await seedSingleDayReservations();
+
+    await migrate(db.pool);
+
+    const store = createMariaDbStore(db.pool);
+    const list = await store.reservations.list();
+    expect(list.map((r) => [r.id, r.startDate, r.endDate, r.liftId, r.siteId, r.userId, r.status, r.note])).toEqual([
+      [11, "2026-12-14", "2026-12-14", 1, 1, 1, "active", "早上到場"],
+      [12, "2026-12-15", "2026-12-15", 1, 1, 1, "cancelled", ""],
+      [13, "2026-12-15", "2026-12-15", 2, 2, 2, "cancelled", ""],
+      [14, "2026-12-16", "2026-12-16", 2, 2, 2, "cancelled", "補登"],
+    ]);
+    expect(list[0]).toMatchObject({ activeDays: 1, activeRange: { from: "2026-12-14", to: "2026-12-14" }, cancelledAt: null });
+    expect(list[1]).toMatchObject({ cancelledAt: new Date("2026-12-11T02:00:00.000Z"), cancelledBy: { type: "user", userId: 1 } });
+    expect(list[2]).toMatchObject({ cancelledAt: new Date("2026-12-11T03:00:00.000Z"), cancelledBy: { type: "admin", adminId: 1 } });
+    expect(list[3]).toMatchObject({ cancelledBy: { type: "user", userId: 5 } });
+    const reasons = await Promise.all(list.map(async (r) => (await store.reservations.days(r.id)).map((d) => [d.date, d.siteId, d.cancelReason])));
+    expect(reasons).toEqual([
+      [["2026-12-14", 1, null]],
+      [["2026-12-15", 1, "user_cancelled"]],
+      [["2026-12-15", 2, "manager_cancelled"]],
+      [["2026-12-16", 2, "maintenance"]],
+    ]);
+  });
+
+  it("搬移後「一天一車一人」由每天的列把關：已取消的日子不擋，有效的日子擋", async () => {
+    await seedSingleDayReservations();
+    await migrate(db.pool);
+    const store = createMariaDbStore(db.pool);
+    const base = { siteId: 1, createdAt: new Date("2026-12-13T01:00:00.000Z"), createdBy: { type: "user" as const, userId: 2 } };
+
+    await expect(store.reservations.insert({ ...base, startDate: "2026-12-13", endDate: "2026-12-14", liftId: 1, userId: 2 })).rejects.toMatchObject({
+      field: "liftDate",
+    });
+    const created = await store.reservations.insert({ ...base, startDate: "2026-12-15", endDate: "2026-12-16", liftId: 1, userId: 2 });
+    expect(created.id).toBeGreaterThan(14);
+  });
+
+  it("中途失敗後重新套用，可以從頭再跑一次，不會重複搬移", async () => {
+    await seedSingleDayReservations();
+    const pending = migrations.find((m) => m.id === "0012_reservation_days")!;
+    // 模擬跑到拿掉原本的欄位之後才中斷：schema_migrations 還沒記下 0012（同一個連線，連線變數才接得上）
+    const dropColumns = pending.statements.findIndex((sql) => sql.includes("DROP COLUMN IF EXISTS date"));
+    const conn = await db.pool.getConnection();
+    try {
+      for (const sql of pending.statements.slice(0, dropColumns + 1)) await conn.query(sql);
+    } finally {
+      conn.release();
+    }
+
+    await migrate(db.pool);
+
+    const store = createMariaDbStore(db.pool);
+    expect((await store.reservations.list()).map((r) => [r.id, r.startDate, r.status])).toEqual([
+      [11, "2026-12-14", "active"],
+      [12, "2026-12-15", "cancelled"],
+      [13, "2026-12-15", "cancelled"],
+      [14, "2026-12-16", "cancelled"],
+    ]);
+    expect(await store.reservations.listActiveDays({ from: "2026-12-01", to: "2026-12-31" })).toHaveLength(1);
   });
 });

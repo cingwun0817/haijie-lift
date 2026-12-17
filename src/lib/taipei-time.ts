@@ -91,3 +91,20 @@ export function taipeiIsoString(at: Date | string | number): string {
   const p = parts(at);
   return `${p.y}-${p.m}-${p.d}T${p.hh}:${p.mm}:${p.ss}+08:00`;
 }
+
+/** 一段日期的說明，例如「12/20（六）」或「12/20（六）–12/25（四）」 */
+export function formatRangeLabel(range: { from: string; to: string }): string {
+  return range.from === range.to ? formatDateLabel(range.from) : `${formatDateLabel(range.from)}–${formatDateLabel(range.to)}`;
+}
+
+/** 一串日期的說明：連續的日子合成一段，例如「12/14（日）–12/16（二）、12/20（六）」 */
+export function formatDatesLabel(dates: readonly string[]): string {
+  const sorted = [...new Set(dates)].sort();
+  const ranges: { from: string; to: string }[] = [];
+  for (const date of sorted) {
+    const last = ranges[ranges.length - 1];
+    if (last && addDaysToDate(last.to, 1) === date) last.to = date;
+    else ranges.push({ from: date, to: date });
+  }
+  return ranges.map(formatRangeLabel).join("、");
+}

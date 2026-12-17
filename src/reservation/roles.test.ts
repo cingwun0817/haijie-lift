@@ -232,7 +232,7 @@ describe("聊天室裡一律套用使用者規則", () => {
     const lift = await rules.commands.createLift(systemAdmin, { siteId, code: "A-01", name: "a", note: "" });
     if (!lift.ok) throw new Error();
 
-    const reserved = await rules.commands.reserve(inChat(manager), { liftId: lift.value.id, date: "2026-12-15" });
+    const reserved = await rules.commands.reserve(inChat(manager), { liftId: lift.value.id, startDate: "2026-12-15", endDate: "2026-12-15" });
     if (!reserved.ok) throw new Error(reserved.error.message);
     await rules.commands.cancelReservation(inChat(manager), reserved.value.id);
 

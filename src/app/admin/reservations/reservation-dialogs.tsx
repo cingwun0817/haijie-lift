@@ -4,7 +4,7 @@ import { SwapOutlined } from "@ant-design/icons";
 import { App, Button, DatePicker, Descriptions, Divider, Flex, Form, Input, Popconfirm, Select, Typography } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useState, useTransition } from "react";
-import { formatDateLabel } from "@/lib/taipei-time";
+import { formatDateLabel, formatRangeLabel } from "@/lib/taipei-time";
 import { liftLabel, RESERVATION_NOTE_MAX_LENGTH } from "@/reservation/types";
 import {
   adminCancelReservationAction,
@@ -21,7 +21,9 @@ export type SiteOption = { id: number; name: string };
 /** 管理對話框裡的一筆預約：只放畫面用得到的欄位 */
 export type ManagedReservation = {
   id: number;
+  /** 開始日和結束日（只有一天時相同）；取消和改派都是整段 */
   date: string;
+  endDate: string;
   liftId: number;
   /** 「廠區＋編號」 */
   liftLabel: string;
@@ -29,20 +31,21 @@ export type ManagedReservation = {
   note: string;
 };
 
-/** 某一天可以預約的自走車；日期改變時重新讀取 */
-function useAvailableLifts(date: string | null) {
-  const [lifts, setLifts] = useState<{ date: string; lifts: AvailableLiftOption[] } | null>(null);
+/** 某一天（或到 endDate 為止整段）可以預約的自走車；日期改變時重新讀取 */
+function useAvailableLifts(date: string | null, endDate?: string) {
+  const key = date === null ? null : `${date}~${endDate ?? date}`;
+  const [lifts, setLifts] = useState<{ key: string; lifts: AvailableLiftOption[] } | null>(null);
   useEffect(() => {
-    if (!date) return;
+    if (!date || !key) return;
     let cancelled = false;
-    availableLiftsAction(date).then((result) => {
-      if (!cancelled) setLifts({ date, lifts: result });
+    availableLiftsAction(date, endDate).then((result) => {
+      if (!cancelled) setLifts({ key, lifts: result });
     });
     return () => {
       cancelled = true;
     };
-  }, [date]);
-  const ready = date !== null && lifts?.date === date;
+  }, [date, endDate, key]);
+  const ready = key !== null && lifts?.key === key;
   return { lifts: ready ? lifts.lifts : [], loading: date !== null && !ready };
 }
 
@@ -204,7 +207,7 @@ export function ManageReservation({
   const done = useDoneMessage();
   const [pending, startTransition] = useTransition();
   const [target, setTarget] = useState<number | undefined>(undefined);
-  const { lifts, loading } = useAvailableLifts(reservation.date);
+  const { lifts, loading } = useAvailableLifts(reservation.date, reservation.endDate);
   const options = lifts
     .filter((l) => l.id !== reservation.liftId)
     .map((l) => ({ value: l.id, label: `${liftLabel(l.siteName, l.code)}　${l.name}` }));
@@ -226,7 +229,7 @@ export function ManageReservation({
         size="small"
         column={1}
         items={[
-          { key: "date", label: "日期", children: formatDateLabel(reservation.date) },
+          { key: "date", label: "日期", children: formatRangeLabel({ from: reservation.date, to: reservation.endDate }) },
           { key: "lift", label: "自走車", children: reservation.liftLabel },
           { key: "user", label: "預約人", children: reservation.userName },
           {
