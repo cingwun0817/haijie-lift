@@ -1,0 +1,18 @@
+/* 篩選列；手機的卡片清單自己留了上方的間距，這裡不再留下方的 */
+.filters {
+  padding: 16px;
+}
+
+@media (max-width: 767.98px) {
+  .filters {
+    padding-bottom: 0;
+  }
+}
+
+/* 卡片的一項：左邊是項目名稱，右邊是內容 */
+.field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}

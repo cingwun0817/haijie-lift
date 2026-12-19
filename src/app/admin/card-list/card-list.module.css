@@ -54,6 +54,17 @@
   margin-inline-end: 0;
 }
 
+/* 備註最多兩行，超過的截掉 */
+.note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: rgba(0, 0, 0, 0.65);
+}
+
 .empty {
   padding: 16px 16px 32px;
 }
