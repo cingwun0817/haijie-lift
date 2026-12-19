@@ -15,10 +15,11 @@ import {
   Table,
   Tag,
   Typography,
+  type MenuProps,
   type TableColumnsType,
 } from "antd";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useState, useTransition, type ReactNode } from "react";
 import { SITE_NAME_MAX_LENGTH, SITE_STATUS_LABEL, type Site } from "@/reservation/types";
 import {
   createSiteAction,
@@ -27,6 +28,10 @@ import {
   updateSiteAction,
   type SiteActionResult,
 } from "./actions";
+import { CardList, ListCard, MoreMenu, ResponsiveList } from "../card-list/card-list";
+import cardStyles from "../card-list/card-list.module.css";
+import { LIST_PAGE_SIZE } from "../card-list/paging";
+import { siteActions, type SiteAction } from "./site-actions";
 
 /** 列表的一列：廠區，加上未除役和已除役的自走車台數 */
 export type SiteRow = Site & { lifts: number; retired: number };
@@ -92,12 +97,69 @@ function SiteForm({
   );
 }
 
+/** 各個操作的文字和圖示；電腦版的按鈕和手機的「⋯」選單共用 */
+const ACTION: Record<SiteAction, { label: string; icon: ReactNode; danger?: boolean }> = {
+  edit: { label: "編輯", icon: <EditOutlined /> },
+  disable: { label: "停用", icon: <StopOutlined />, danger: true },
+  enable: { label: "重新啟用", icon: <UndoOutlined /> },
+};
+
+/** 廠區名稱。直接回傳元素、不包成元件：表格的 ellipsis 要從元素的文字產生滑鼠停留時的完整名稱 */
+function siteName(site: SiteRow) {
+  return (
+    <Typography.Text strong type={site.status === "disabled" ? "secondary" : undefined} style={{ fontSize: "inherit" }}>
+      {site.name}
+    </Typography.Text>
+  );
+}
+
+function SiteStatusTag({ site }: { site: SiteRow }) {
+  return (
+    <Tag color={site.status === "active" ? "success" : "default"} variant="filled">
+      {SITE_STATUS_LABEL[site.status]}
+    </Tag>
+  );
+}
+
+/** 未除役的自走車台數，有已除役的車時一併寫出；都沒有時是「—」 */
+function LiftCount({ site }: { site: SiteRow }) {
+  if (site.lifts === 0 && site.retired === 0) return <Typography.Text type="secondary">—</Typography.Text>;
+  return (
+    <span>
+      {site.lifts} 台
+      {site.retired > 0 && <Typography.Text type="secondary">（另有 {site.retired} 台已除役）</Typography.Text>}
+    </span>
+  );
+}
+
+/** 手機的廠區卡片：第一行名稱、狀態標籤和「⋯」，第二行自走車台數 */
+function SiteCard({ site, busy, onAction }: { site: SiteRow; busy: boolean; onAction: (action: SiteAction) => void }) {
+  const items: MenuProps["items"] = siteActions(site).actions.map((a) => ({ key: a, ...ACTION[a] }));
+  return (
+    <ListCard
+      title={
+        <div className={cardStyles.cardTitle}>
+          {siteName(site)}
+        </div>
+      }
+      tag={<SiteStatusTag site={site} />}
+      more={<MoreMenu name={site.name} items={items} onSelect={(key) => onAction(key as SiteAction)} loading={busy} />}
+    >
+      <div>
+        <Typography.Text type="secondary">自走車</Typography.Text> <LiftCount site={site} />
+      </div>
+    </ListCard>
+  );
+}
+
 export function SitesTable({ sites }: { sites: SiteRow[] }) {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const router = useRouter();
   const [editing, setEditing] = useState<Editing>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [openCount, setOpenCount] = useState(0);
+  // 表格和手機的卡片清單共用同一個頁碼
+  const [page, setPage] = useState(1);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [, startTransition] = useTransition();
 
@@ -121,40 +183,61 @@ export function SitesTable({ sites }: { sites: SiteRow[] }) {
     });
   };
 
+  /** 執行操作；停用要先確認過才呼叫 */
+  const runAction = (site: SiteRow, action: SiteAction) => {
+    if (action === "edit") openDialog({ mode: "edit", site });
+    else toggle(site);
+  };
+
+  // 手機「⋯」選單的操作：停用先跳出畫面中央的確認對話框，內容跟電腦版的小確認框相同
+  const selectFromMenu = (site: SiteRow, action: SiteAction) => {
+    const confirm = action === "disable" ? siteActions(site).disableConfirm : null;
+    if (!confirm) {
+      runAction(site, action);
+      return;
+    }
+    modal.confirm({
+      centered: true,
+      title: confirm.title,
+      content: confirm.description,
+      okText: confirm.okText,
+      okButtonProps: { danger: confirm.danger },
+      cancelText: "取消",
+      onOk: () => runAction(site, action),
+    });
+  };
+
+  // 沒有廠區時的提示；表格和卡片清單共用
+  const empty = (
+    <Empty
+      image={<EnvironmentOutlined style={{ fontSize: 40, color: "#cbd5e1" }} />}
+      styles={{ image: { height: 48 } }}
+      description="還沒有廠區；新增自走車前要先建立廠區"
+    >
+      <Button type="primary" icon={<PlusOutlined />} onClick={() => openDialog({ mode: "create" })}>
+        新增第一個廠區
+      </Button>
+    </Empty>
+  );
+
   const columns: TableColumnsType<SiteRow> = [
     {
       title: "名稱",
       dataIndex: "name",
       ellipsis: true,
-      render: (name: string, site) => (
-        <Typography.Text strong type={site.status === "disabled" ? "secondary" : undefined}>
-          {name}
-        </Typography.Text>
-      ),
+      render: (_, site) => siteName(site),
     },
     {
       title: "狀態",
       dataIndex: "status",
       width: 110,
-      render: (_, site) => (
-        <Tag color={site.status === "active" ? "success" : "default"} variant="filled">
-          {SITE_STATUS_LABEL[site.status]}
-        </Tag>
-      ),
+      render: (_, site) => <SiteStatusTag site={site} />,
     },
     {
       title: "自走車",
       key: "lifts",
       width: 180,
-      render: (_, site) =>
-        site.lifts === 0 && site.retired === 0 ? (
-          <Typography.Text type="secondary">—</Typography.Text>
-        ) : (
-          <span>
-            {site.lifts} 台
-            {site.retired > 0 && <Typography.Text type="secondary">（另有 {site.retired} 台已除役）</Typography.Text>}
-          </span>
-        ),
+      render: (_, site) => <LiftCount site={site} />,
     },
     {
       title: "",
@@ -162,35 +245,45 @@ export function SitesTable({ sites }: { sites: SiteRow[] }) {
       width: 190,
       align: "right",
       fixed: "right",
-      render: (_, site) => (
-        <Space size={4}>
-          <Button type="text" size="small" icon={<EditOutlined />} onClick={() => openDialog({ mode: "edit", site })}>
-            編輯
-          </Button>
-          {site.status === "active" ? (
-            <Popconfirm
-              title={`停用 ${site.name}？`}
-              description={
-                site.lifts > 0
-                  ? `這個廠區還有 ${site.lifts} 台未除役的自走車，要先除役或換到別的廠區才能停用。`
-                  : "停用後不能再把自走車放進這個廠區，之後可以重新啟用。"
-              }
-              okText="停用"
-              okButtonProps={{ danger: true }}
-              cancelText="取消"
-              onConfirm={() => toggle(site)}
-            >
-              <Button type="text" size="small" danger icon={<StopOutlined />} loading={busyId === site.id}>
-                停用
-              </Button>
-            </Popconfirm>
-          ) : (
-            <Button type="text" size="small" icon={<UndoOutlined />} loading={busyId === site.id} onClick={() => toggle(site)}>
-              重新啟用
-            </Button>
-          )}
-        </Space>
-      ),
+      render: (_, site) => {
+        const { actions, disableConfirm } = siteActions(site);
+        return (
+          <Space size={4}>
+            {actions.map((action) => {
+              const { label, icon, danger } = ACTION[action];
+              // 停用要先在按鈕旁的小確認框確認，不直接執行
+              const confirm = action === "disable" ? disableConfirm : null;
+              const button = (
+                <Button
+                  key={action}
+                  type="text"
+                  size="small"
+                  danger={danger}
+                  icon={icon}
+                  loading={action !== "edit" && busyId === site.id}
+                  onClick={confirm ? undefined : () => runAction(site, action)}
+                >
+                  {label}
+                </Button>
+              );
+              if (!confirm) return button;
+              return (
+                <Popconfirm
+                  key={action}
+                  title={confirm.title}
+                  description={confirm.description}
+                  okText={confirm.okText}
+                  okButtonProps={{ danger: confirm.danger }}
+                  cancelText="取消"
+                  onConfirm={() => runAction(site, action)}
+                >
+                  {button}
+                </Popconfirm>
+              );
+            })}
+          </Space>
+        );
+      },
     },
   ];
 
@@ -209,25 +302,33 @@ export function SitesTable({ sites }: { sites: SiteRow[] }) {
       </Flex>
 
       <Card variant="borderless" styles={{ body: { padding: 0 } }}>
-        <Table<SiteRow>
-          rowKey="id"
-          columns={columns}
-          dataSource={sites}
-          pagination={{ pageSize: 20, hideOnSinglePage: true }}
-          scroll={{ x: 640 }}
-          locale={{
-            emptyText: (
-              <Empty
-                image={<EnvironmentOutlined style={{ fontSize: 40, color: "#cbd5e1" }} />}
-                styles={{ image: { height: 48 } }}
-                description="還沒有廠區；新增自走車前要先建立廠區"
-              >
-                <Button type="primary" icon={<PlusOutlined />} onClick={() => openDialog({ mode: "create" })}>
-                  新增第一個廠區
-                </Button>
-              </Empty>
-            ),
-          }}
+        <ResponsiveList
+          cards={
+            <CardList
+              items={sites}
+              page={page}
+              onPageChange={setPage}
+              empty={empty}
+              renderCard={(site) => (
+                <SiteCard
+                  key={site.id}
+                  site={site}
+                  busy={busyId === site.id}
+                  onAction={(action) => selectFromMenu(site, action)}
+                />
+              )}
+            />
+          }
+          table={
+            <Table<SiteRow>
+              rowKey="id"
+              columns={columns}
+              dataSource={sites}
+              pagination={{ current: page, pageSize: LIST_PAGE_SIZE, hideOnSinglePage: true, showSizeChanger: false, onChange: setPage }}
+              scroll={{ x: 640 }}
+              locale={{ emptyText: empty }}
+            />
+          }
         />
       </Card>
 

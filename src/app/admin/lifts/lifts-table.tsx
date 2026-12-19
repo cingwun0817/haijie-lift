@@ -6,7 +6,6 @@ import {
   EditOutlined,
   EnvironmentOutlined,
   ExclamationCircleFilled,
-  MoreOutlined,
   PlusOutlined,
   SearchOutlined,
   StopOutlined,
@@ -25,7 +24,6 @@ import {
   Form,
   Input,
   Modal,
-  Pagination,
   Row,
   Select,
   Table,
@@ -39,13 +37,13 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
 import { LIFT_STATUS_LABEL, liftLabel, type Lift, type LiftStatus, type Site } from "@/reservation/types";
+import { CardList, ListCard, MoreMenu, ResponsiveList } from "../card-list/card-list";
+import { LIST_PAGE_SIZE } from "../card-list/paging";
 import {
   filterLifts,
   liftActions,
   liftCodeText,
   liftMenuEntries,
-  liftsOnPage,
-  LIFTS_PAGE_SIZE,
   type LiftAction,
   type LiftFilter,
 } from "./lift-rows";
@@ -550,9 +548,9 @@ function actionOfKey(key: string): LiftAction {
 function LiftCard({ lift, siteName, onAction }: { lift: Lift; siteName: string; onAction: (action: LiftAction) => void }) {
   const pendingCode = lift.code === null;
   return (
-    <div className={styles.card}>
-      <div className={styles.cardHead}>
-        {/* 連結用 ::after 撐滿整張卡片，點卡片任何地方都進入詳細頁 */}
+    <ListCard
+      title={
+        // 連結用 ::after 撐滿整張卡片，點卡片任何地方都進入詳細頁
         <Link href={`/admin/lifts/${lift.id}`} className={styles.cardLink} title="查看這台車的詳細資料與操作紀錄">
           {siteName}{" "}
           <Typography.Text
@@ -562,30 +560,28 @@ function LiftCard({ lift, siteName, onAction }: { lift: Lift; siteName: string; 
             {liftCodeText(lift)}
           </Typography.Text>
         </Link>
+      }
+      tag={
         <Tag color={STATUS[lift.status].color} variant="filled">
           {STATUS[lift.status].label}
         </Tag>
-        {/* 「⋯」疊在連結上面，點它只打開選單 */}
-        <Dropdown
-          trigger={["click"]}
-          placement="bottomRight"
-          menu={{ items: cardMenuItems(lift), onClick: ({ key }) => onAction(actionOfKey(key)) }}
-        >
-          <Button
-            type="text"
-            size="small"
-            className={styles.more}
-            icon={<MoreOutlined />}
-            aria-label={`${liftLabel(siteName, lift.code)} 的操作`}
-          />
-        </Dropdown>
-      </div>
+      }
+      more={
+        // 「⋯」疊在連結上面，點它只打開選單
+        <MoreMenu
+          name={liftLabel(siteName, lift.code)}
+          items={cardMenuItems(lift)}
+          onSelect={(key) => onAction(actionOfKey(key))}
+          className={styles.more}
+        />
+      }
+    >
       <Typography.Text ellipsis>{lift.name}</Typography.Text>
       <Typography.Text type="secondary" className={styles.serial} ellipsis>
         {lift.serialNumber}
       </Typography.Text>
       {lift.note && <div className={styles.note}>{lift.note}</div>}
-    </div>
+    </ListCard>
   );
 }
 
@@ -807,101 +803,91 @@ export function LiftsTable({
       </Row>
 
       <Card variant="borderless" styles={{ body: { padding: 0 } }}>
-        {/* 手機（小於 768px）：篩選列和卡片清單 */}
-        <div className={styles.mobileOnly} data-lift-view="cards">
-          <div className={styles.mobileFilters}>
-            <div className={styles.mobileFilterRow}>
-              <Select<number | "all">
-                aria-label="篩選廠區"
-                value={filter.siteId}
-                onChange={(siteId) => changeFilter({ siteId })}
-                options={[{ value: "all", label: "全部廠區" }, ...siteOptions(sites)]}
-              />
-              {/* 跟桌面版表頭的狀態篩選共用 filter.statuses；沒有選就是全部狀態 */}
-              <Select<LiftStatus[]>
-                aria-label="篩選狀態"
-                mode="multiple"
-                allowClear
-                maxTagCount="responsive"
-                placeholder="全部狀態"
-                value={filter.statuses}
-                onChange={(statuses) => changeFilter({ statuses })}
-                options={STATUS_ORDER.map((s) => ({ value: s, label: STATUS[s].label }))}
-              />
-            </div>
-            <Input
-              allowClear
-              prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
-              placeholder="搜尋廠區、車號、出廠序號、名稱或備註"
-              value={filter.keyword}
-              onChange={(e) => changeFilter({ keyword: e.target.value })}
-            />
-          </div>
-          {visible.length === 0 ? (
-            <div style={{ padding: "16px 16px 32px" }}>{empty}</div>
-          ) : (
+        <ResponsiveList
+          cards={
             <>
-              <div className={styles.cardList}>
-                {liftsOnPage(visible, page).map((lift) => (
+              <div className={styles.mobileFilters}>
+                <div className={styles.mobileFilterRow}>
+                  <Select<number | "all">
+                    aria-label="篩選廠區"
+                    value={filter.siteId}
+                    onChange={(siteId) => changeFilter({ siteId })}
+                    options={[{ value: "all", label: "全部廠區" }, ...siteOptions(sites)]}
+                  />
+                  {/* 跟桌面版表頭的狀態篩選共用 filter.statuses；沒有選就是全部狀態 */}
+                  <Select<LiftStatus[]>
+                    aria-label="篩選狀態"
+                    mode="multiple"
+                    allowClear
+                    maxTagCount="responsive"
+                    placeholder="全部狀態"
+                    value={filter.statuses}
+                    onChange={(statuses) => changeFilter({ statuses })}
+                    options={STATUS_ORDER.map((s) => ({ value: s, label: STATUS[s].label }))}
+                  />
+                </div>
+                <Input
+                  allowClear
+                  prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
+                  placeholder="搜尋廠區、車號、出廠序號、名稱或備註"
+                  value={filter.keyword}
+                  onChange={(e) => changeFilter({ keyword: e.target.value })}
+                />
+              </div>
+              <CardList
+                items={visible}
+                page={page}
+                onPageChange={setPage}
+                empty={empty}
+                renderCard={(lift) => (
                   <LiftCard
                     key={lift.id}
                     lift={lift}
                     siteName={sitesById.get(lift.siteId)?.name ?? ""}
                     onAction={(action) => runAction(lift, action)}
                   />
-                ))}
-              </div>
-              {/* 簡潔版頁碼，跟表格共用同一個頁碼 */}
-              <div className={styles.pager}>
-                <Pagination
-                  simple
-                  current={page}
-                  pageSize={LIFTS_PAGE_SIZE}
-                  total={visible.length}
-                  hideOnSinglePage
-                  onChange={setPage}
-                />
-              </div>
+                )}
+              />
             </>
-          )}
-        </div>
-
-        {/* 桌面（大於等於 768px）：表格 */}
-        <div className={styles.desktopOnly} data-lift-view="table">
-          <Flex wrap gap={12} style={{ padding: 16 }}>
-            <Select<number | "all">
-              aria-label="篩選廠區"
-              value={filter.siteId}
-              onChange={(siteId) => changeFilter({ siteId })}
-              options={[{ value: "all", label: "全部廠區" }, ...siteOptions(sites)]}
-              style={{ width: 180 }}
-            />
-            <Input
-              allowClear
-              prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
-              placeholder="搜尋廠區、車號、出廠序號、名稱或備註"
-              value={filter.keyword}
-              onChange={(e) => changeFilter({ keyword: e.target.value })}
-              style={{ maxWidth: 320 }}
-            />
-          </Flex>
-          <Table<Lift>
-            rowKey="id"
-            columns={columns}
-            dataSource={visible}
-            pagination={{ current: page, pageSize: LIFTS_PAGE_SIZE, hideOnSinglePage: true }}
-            // 換頁和表頭的狀態篩選都寫回頁面的狀態；篩選改變時 changeFilter 回到第 1 頁
-            onChange={(pagination, filters, _sorter, extra) => {
-              if (extra.action === "filter") {
-                changeFilter({ statuses: (filters.status ?? []) as LiftStatus[] });
-              } else if (extra.action === "paginate") {
-                setPage(pagination.current ?? 1);
-              }
-            }}
-            scroll={{ x: 1180 }}
-            locale={{ emptyText: empty }}
-          />
-        </div>
+          }
+          table={
+            <>
+              <Flex wrap gap={12} style={{ padding: 16 }}>
+                <Select<number | "all">
+                  aria-label="篩選廠區"
+                  value={filter.siteId}
+                  onChange={(siteId) => changeFilter({ siteId })}
+                  options={[{ value: "all", label: "全部廠區" }, ...siteOptions(sites)]}
+                  style={{ width: 180 }}
+                />
+                <Input
+                  allowClear
+                  prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
+                  placeholder="搜尋廠區、車號、出廠序號、名稱或備註"
+                  value={filter.keyword}
+                  onChange={(e) => changeFilter({ keyword: e.target.value })}
+                  style={{ maxWidth: 320 }}
+                />
+              </Flex>
+              <Table<Lift>
+                rowKey="id"
+                columns={columns}
+                dataSource={visible}
+                pagination={{ current: page, pageSize: LIST_PAGE_SIZE, hideOnSinglePage: true, showSizeChanger: false }}
+                // 換頁和表頭的狀態篩選都寫回頁面的狀態；篩選改變時 changeFilter 回到第 1 頁
+                onChange={(pagination, filters, _sorter, extra) => {
+                  if (extra.action === "filter") {
+                    changeFilter({ statuses: (filters.status ?? []) as LiftStatus[] });
+                  } else if (extra.action === "paginate") {
+                    setPage(pagination.current ?? 1);
+                  }
+                }}
+                scroll={{ x: 1180 }}
+                locale={{ emptyText: empty }}
+              />
+            </>
+          }
+        />
       </Card>
 
       <Modal
