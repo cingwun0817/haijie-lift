@@ -1,8 +1,9 @@
 import { requireManager } from "@/auth/session";
 import { formatTaipeiDateTime } from "@/lib/taipei-time";
 import { AUDIT_LOG_PAGE_SIZE } from "@/reservation/rules";
-import { ACTOR_ROLE_LABEL, ACTOR_ROLES, AUDIT_ACTION_LABEL, AUDIT_ACTIONS, liftLabel } from "@/reservation/types";
+import { ACTOR_ROLE_LABEL, ACTOR_ROLES, AUDIT_ACTION_LABEL, AUDIT_ACTIONS } from "@/reservation/types";
 import { app } from "@/server/app";
+import { liftOptionLabel } from "../lifts/lift-rows";
 import { AuditLogTable, type AuditRow } from "./audit-log-table";
 import { auditFilterFromParams, type AuditSearchParams } from "./filter";
 
@@ -39,7 +40,7 @@ export default async function AuditLogPage({ searchParams }: { searchParams: Pro
       filter={filter}
       options={{
         users: users.map((u) => ({ value: u.id, label: u.name })),
-        lifts: lifts.map((l) => ({ value: l.id, label: liftLabel(siteName.get(l.siteId) ?? "", l.code) })),
+        lifts: lifts.map((l) => ({ value: l.id, label: liftOptionLabel(l, siteName.get(l.siteId) ?? "") })),
         sites: sites.map((s) => ({ value: s.id, label: s.name })),
         actions: AUDIT_ACTIONS.map((a) => ({ value: a, label: AUDIT_ACTION_LABEL[a] })),
         roles: ACTOR_ROLES.map((r) => ({ value: r, label: ACTOR_ROLE_LABEL[r] })),

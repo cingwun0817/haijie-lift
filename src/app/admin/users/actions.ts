@@ -31,8 +31,8 @@ export async function disableUserAction(userId: number): Promise<DisableUserResu
   const result = await rules.commands.disableUser(ctx, Number(userId));
   if (!result.ok) return result;
   revalidatePath("/admin", "layout");
-  const [lifts, sites] = await Promise.all([rules.queries.listLifts(), rules.queries.listSites()]);
-  return { ok: true, cancelled: cancelledDaysItems(result.value.cancelled, { lifts, sites, userName: result.value.user.name }) };
+  const sites = await rules.queries.listSites();
+  return { ok: true, cancelled: cancelledDaysItems(result.value.cancelled, { sites, userName: result.value.user.name }) };
 }
 
 export async function updateUserAction(userId: number, input: UpdateUserInput): Promise<UserActionResult> {

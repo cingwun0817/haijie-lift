@@ -101,7 +101,7 @@ export function ReserveForm({
   const { lifts, loading } = useAvailableLifts(fixed ? null : from, to);
   const liftOptions = lifts
     .filter((l) => l.siteId === siteId)
-    .map((l) => ({ value: l.id, label: `${liftLabel(l.siteName, l.code)}　${l.name}` }));
+    .map((l) => ({ value: l.id, label: `${liftLabel(l.siteName, l.code)}（${l.serialNumber}）　${l.name}` }));
 
   const submit = (values: ReserveValues) =>
     startTransition(async () => {
@@ -257,7 +257,7 @@ export function ManageReservation({
   const { lifts, loading } = useAvailableLifts(days.from, days.to);
   const options = lifts
     .filter((l) => l.id !== reservation.liftId)
-    .map((l) => ({ value: l.id, label: `${liftLabel(l.siteName, l.code)}　${l.name}` }));
+    .map((l) => ({ value: l.id, label: `${liftLabel(l.siteName, l.code)}（${l.serialNumber}）　${l.name}` }));
   const daysLabel = whole ? "整段" : formatRangeLabel(days);
 
   const run = (action: () => Promise<ReservationActionResult>, text: string) =>

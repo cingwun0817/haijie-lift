@@ -39,7 +39,7 @@ export default async function BoardPage({
     lastPage: board.lastPage,
     dates: board.dates,
     rows: board.rows.map(({ lift, site, cells }) => ({
-      lift: { id: lift.id, code: lift.code, name: lift.name, siteId: site.id, siteName: site.name },
+      lift: { id: lift.id, code: lift.code, serialNumber: lift.serialNumber, name: lift.name, siteId: site.id, siteName: site.name },
       openRepairs: openRepairs[lift.id] ?? 0,
       cells: cells.map((c) => ({
         date: c.date,
@@ -68,6 +68,7 @@ export default async function BoardPage({
       available={available.map(({ lift, site }) => ({
         id: lift.id,
         code: lift.code,
+        serialNumber: lift.serialNumber,
         name: lift.name,
         siteId: site.id,
         siteName: site.name,

@@ -30,13 +30,14 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState, useTransition } from "react";
 import { formatDateLabel, formatMonthDay, formatRangeLabel, weekdayOf } from "@/lib/taipei-time";
-import { LIFT_STATUS_LABEL, liftLabel, type LiftDayState } from "@/reservation/types";
+import { LIFT_PENDING_CHECK_LABEL, LIFT_STATUS_LABEL, liftLabel, type LiftDayState } from "@/reservation/types";
 import { ManageReservation, ReserveForm, type UserOption } from "./reservations/reservation-dialogs";
 
 /** 有待處理報修的車，在車況表上的標示 */
 const REPAIR_REPORTED_LABEL = "已有人報修";
 
-type LiftSummary = { id: number; code: string; name: string; siteId: number; siteName: string };
+/** code 是車號，沒有車號（待查核）時是 null */
+type LiftSummary = { id: number; code: string | null; serialNumber: string; name: string; siteId: number; siteName: string };
 type SiteSummary = { id: number; name: string };
 type Cell = {
   date: string;
@@ -98,9 +99,9 @@ function useFilterNavigation() {
 /** 點格子開啟的對話框：空格子補登，有預約的格子取消或改派 */
 type CellDialog = { kind: "reserve"; lift: LiftSummary; date: string } | { kind: "manage"; lift: LiftSummary; cell: Cell };
 
-/** 格子包成按鈕：可預約的格子補登，有預約的格子管理；維修中的格子不能點 */
+/** 格子包成按鈕：可預約的格子補登，有預約的格子管理；維修中和待查核的格子不能點 */
 function CellButton({ cell, label, onClick }: { cell: Cell; label: string; onClick: () => void }) {
-  if (cell.state === "maintenance") return <CellView cell={cell} />;
+  if (cell.state === "maintenance" || cell.state === "pending_check") return <CellView cell={cell} />;
   return (
     <button
       type="button"
@@ -114,6 +115,15 @@ function CellButton({ cell, label, onClick }: { cell: Cell; label: string; onCli
 }
 
 function CellView({ cell }: { cell: Cell }) {
+  if (cell.state === "pending_check") {
+    return (
+      <Tooltip title="還沒有車號，查核完填上車號後才能預約">
+        <Tag variant="filled" style={{ marginInlineEnd: 0 }}>
+          {LIFT_PENDING_CHECK_LABEL}
+        </Tag>
+      </Tooltip>
+    );
+  }
   if (cell.state === "maintenance") {
     return (
       <Tag icon={<ToolOutlined />} color="orange" variant="filled" style={{ marginInlineEnd: 0 }}>
@@ -314,7 +324,7 @@ export function BoardView({
               {liftLabel(row.lift.siteName, row.lift.code)}
             </Typography.Text>
             <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
-              {row.lift.name}
+              {row.lift.serialNumber}　{row.lift.name}
             </Typography.Text>
             {row.openRepairs > 0 && (
               <Link href={`/admin/repairs?site=${row.lift.siteId}`} style={{ width: "fit-content" }}>

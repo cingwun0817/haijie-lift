@@ -10,7 +10,8 @@ import { resolveRepairAction } from "./actions";
 /** 列表的一列：只放畫面用得到的欄位，時間已經轉成台灣時間的文字 */
 export type RepairRow = {
   id: number;
-  liftCode: string;
+  /** 車號；待查核時是 null */
+  liftCode: string | null;
   liftName: string;
   /** 報修當時的廠區 */
   siteName: string;

@@ -5,7 +5,7 @@ import { Button, Card, Descriptions, Empty, Flex, Tag, Timeline, Typography } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTransition } from "react";
-import { LIFT_STATUS_LABEL, type AuditAction, type Lift, type LiftStatus } from "@/reservation/types";
+import { LIFT_STATUS_LABEL, liftCodeLabel, type AuditAction, type Lift, type LiftStatus } from "@/reservation/types";
 
 /** 時間軸的一筆：只放畫面用得到的欄位，時間已經轉成台灣時間的文字 */
 export type TimelineRow = {
@@ -80,7 +80,8 @@ export function LiftDetail({
           column={{ xs: 1, sm: 2, lg: 3 }}
           items={[
             { key: "site", label: "所屬廠區", children: siteName || "—" },
-            { key: "code", label: "編號", children: lift.code },
+            { key: "code", label: "車號", children: liftCodeLabel(lift.code) },
+            { key: "serialNumber", label: "出廠序號", children: lift.serialNumber },
             { key: "name", label: "名稱或描述", children: lift.name || "—" },
             { key: "status", label: "狀態", children: LIFT_STATUS_LABEL[lift.status] },
             { key: "repairs", label: "待處理報修", children: `${openRepairs} 件` },

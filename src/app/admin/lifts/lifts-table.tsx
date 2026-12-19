@@ -37,7 +37,9 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
 import { LIFT_STATUS_LABEL, liftLabel, type Lift, type LiftStatus, type Site } from "@/reservation/types";
+import { liftCodeText, matchesLiftKeyword } from "./lift-rows";
 import {
+  correctLiftSerialNumberAction,
   createLiftAction,
   moveLiftAction,
   setLiftStatusAction,
@@ -53,7 +55,7 @@ const STATUS: Record<LiftStatus, { label: string; color: string; dot: string }> 
 };
 const STATUS_ORDER: LiftStatus[] = ["available", "maintenance", "retired"];
 
-type LiftFormValues = { siteId?: number; code: string; name: string; note?: string };
+type LiftFormValues = { siteId?: number; serialNumber: string; code: string; name: string; note?: string };
 
 /** 管理者可以做的狀態變更：設為維修中、解除維修中、除役 */
 const STATUS_CHANGE: Record<LiftStatus, { verb: string; icon: ReactNode; danger?: boolean; cascades: boolean }> = {
@@ -143,6 +145,35 @@ function StatusConfirm({
   );
 }
 
+/** 預約清單，每筆一列：日期、預約人；reassignLinks 時附上「查看當天」連結給管理者改派 */
+function ReservationList({ items, reassignLinks }: { items: CancelledReservationItem[]; reassignLinks?: boolean }) {
+  return (
+    <Flex vertical style={{ border: "1px solid #e5e7eb", borderRadius: 8, maxHeight: 320, overflowY: "auto" }}>
+      {items.map((r, i) => (
+        <Flex
+          key={r.id}
+          align="center"
+          justify="space-between"
+          gap={12}
+          style={{ padding: "10px 16px", borderTop: i === 0 ? undefined : "1px solid #f1f5f9" }}
+        >
+          <Flex gap={12} align="center" style={{ minWidth: 0 }}>
+            <Typography.Text strong style={{ minWidth: 92 }}>
+              {formatRangeLabel({ from: r.date, to: r.endDate })}
+            </Typography.Text>
+            <Typography.Text ellipsis>{r.userName}</Typography.Text>
+          </Flex>
+          {reassignLinks && (
+            <Link href={`/admin?date=${r.date}`} style={{ flexShrink: 0 }}>
+              查看當天
+            </Link>
+          )}
+        </Flex>
+      ))}
+    </Flex>
+  );
+}
+
 function StatusDone({
   to,
   cancelled,
@@ -163,31 +194,7 @@ function StatusDone({
       {notifyFailed > 0 && (
         <Alert type="error" showIcon title={`有 ${notifyFailed} 位使用者推播失敗，請另外通知他們`} />
       )}
-      {/* 每筆一列：日期、預約人、查看當天可預約的車 */}
-      <Flex
-        vertical
-        style={{ border: "1px solid #e5e7eb", borderRadius: 8, maxHeight: 320, overflowY: "auto" }}
-      >
-        {cancelled.map((r, i) => (
-          <Flex
-            key={r.id}
-            align="center"
-            justify="space-between"
-            gap={12}
-            style={{ padding: "10px 16px", borderTop: i === 0 ? undefined : "1px solid #f1f5f9" }}
-          >
-            <Flex gap={12} align="center" style={{ minWidth: 0 }}>
-              <Typography.Text strong style={{ minWidth: 92 }}>
-                {formatRangeLabel({ from: r.date, to: r.endDate })}
-              </Typography.Text>
-              <Typography.Text ellipsis>{r.userName}</Typography.Text>
-            </Flex>
-            <Link href={`/admin?date=${r.date}`} style={{ flexShrink: 0 }}>
-              查看當天
-            </Link>
-          </Flex>
-        ))}
-      </Flex>
+      <ReservationList items={cancelled} reassignLinks />
       <Flex justify="flex-end">
         <Button type="primary" onClick={onClose}>
           完成
@@ -226,11 +233,14 @@ function siteOptions(sites: Site[]) {
 function LiftForm({
   editing,
   sites,
+  canCorrectSerial,
   onCancel,
   onSaved,
 }: {
   editing: { mode: "create"; siteId?: number } | { mode: "edit"; lift: Lift };
   sites: Site[];
+  /** 最高管理者和系統管理員可以修正出廠序號 */
+  canCorrectSerial: boolean;
   onCancel: () => void;
   onSaved: () => void;
 }) {
@@ -240,10 +250,17 @@ function LiftForm({
   const isEdit = editing.mode === "edit";
   const activeSites = sites.filter((s) => s.status === "active");
   const initialValues: LiftFormValues = isEdit
-    ? { siteId: editing.lift.siteId, code: editing.lift.code, name: editing.lift.name, note: editing.lift.note }
+    ? {
+        siteId: editing.lift.siteId,
+        serialNumber: editing.lift.serialNumber,
+        code: editing.lift.code ?? "",
+        name: editing.lift.name,
+        note: editing.lift.note,
+      }
     : {
         // 只有一個廠區時直接選好；正在篩選某個廠區時預設那個廠區
         siteId: editing.siteId ?? (activeSites.length === 1 ? activeSites[0].id : undefined),
+        serialNumber: "",
         code: "",
         name: "",
         note: "",
@@ -251,14 +268,25 @@ function LiftForm({
 
   const submit = (values: LiftFormValues) =>
     startTransition(async () => {
-      const input = { name: values.name, note: values.note ?? "" };
-      const result: LiftActionResult = isEdit
-        ? await updateLiftAction(editing.lift.id, input)
-        : await createLiftAction({ ...input, siteId: values.siteId ?? 0, code: values.code });
+      const input = { name: values.name, note: values.note ?? "", code: values.code ?? "" };
+      let result: LiftActionResult;
+      if (isEdit) {
+        // 最高管理者改了出廠序號時先修正出廠序號，成功後再存其他欄位
+        const serialNumber = (values.serialNumber ?? "").trim();
+        result =
+          canCorrectSerial && serialNumber !== editing.lift.serialNumber
+            ? await correctLiftSerialNumberAction(editing.lift.id, serialNumber)
+            : { ok: true };
+        if (result.ok) result = await updateLiftAction(editing.lift.id, input);
+      } else {
+        result = await createLiftAction({ ...input, siteId: values.siteId ?? 0, serialNumber: values.serialNumber });
+      }
 
       if (!result.ok) {
-        // 編號重複、廠區的問題顯示在欄位下方；其他錯誤用提示訊息
-        if (result.error.code === "lift_code_taken") {
+        // 出廠序號、車號重複和廠區的問題顯示在欄位下方；其他錯誤用提示訊息
+        if (result.error.code === "lift_serial_taken") {
+          form.setFields([{ name: "serialNumber", errors: [result.error.message] }]);
+        } else if (result.error.code === "lift_code_taken") {
           form.setFields([{ name: "code", errors: [result.error.message] }]);
         } else if (result.error.code === "site_disabled" || result.error.code === "site_not_found" || result.error.code === "site_full") {
           form.setFields([{ name: "siteId", errors: [result.error.message] }]);
@@ -295,12 +323,30 @@ function LiftForm({
         />
       </Form.Item>
       <Form.Item
-        name="code"
-        label="編號"
-        extra={isEdit ? "編號建立後不能修改" : "同一廠區內不能重複"}
-        rules={[{ required: true, whitespace: true, message: "請輸入編號" }]}
+        name="serialNumber"
+        label="出廠序號"
+        extra={
+          isEdit
+            ? canCorrectSerial
+              ? "出廠序號不會變，只在填錯時修正；全系統不能重複"
+              : "出廠序號不能修改；填錯時請最高管理者修正"
+            : "車子出廠就有的編號，全系統不能重複（已除役的車也算）"
+        }
+        rules={[{ required: true, whitespace: true, message: "請輸入出廠序號" }]}
       >
-        <Input maxLength={64} placeholder="例如 A-01" disabled={isEdit} />
+        <Input maxLength={64} placeholder="例如 SN-20261217-001" disabled={isEdit && !canCorrectSerial} />
+      </Form.Item>
+      <Form.Item
+        name="code"
+        label="車號"
+        extra={
+          isEdit && editing.lift.code !== null
+            ? "同一廠區內不能重複；換廠區時才會清空"
+            : "廠區查核完給的編號，可以先空著（待查核，不能被預約）；同一廠區內不能重複"
+        }
+        rules={isEdit && editing.lift.code !== null ? [{ required: true, whitespace: true, message: "車號不能清空" }] : []}
+      >
+        <Input maxLength={64} placeholder="例如 A-01，可以先空著" />
       </Form.Item>
       <Form.Item
         name="name"
@@ -322,6 +368,12 @@ function LiftForm({
   );
 }
 
+type MoveValues = { siteId?: number; code?: string };
+
+/**
+ * 換廠區：選新廠區，可以同時填新廠區的車號（也可以先空著，成為待查核）。
+ * 這台車今天起還有預約時，先列出會被取消的預約讓管理者確認；確認後列出被取消的預約給管理者改派。
+ */
 function MoveForm({
   lift,
   sites,
@@ -336,30 +388,90 @@ function MoveForm({
   onSaved: () => void;
 }) {
   const { message } = App.useApp();
-  const [form] = Form.useForm<{ siteId?: number }>();
+  const router = useRouter();
+  const [form] = Form.useForm<MoveValues>();
   const [pending, startTransition] = useTransition();
+  const [step, setStep] = useState<
+    | { kind: "form" }
+    | { kind: "confirm"; values: MoveValues; affected: CancelledReservationItem[] }
+    | { kind: "done"; siteName: string; cancelled: CancelledReservationItem[]; notifyFailed: number }
+  >({ kind: "form" });
   const targets = sites.filter((s) => s.status === "active" && s.id !== lift.siteId);
+  const siteName = (id?: number) => sites.find((s) => s.id === id)?.name ?? "新的廠區";
 
-  const submit = ({ siteId }: { siteId?: number }) =>
+  const move = (values: MoveValues, confirmed: boolean) =>
     startTransition(async () => {
-      if (!siteId) return;
-      const result = await moveLiftAction(lift.id, siteId);
+      if (!values.siteId) return;
+      const result = await moveLiftAction(lift.id, { siteId: values.siteId, code: values.code ?? "", confirmed });
       if (!result.ok) {
-        // 換廠區被擋下的原因（之後還有預約、編號重複等）顯示在欄位下方
-        form.setFields([{ name: "siteId", errors: [result.error.message] }]);
+        // 換廠區被擋下的原因：車號重複顯示在車號下方，其他（廠區停用、已滿等）顯示在廠區下方
+        setStep({ kind: "form" });
+        form.setFields([{ name: result.error.code === "lift_code_taken" ? "code" : "siteId", errors: [result.error.message] }]);
         return;
       }
-      message.success(`已把 ${label} 換到${sites.find((s) => s.id === siteId)?.name ?? "新的廠區"}`);
-      onSaved();
+      if (result.status === "needs_confirmation") {
+        setStep({ kind: "confirm", values, affected: result.affected });
+        return;
+      }
+      if (result.cancelled.length === 0) {
+        message.success(`已把 ${label} 換到${siteName(values.siteId)}`);
+        onSaved();
+        return;
+      }
+      router.refresh();
+      setStep({ kind: "done", siteName: siteName(values.siteId), cancelled: result.cancelled, notifyFailed: result.notifyFailed });
     });
 
+  if (step.kind === "confirm") {
+    return (
+      <Flex vertical gap={16} style={{ marginTop: 16 }}>
+        <Alert
+          type="warning"
+          showIcon
+          icon={<ExclamationCircleFilled />}
+          title={`這台車今天起還有 ${step.affected.length} 筆預約，換到${siteName(step.values.siteId)}後會被取消`}
+          description="今天起的日子會取消，過去的日子保留；系統會推播通知原本預約的使用者，完成後列出這些預約方便你改派。"
+        />
+        <ReservationList items={step.affected} />
+        <Flex justify="flex-end" gap={8}>
+          <Button onClick={onCancel} disabled={pending}>
+            取消
+          </Button>
+          <Button type="primary" danger loading={pending} onClick={() => move(step.values, true)}>
+            確定換廠區並取消預約
+          </Button>
+        </Flex>
+      </Flex>
+    );
+  }
+
+  if (step.kind === "done") {
+    return (
+      <Flex vertical gap={16} style={{ marginTop: 16 }}>
+        <Typography.Paragraph style={{ margin: 0 }}>
+          已把 {label} 換到{step.siteName}，並取消了以下 {step.cancelled.length} 筆預約、推播通知預約人。
+          需要改派時，點日期查看那天還能預約的自走車。
+        </Typography.Paragraph>
+        {step.notifyFailed > 0 && (
+          <Alert type="error" showIcon title={`有 ${step.notifyFailed} 位使用者推播失敗，請另外通知他們`} />
+        )}
+        <ReservationList items={step.cancelled} reassignLinks />
+        <Flex justify="flex-end">
+          <Button type="primary" onClick={onSaved}>
+            完成
+          </Button>
+        </Flex>
+      </Flex>
+    );
+  }
+
   return (
-    <Form form={form} layout="vertical" onFinish={submit} disabled={pending} style={{ marginTop: 20 }}>
+    <Form<MoveValues> form={form} layout="vertical" onFinish={(v) => move(v, false)} disabled={pending} style={{ marginTop: 20 }}>
       <Alert
         type="info"
         showIcon
         style={{ marginBottom: 20 }}
-        title="這台車之後還有有效預約時不能換廠區；過去的預約仍然算在原本的廠區。"
+        title="換廠區後原本的車號會清空；過去的預約和操作紀錄仍然是當時的廠區和車號。"
       />
       {targets.length === 0 ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="沒有其他使用中的廠區可以換">
@@ -368,9 +480,14 @@ function MoveForm({
           </Link>
         </Empty>
       ) : (
-        <Form.Item name="siteId" label="換到哪個廠區" rules={[{ required: true, message: "請選擇廠區" }]}>
-          <Select placeholder="選擇廠區" options={siteOptions(targets)} showSearch={{ optionFilterProp: "label" }} />
-        </Form.Item>
+        <>
+          <Form.Item name="siteId" label="換到哪個廠區" rules={[{ required: true, message: "請選擇廠區" }]}>
+            <Select placeholder="選擇廠區" options={siteOptions(targets)} showSearch={{ optionFilterProp: "label" }} />
+          </Form.Item>
+          <Form.Item name="code" label="新廠區的車號" extra="可以先空著，查核完再填；空著時是待查核，不能被預約">
+            <Input maxLength={64} placeholder="例如 B-03" />
+          </Form.Item>
+        </>
       )}
       <Flex justify="flex-end" gap={8}>
         <Button onClick={onCancel}>取消</Button>
@@ -386,10 +503,13 @@ export function LiftsTable({
   lifts,
   sites,
   upcoming,
+  canCorrectSerial,
 }: {
   lifts: Lift[];
   sites: Site[];
   upcoming: Record<number, number>;
+  /** 登入者能不能修正出廠序號（最高管理者和系統管理員） */
+  canCorrectSerial: boolean;
 }) {
   const sitesById = useMemo(() => new Map(sites.map((s) => [s.id, s])), [sites]);
   const siteOrder = useMemo(() => new Map(sites.map((s, i) => [s.id, i])), [sites]);
@@ -427,12 +547,11 @@ export function LiftsTable({
     return c;
   }, [lifts]);
 
-  // 依廠區名稱、再依編號排列；可以篩選廠區和搜尋
+  // 依廠區排列；可以篩選廠區，用廠區、車號、出廠序號、名稱或備註搜尋
   const visible = useMemo(() => {
-    const k = keyword.trim().toLowerCase();
     return lifts
       .filter((l) => siteFilter === "all" || l.siteId === siteFilter)
-      .filter((l) => !k || [labelOf(l, sitesById), l.name, l.note].some((v) => v.toLowerCase().includes(k)))
+      .filter((l) => matchesLiftKeyword(l, sitesById.get(l.siteId)?.name ?? "", keyword))
       .sort((a, b) => (siteOrder.get(a.siteId) ?? 0) - (siteOrder.get(b.siteId) ?? 0));
   }, [lifts, keyword, siteFilter, sitesById, siteOrder]);
 
@@ -455,19 +574,26 @@ export function LiftsTable({
 
   const columns: TableColumnsType<Lift> = [
     {
-      title: "廠區＋編號",
+      title: "廠區＋車號",
       key: "label",
-      width: 220,
+      width: 200,
       ellipsis: true,
       render: (_, lift) => (
         // 點車號進入這台車的詳細頁（基本資料、狀態和操作紀錄時間軸）
         <Link href={`/admin/lifts/${lift.id}`} title="查看這台車的詳細資料與操作紀錄">
           <Typography.Text type="secondary">{sitesById.get(lift.siteId)?.name}</Typography.Text>{" "}
-          <Typography.Text strong style={{ color: "inherit" }}>
-            {lift.code}
+          <Typography.Text strong type={lift.code === null ? "warning" : undefined} style={lift.code === null ? undefined : { color: "inherit" }}>
+            {liftCodeText(lift)}
           </Typography.Text>
         </Link>
       ),
+    },
+    {
+      title: "出廠序號",
+      dataIndex: "serialNumber",
+      width: 180,
+      ellipsis: true,
+      render: (serialNumber: string, lift) => <Link href={`/admin/lifts/${lift.id}`}>{serialNumber}</Link>,
     },
     { title: "名稱或描述", dataIndex: "name", width: 240, ellipsis: true },
     {
@@ -533,7 +659,7 @@ export function LiftsTable({
           <Typography.Title level={3} style={{ margin: 0 }}>
             自走車
           </Typography.Title>
-          <Typography.Text type="secondary">管理所有自走車的廠區、編號、名稱與狀態</Typography.Text>
+          <Typography.Text type="secondary">管理所有自走車的廠區、出廠序號、車號、名稱與狀態</Typography.Text>
         </div>
         {hasActiveSite && (
           <Button type="primary" icon={<PlusOutlined />} onClick={() => openCreate()}>
@@ -581,7 +707,7 @@ export function LiftsTable({
           <Input
             allowClear
             prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
-            placeholder="搜尋廠區、編號、名稱或備註"
+            placeholder="搜尋廠區、車號、出廠序號、名稱或備註"
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
             style={{ maxWidth: 320 }}
@@ -592,7 +718,7 @@ export function LiftsTable({
           columns={columns}
           dataSource={visible}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
-          scroll={{ x: 1000 }}
+          scroll={{ x: 1180 }}
           locale={{
             emptyText: (
               <Empty
@@ -639,6 +765,7 @@ export function LiftsTable({
               key={openCount}
               editing={editing}
               sites={sites}
+              canCorrectSerial={canCorrectSerial}
               onCancel={() => setDialogOpen(false)}
               onSaved={saved}
             />
