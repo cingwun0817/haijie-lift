@@ -7,7 +7,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTransition, type ReactNode } from "react";
 import { formatDateLabel, formatRangeLabel } from "@/lib/taipei-time";
 import type { UserLiftDay, UserPlatformView } from "@/platform/user-view";
-import { liftLabel } from "@/reservation/types";
+import { LIFT_PENDING_CHECK_LABEL, liftLabel } from "@/reservation/types";
 import { BrandMark } from "./brand-mark";
 import { logoutAction } from "./session-actions";
 import { SiteFooter } from "./site-footer";
@@ -41,6 +41,14 @@ function useFilterNavigation() {
 }
 
 function StateTag({ day }: { day: UserLiftDay }) {
+  // 待查核（還沒有車號）的車不能被預約
+  if (day.state === "pending_check") {
+    return (
+      <Tag variant="filled" style={{ marginInlineEnd: 0 }}>
+        {LIFT_PENDING_CHECK_LABEL}
+      </Tag>
+    );
+  }
   if (day.state === "maintenance") {
     return (
       <Tag icon={<ToolOutlined />} color="orange" variant="filled" style={{ marginInlineEnd: 0 }}>

@@ -13,6 +13,7 @@ export async function createLiftAction(input: CreateLiftInput): Promise<LiftActi
   const ctx = await adminContext();
   const result = await app().rules.commands.createLift(ctx, {
     siteId: Number(input?.siteId),
+    serialNumber: asString(input?.serialNumber),
     code: asString(input?.code),
     name: asString(input?.name),
     note: asString(input?.note),
@@ -27,18 +28,52 @@ export async function updateLiftAction(liftId: number, input: UpdateLiftInput): 
   const result = await app().rules.commands.updateLift(ctx, Number(liftId), {
     name: asString(input?.name),
     note: asString(input?.note),
+    // 沒有給車號（undefined）時車號不變
+    ...(input?.code === undefined ? {} : { code: asString(input.code) }),
   });
   if (!result.ok) return result;
   revalidatePath("/admin", "layout");
   return { ok: true };
 }
 
-export async function moveLiftAction(liftId: number, siteId: number): Promise<LiftActionResult> {
+/** 最高管理者修正出廠序號 */
+export async function correctLiftSerialNumberAction(liftId: number, serialNumber: string): Promise<LiftActionResult> {
   const ctx = await adminContext();
-  const result = await app().rules.commands.moveLift(ctx, Number(liftId), Number(siteId));
+  const result = await app().rules.commands.correctLiftSerialNumber(ctx, Number(liftId), asString(serialNumber));
   if (!result.ok) return result;
   revalidatePath("/admin", "layout");
   return { ok: true };
+}
+
+/**
+ * 換廠區的結果：
+ * - needs_confirmation：這台車今天起還有預約，什麼都沒改；affected 是確認後會被取消的預約，給畫面提示。
+ * - moved：已經換廠區；cancelled 是因此被取消的預約（給管理者改派），notifyFailed 是推播失敗的則數。
+ */
+export type MoveLiftActionResult =
+  | { ok: true; status: "needs_confirmation"; affected: CancelledReservationItem[] }
+  | { ok: true; status: "moved"; cancelled: CancelledReservationItem[]; notifyFailed: number }
+  | { ok: false; error: RuleError };
+
+export async function moveLiftAction(
+  liftId: number,
+  input: { siteId: number; code?: string; confirmed?: boolean },
+): Promise<MoveLiftActionResult> {
+  const ctx = await adminContext();
+  const { rules, line } = app();
+  const result = await rules.commands.moveLift(ctx, Number(liftId), {
+    siteId: Number(input?.siteId),
+    code: asString(input?.code),
+    confirmed: input?.confirmed === true,
+  });
+  if (!result.ok) return result;
+  const sites = await rules.queries.listSites();
+  if (result.value.status === "needs_confirmation") {
+    return { ok: true, status: "needs_confirmation", affected: cancelledDaysItems(result.value.affected, { sites }) };
+  }
+  const report = await line.deliverNotifications(result.notifications);
+  revalidatePath("/admin", "layout");
+  return { ok: true, status: "moved", cancelled: cancelledDaysItems(result.value.cancelled, { sites }), notifyFailed: report.failed };
 }
 
 /** 因為設定狀態而被取消的預約：畫面列出來，給管理者改派；被取消的日子從 date 到 endDate */
@@ -62,7 +97,7 @@ export async function setLiftStatusAction(liftId: number, status: LiftStatus): P
   revalidatePath("/admin", "layout");
   return {
     ok: true,
-    cancelled: cancelledDaysItems(result.value.cancelled, { lifts: await rules.queries.listLifts(), sites: await rules.queries.listSites() }),
+    cancelled: cancelledDaysItems(result.value.cancelled, { sites: await rules.queries.listSites() }),
     notifyFailed: report.failed,
   };
 }

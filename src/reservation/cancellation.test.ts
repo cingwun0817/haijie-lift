@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createMemoryStore } from "./memory-store";
 import { createReservationRules, type ReservationRules } from "./rules";
 import type { CommandContext, Lift, Reservation, User } from "./types";
+import { testSerialNumber } from "@/reservation/test-serial";
 
 // 台灣時間 2026-12-13（日）早上 9 點
 const now = new Date("2026-12-13T09:00:00+08:00");
@@ -23,7 +24,7 @@ async function siteId(): Promise<number> {
 }
 
 async function lift(code: string, name = `${code} 名稱`): Promise<Lift> {
-  const result = await rules.commands.createLift(admin, { siteId: await siteId(), code, name, note: "" });
+  const result = await rules.commands.createLift(admin, { siteId: await siteId(), serialNumber: testSerialNumber(), code, name, note: "" });
   if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
   return result.value;
 }
@@ -84,6 +85,7 @@ describe("使用者取消自己的預約", () => {
           endDate: "2026-12-14",
           liftId: a01.id,
           liftCode: "A-01",
+          liftSerialNumber: a01.serialNumber,
           siteId: a01.siteId,
           siteName: "北廠",
           userId: ming.id,
@@ -215,7 +217,7 @@ describe("指定按下取消時的車：預約已被改派就不取消", () => {
       ok: false,
       error: { code: "reservation_reassigned", message: "這筆預約已被管理者改派到別台自走車" },
     });
-    expect((await rules.queries.myReservations(ming.id, now)).map((i) => i.reservation)).toEqual([{ ...r, liftId: a02.id }]);
+    expect((await rules.queries.myReservations(ming.id, now)).map((i) => i.reservation)).toEqual([{ ...r, liftId: a02.id, liftCode: a02.code, liftSerialNumber: a02.serialNumber }]);
     expect((await rules.queries.listAuditLog()).filter((e) => e.action === "reservation.cancelled")).toHaveLength(0);
   });
 

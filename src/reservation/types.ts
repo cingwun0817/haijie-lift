@@ -73,18 +73,35 @@ export type Site = {
   status: SiteStatus;
 };
 
-/** 畫面上一律以「廠區＋編號」稱呼一台自走車，例如「北廠 A-01」 */
-export function liftLabel(siteName: string, code: string): string {
-  return siteName ? `${siteName} ${code}` : code;
+/** 沒有車號的自走車（待查核）在畫面上代替車號顯示的文字 */
+export const LIFT_PENDING_CHECK_LABEL = "待查核";
+
+/** 車號；待查核（沒有車號）時顯示「待查核」 */
+export function liftCodeLabel(code: string | null): string {
+  return code ?? LIFT_PENDING_CHECK_LABEL;
 }
+
+/** 畫面上一律以「廠區＋車號」稱呼一台自走車，例如「北廠 A-01」；沒有車號時是「北廠 待查核」 */
+export function liftLabel(siteName: string, code: string | null): string {
+  const shown = liftCodeLabel(code);
+  return siteName ? `${siteName} ${shown}` : shown;
+}
+
+/** 出廠序號、車號的長度上限（以字元計） */
+export const LIFT_NUMBER_MAX_LENGTH = 64;
 
 /** 自走車 */
 export type Lift = {
   id: number;
   /** 所屬廠區 */
   siteId: number;
-  /** 編號，在同一廠區內唯一；格式不寫死 */
-  code: string;
+  /** 出廠序號：出廠就有的編號，全系統唯一（已除役的車也算）；只有最高管理者能修正 */
+  serialNumber: string;
+  /**
+   * 車號：廠區查核完給的編號，在同一廠區內唯一，格式不寫死；換廠區時清空。
+   * 沒有車號（null）的車就是「待查核」：不能被預約，也不能被改派過去
+   */
+  code: string | null;
   /** 名稱或描述 */
   name: string;
   note: string;
@@ -162,9 +179,16 @@ export type ReservationStatus = "active" | "cancelled";
 export const RESERVATION_MAX_DAYS = 14;
 
 /**
- * 某一天被取消的原因：使用者取消、管理者取消、提早結束、自走車設成維修中、自走車除役、使用者被停用。
+ * 某一天被取消的原因：使用者取消、管理者取消、提早結束、自走車設成維修中、自走車除役、使用者被停用、自走車換廠區。
  */
-export type DayCancelReason = "user_cancelled" | "manager_cancelled" | "ended_early" | "maintenance" | "retired" | "user_disabled";
+export type DayCancelReason =
+  | "user_cancelled"
+  | "manager_cancelled"
+  | "ended_early"
+  | "maintenance"
+  | "retired"
+  | "user_disabled"
+  | "lift_moved";
 
 export const DAY_CANCEL_REASONS: readonly DayCancelReason[] = [
   "user_cancelled",
@@ -173,6 +197,7 @@ export const DAY_CANCEL_REASONS: readonly DayCancelReason[] = [
   "maintenance",
   "retired",
   "user_disabled",
+  "lift_moved",
 ];
 
 export const DAY_CANCEL_REASON_LABEL: Record<DayCancelReason, string> = {
@@ -182,6 +207,7 @@ export const DAY_CANCEL_REASON_LABEL: Record<DayCancelReason, string> = {
   maintenance: "自走車設成維修中",
   retired: "自走車除役",
   user_disabled: "使用者被停用",
+  lift_moved: "自走車換廠區",
 };
 
 /**
@@ -216,6 +242,9 @@ export type Reservation = {
   liftId: number;
   /** 預約當時自走車所在的廠區；之後車子換廠區也不會改變。改派到別的廠區時，改派出去的那段記成新廠區 */
   siteId: number;
+  /** 預約（或改派）當時的車號和出廠序號；之後車子換廠區、換車號也不會改變 */
+  liftCode: string;
+  liftSerialNumber: string;
   userId: number;
   /** 有效（還有任何一天有效）或已取消（每一天都取消了） */
   status: ReservationStatus;
@@ -270,8 +299,8 @@ export const RESERVATION_NOTE_MAX_LENGTH = 200;
 /** 查詢結果裡的預約，附上預約人目前的名字、電話和工種 */
 export type ReservationView = Reservation & { userName: string; userPhone: string | null; userTrade: Trade | null };
 
-/** 某台自走車在某一天的狀態：可預約、已被預約、維修中 */
-export type LiftDayState = "available" | "reserved" | "maintenance";
+/** 某台自走車在某一天的狀態：可預約、已被預約、維修中、待查核（還沒有車號，不能預約） */
+export type LiftDayState = "available" | "reserved" | "maintenance" | "pending_check";
 
 /**
  * 「我的預約」的一筆：預約、預約的自走車、預約當時的廠區，以及現在還能不能由使用者自己取消
@@ -462,13 +491,16 @@ export type AuditFilter = {
 /**
  * 應推播給某位使用者的通知；真正送出由外層負責。
  * - user.activated：帳號被管理者啟用。
- * - reservation.cancelled_by_lift：預約的自走車被設成維修中或已除役，預約因此被取消；
- *   同一位使用者在這台車上被取消的所有日期合成一則（依日期排序）。
+ * - reservation.cancelled_by_lift：預約的自走車被設成維修中、已除役或換廠區，預約因此被取消；
+ *   同一位使用者在這台車上被取消的所有日期合成一則（依日期排序）。lift 是取消前的廠區和車號。
  * - reservation.cancelled_by_manager：管理者在平台上取消了他的預約（整段或其中幾天）；range 是被取消的日子。
  * - reservation.reassigned：管理者在平台上把他的預約（整段或其中幾天）改派到另一台自走車，可以是別的廠區；
  *   range 是被改派的日子，from 是原本的車（原廠區），to 是新的車（新廠區）。
  */
 export type NotifiedLift = Pick<Lift, "id" | "code" | "name"> & { siteName: string };
+
+/** 自走車連帶取消預約的原因：設成維修中、除役、換廠區 */
+export type LiftCancelCause = "maintenance" | "retired" | "moved";
 
 export type Notification =
   | { userId: number; kind: "user.activated" }
@@ -477,9 +509,9 @@ export type Notification =
   | {
       userId: number;
       kind: "reservation.cancelled_by_lift";
-      /** siteName 是車子所在的廠區，訊息裡以「廠區＋編號」稱呼 */
+      /** siteName 是取消前車子所在的廠區，訊息裡以「廠區＋車號」稱呼 */
       lift: NotifiedLift;
-      liftStatus: Exclude<LiftStatus, "available">;
+      cause: LiftCancelCause;
       dates: string[];
     };
 
@@ -491,8 +523,8 @@ export type RuleErrorCode =
   | "site_disabled"
   | "site_has_lifts"
   | "site_full"
-  | "lift_has_reservations"
   | "lift_code_taken"
+  | "lift_serial_taken"
   | "lift_not_found"
   | "user_not_found"
   | "line_user_taken"

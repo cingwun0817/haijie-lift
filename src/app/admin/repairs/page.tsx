@@ -2,6 +2,7 @@ import { requireManager } from "@/auth/session";
 import { formatTaipeiDateTime } from "@/lib/taipei-time";
 import { isRepairStatus } from "@/reservation/types";
 import { app } from "@/server/app";
+import { repairLiftLabel } from "./repair-rows";
 import { RepairsTable, type RepairRow, type StatusFilter } from "./repairs-table";
 
 export const dynamic = "force-dynamic";
@@ -24,11 +25,11 @@ export default async function RepairsPage({
     siteId: site?.id,
   });
   // 只把畫面用得到的欄位傳給瀏覽器
+  const siteById = new Map(sites.map((s) => [s.id, s]));
   const rows: RepairRow[] = repairs.map((r) => ({
     id: r.id,
-    liftCode: r.lift.code,
+    ...repairLiftLabel(r, r.lift, siteById.get(r.lift.siteId)),
     liftName: r.lift.name,
-    siteName: r.site.name,
     reporterName: r.reporterName,
     description: r.description,
     status: r.status,

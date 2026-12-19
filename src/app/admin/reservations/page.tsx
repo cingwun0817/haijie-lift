@@ -1,8 +1,8 @@
 import { requireManager } from "@/auth/session";
 import { isDateString, taipeiDate } from "@/lib/taipei-time";
 import { RESERVATION_LIST_PAGE_SIZE, reservationWindow, type ReservationListQuery } from "@/reservation/rules";
-import { liftLabel } from "@/reservation/types";
 import { app } from "@/server/app";
+import { liftOptionLabel } from "../lifts/lift-rows";
 import { reservationRow } from "./reservation-rows";
 import { ReservationsTable, type ReservationFilterValues } from "./reservations-table";
 
@@ -60,7 +60,7 @@ export default async function ReservationsPage({ searchParams }: { searchParams:
       today={taipeiDate(now)}
       options={{
         users: users.map((u) => ({ value: u.id, label: u.name })),
-        lifts: lifts.map((l) => ({ value: l.id, label: liftLabel(siteName.get(l.siteId) ?? "", l.code), siteId: l.siteId })),
+        lifts: lifts.map((l) => ({ value: l.id, label: liftOptionLabel(l, siteName.get(l.siteId) ?? ""), siteId: l.siteId })),
         sites: sites.map((s) => ({ value: s.id, label: s.name })),
       }}
       // 補登只能選已啟用的使用者和使用中的廠區

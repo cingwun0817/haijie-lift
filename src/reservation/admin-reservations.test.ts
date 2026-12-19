@@ -9,6 +9,7 @@ import {
   type ReservationRules,
 } from "./rules";
 import type { CommandContext, Lift, Reservation, Role, Site, User } from "./types";
+import { testSerialNumber } from "@/reservation/test-serial";
 
 // 台灣時間 2026-12-15（二）上午 10 點
 const now = new Date("2026-12-15T10:00:00+08:00");
@@ -29,7 +30,7 @@ beforeEach(async () => {
 });
 
 async function lift(site: Site, code: string, name = `${code} 號車`): Promise<Lift> {
-  const result = await rules.commands.createLift(systemAdmin, { siteId: site.id, code, name, note: "" });
+  const result = await rules.commands.createLift(systemAdmin, { siteId: site.id, serialNumber: testSerialNumber(), code, name, note: "" });
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
 }
@@ -86,6 +87,7 @@ describe("管理者補登", () => {
         endDate: "2026-11-30",
         liftId: a01.id,
         liftCode: "A-01",
+        liftSerialNumber: a01.serialNumber,
         siteId: north.id,
         siteName: "北廠",
         userId: ming.id,
@@ -287,7 +289,7 @@ describe("管理者改派預約", () => {
 
     expect(result).toEqual({
       ok: true,
-      value: { reassigned: { ...r, liftId: b02.id, siteId: south.id }, split: null },
+      value: { reassigned: { ...r, liftId: b02.id, siteId: south.id, liftCode: "B-02", liftSerialNumber: b02.serialNumber }, split: null },
       notifications: [
         {
           userId: ming.id,
@@ -323,13 +325,14 @@ describe("管理者改派預約", () => {
         endDate: "2026-12-16",
         liftId: b02.id,
         liftCode: "B-02",
+        liftSerialNumber: b02.serialNumber,
         siteId: south.id,
         siteName: "南廠",
         userId: ming.id,
         userName: "王小明",
         days: { from: "2026-12-16", to: "2026-12-16" },
-        before: { liftId: a01.id, liftCode: "A-01", siteId: north.id, siteName: "北廠" },
-        after: { liftId: b02.id, liftCode: "B-02", siteId: south.id, siteName: "南廠" },
+        before: { liftId: a01.id, liftCode: "A-01", liftSerialNumber: a01.serialNumber, siteId: north.id, siteName: "北廠" },
+        after: { liftId: b02.id, liftCode: "B-02", liftSerialNumber: b02.serialNumber, siteId: south.id, siteName: "南廠" },
       },
     });
     // 依原本和新的自走車、廠區都查得到這筆改派
@@ -779,7 +782,7 @@ describe("預約管理頁", () => {
     const a01 = await lift(north, "A-01");
     for (let i = 0; i <= RESERVATION_LIST_PAGE_SIZE; i++) {
       const date = new Date(Date.UTC(2026, 0, 1) + i * 86_400_000).toISOString().slice(0, 10);
-      await store.reservations.insert({ startDate: date, endDate: date, liftId: a01.id, siteId: north.id, userId: ming.id, createdAt: now, createdBy: systemAdmin.actor });
+      await store.reservations.insert({ startDate: date, endDate: date, liftId: a01.id, siteId: north.id, liftCode: "A-01", liftSerialNumber: a01.serialNumber, userId: ming.id, createdAt: now, createdBy: systemAdmin.actor });
     }
 
     const { rows, truncated } = await rules.queries.reservationList();

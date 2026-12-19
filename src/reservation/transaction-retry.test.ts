@@ -4,6 +4,7 @@ import { createReservationRules, type ReservationRules } from "./rules";
 import type { Store } from "./store";
 import { withTransactionRetry } from "./transaction-retry";
 import type { CommandContext, Lift, User } from "./types";
+import { testSerialNumber } from "@/reservation/test-serial";
 
 // 台灣時間 2026-12-13（日）早上 9 點
 const now = new Date("2026-12-13T09:00:00+08:00");
@@ -50,7 +51,7 @@ beforeEach(() => {
 async function setup() {
   const site = await rules.commands.createSite(admin, { name: "北廠" });
   if (!site.ok) throw new Error("setup failed");
-  const lift = await rules.commands.createLift(admin, { siteId: site.value.id, code: "A-01", name: "一號車", note: "" });
+  const lift = await rules.commands.createLift(admin, { siteId: site.value.id, serialNumber: testSerialNumber(), code: "A-01", name: "一號車", note: "" });
   if (!lift.ok) throw new Error("setup failed");
   const users: User[] = [];
   for (const name of ["王小明", "李小華"]) {
@@ -137,7 +138,15 @@ describe("交易外讀到的預約在交易開始前剛被改派：以改派後�
       ...inner,
       async transaction(fn) {
         const next = pending.shift();
-        if (next) await inner.reservations.reassign(next.id, { liftId: next.liftId, siteId: next.siteId });
+        if (next) {
+          const lift = await inner.lifts.findById(next.liftId);
+          await inner.reservations.reassign(next.id, {
+            liftId: next.liftId,
+            siteId: next.siteId,
+            liftCode: lift?.code ?? "",
+            liftSerialNumber: lift?.serialNumber ?? "",
+          });
+        }
         return inner.transaction(fn);
       },
     };
@@ -153,7 +162,7 @@ describe("交易外讀到的預約在交易開始前剛被改派：以改派後�
 
   it("管理者取消：取消改派後的預約，操作紀錄和推播寫的是改派後的車", async () => {
     const { reservations } = await setup();
-    const b = await rules.commands.createLift(admin, { siteId: (await rules.queries.listSites())[0].id, code: "B-01", name: "二號車", note: "" });
+    const b = await rules.commands.createLift(admin, { siteId: (await rules.queries.listSites())[0].id, serialNumber: testSerialNumber(), code: "B-01", name: "二號車", note: "" });
     if (!b.ok) throw new Error("setup failed");
     raced.pending.push({ id: reservations[0].id, liftId: b.value.id, siteId: b.value.siteId });
 
@@ -168,7 +177,7 @@ describe("交易外讀到的預約在交易開始前剛被改派：以改派後�
 
   it("停用使用者：改派後的預約也一併取消", async () => {
     const { users, reservations } = await setup();
-    const b = await rules.commands.createLift(admin, { siteId: (await rules.queries.listSites())[0].id, code: "B-01", name: "二號車", note: "" });
+    const b = await rules.commands.createLift(admin, { siteId: (await rules.queries.listSites())[0].id, serialNumber: testSerialNumber(), code: "B-01", name: "二號車", note: "" });
     if (!b.ok) throw new Error("setup failed");
     raced.pending.push({ id: reservations[0].id, liftId: b.value.id, siteId: b.value.siteId });
 
@@ -201,7 +210,7 @@ describe("交易外讀到的資料在交易開始前剛被別人改掉：以鎖�
     rules = createReservationRules(
       raceBeforeNextTransaction(inner, async (s) => {
         const u = await s.users.insert({ lineUserId: "U-race", name: "插隊", status: "active", role: "user", note: "", createdAt: now });
-        await s.reservations.insert({ startDate: "2026-12-21", endDate: "2026-12-21", liftId: lift.id, siteId: lift.siteId, userId: u.id, createdAt: now, createdBy: { type: "user", userId: u.id } });
+        await s.reservations.insert({ startDate: "2026-12-21", endDate: "2026-12-21", liftId: lift.id, siteId: lift.siteId, liftCode: lift.code ?? "", liftSerialNumber: lift.serialNumber, userId: u.id, createdAt: now, createdBy: { type: "user", userId: u.id } });
       }),
     );
 
@@ -240,7 +249,7 @@ describe("交易外讀到的資料在交易開始前剛被別人改掉：以鎖�
     rules = createReservationRules(inner);
     const { reservations } = await setup();
     const sites = await rules.queries.listSites();
-    const b = await rules.commands.createLift(admin, { siteId: sites[0].id, code: "B-01", name: "二號車", note: "" });
+    const b = await rules.commands.createLift(admin, { siteId: sites[0].id, serialNumber: testSerialNumber(), code: "B-01", name: "二號車", note: "" });
     const south = await rules.commands.createSite(admin, { name: "南廠" });
     if (!b.ok || !south.ok) throw new Error("setup failed");
     rules = createReservationRules(raceBeforeNextTransaction(inner, (s) => moveDirectly(s, b.value.id, south.value.id)));

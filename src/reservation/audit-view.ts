@@ -1,5 +1,6 @@
 // 操作紀錄的顯示：把一筆紀錄轉成「誰、以什麼角色、透過哪個管道、對什麼、做了什麼」的文字。純函式，不讀資料庫。
 // 使用者、自走車、廠區一律顯示目前的名字（改名之後，舊紀錄顯示新名字）；找不到時才用紀錄當時的摘要。
+// 車號和出廠序號用紀錄當時的（之後換廠區、換車號都不影響過去的紀錄）；舊紀錄沒有記下時才用這台車現在的。
 
 import {
   ACTOR_ROLE_LABEL,
@@ -9,6 +10,7 @@ import {
   isAuditAction,
   isChannel,
   isTrade,
+  liftCodeLabel,
   liftLabel,
   ROLES,
   TRADE_LABEL,
@@ -22,7 +24,7 @@ import {
 /** 顯示操作紀錄時用到的目前資料 */
 export type AuditLookups = {
   users: Map<number, Pick<User, "name">>;
-  lifts: Map<number, Pick<Lift, "code" | "name" | "siteId">>;
+  lifts: Map<number, Pick<Lift, "code" | "serialNumber" | "name" | "siteId">>;
   sites: Map<number, Pick<Site, "name">>;
 };
 
@@ -43,11 +45,12 @@ export type AuditEntryView = {
   detail: string;
   /**
    * 下載 CSV 的分欄，沒有時是空字串：
-   * 廠區（自走車和廠區用目前的廠區，預約和報修用當時的廠區）、自走車編號與名稱（目前的）、
+   * 廠區（當時的廠區，顯示目前的名字）、車號（當時的；待查核時空著）、出廠序號（當時的）、自走車名稱（目前的）、
    * 預約日期範圍（跟預約有關的紀錄才有，例如 2026-12-20 – 2026-12-25；只有一天時只寫那一天）、對象使用者（被預約、被改派、被停用等的人，目前的名字）。
    */
   siteName: string;
   liftCode: string;
+  liftSerialNumber: string;
   liftName: string;
   reservationDate: string;
   subjectName: string;
@@ -62,9 +65,11 @@ const CANCEL_REASON_LABEL: Record<string, string> = {
   "lift.maintenance_started": "自走車設成維修中",
   "lift.retired": "自走車除役",
   "user.disabled": "使用者被停用",
+  "lift.moved": "自走車換廠區",
 };
 
 const FIELD_LABEL: Record<string, string> = { name: "名稱", note: "備註", phone: "電話", trade: "工種" };
+const LIFT_FIELD_LABEL: Record<string, string> = { serialNumber: "出廠序號", code: "車號", name: "名稱", note: "備註" };
 const USER_FIELD_LABEL: Record<string, string> = { ...FIELD_LABEL, name: "名字" };
 const { phone: _phone, ...USER_FIELD_LABEL_WITHOUT_PHONE } = USER_FIELD_LABEL;
 
@@ -82,6 +87,7 @@ function str(value: unknown): string {
 
 function fieldValue(key: string, value: unknown): string {
   if (key === "trade") return isTrade(value) ? TRADE_LABEL[value] : "（未填）";
+  if (key === "code") return liftCodeLabel(typeof value === "string" ? value : null);
   const text = typeof value === "string" ? value : value == null ? "" : String(value);
   return text === "" ? "（空白）" : text;
 }
@@ -155,14 +161,21 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
     (id !== null ? lookups.users.get(id)?.name : undefined) ?? (fallback || (id !== null ? `使用者 #${id}` : ""));
   const siteName = (id: number | null, fallback = "") =>
     (id !== null ? lookups.sites.get(id)?.name : undefined) ?? fallback;
-  const liftCode = (id: number | null, fallback = "") =>
-    (id !== null ? lookups.lifts.get(id)?.code : undefined) ?? fallback;
+  const currentLift = (id: number | null) => (id !== null ? lookups.lifts.get(id) : undefined);
+  /** 紀錄當時的車號：摘要裡有這個欄位（null 是待查核）就用它，舊紀錄沒有時用這台車現在的 */
+  const codeAtTheTime = (side: Record<string, unknown>, key: string, liftId: number | null): string | null => {
+    if (key in side) return typeof side[key] === "string" ? (side[key] as string) : null;
+    return currentLift(liftId)?.code ?? null;
+  };
+  const serialAtTheTime = (value: unknown, liftId: number | null): string =>
+    typeof value === "string" && value ? value : (currentLift(liftId)?.serialNumber ?? "");
 
   const actorName = entry.actor.type === "admin" ? ACTOR_ROLE_LABEL.system_admin : userName(entry.actor.userId);
 
   let targetLabel: string;
   let site = "";
-  let code = "";
+  let code: string | null = null;
+  let serial = "";
   let liftName = "";
   let reservationDate = "";
   let subjectName = "";
@@ -174,8 +187,12 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
       break;
     case "lift": {
       const lift = lookups.lifts.get(id);
-      site = lift ? siteName(lift.siteId) : siteName(num(s.siteId), str(s.siteName));
-      code = lift?.code ?? str(s.code);
+      // 換廠區記的是換過去的廠區和車號；其他動作記在摘要的最上層
+      const side = entry.action === "lift.moved" && "after" in s ? record(s.after) : s;
+      const recordedSite = num(side.siteId);
+      site = recordedSite !== null ? siteName(recordedSite, str(side.siteName)) : lift ? siteName(lift.siteId) : "";
+      code = codeAtTheTime(side, "code", id);
+      serial = serialAtTheTime(s.serialNumber, id);
       liftName = lift?.name ?? str(s.name);
       targetLabel = `自走車 ${liftLabel(site, code)}`;
       break;
@@ -189,8 +206,9 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
       // 預約和報修記的是當時的廠區
       const liftId = num(s.liftId);
       site = siteName(num(s.siteId), str(s.siteName));
-      code = liftCode(liftId, str(s.liftCode));
-      liftName = (liftId !== null ? lookups.lifts.get(liftId)?.name : undefined) ?? "";
+      code = codeAtTheTime(s, "liftCode", liftId);
+      serial = serialAtTheTime(s.liftSerialNumber, liftId);
+      liftName = currentLift(liftId)?.name ?? "";
       const label = liftLabel(site, code);
       if (entry.target.type === "reservation") {
         reservationDate = rangeText(s.startDate, s.endDate) || str(s.date);
@@ -215,7 +233,7 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
       detail = [`名稱：${fieldValue("name", s.name)}`, str(s.note) ? `備註：${str(s.note)}` : ""].filter(Boolean).join("；");
       break;
     case "lift.updated":
-      detail = diff(s, FIELD_LABEL);
+      detail = diff(s, LIFT_FIELD_LABEL);
       break;
     case "lift.maintenance_started":
     case "lift.retired":
@@ -224,7 +242,14 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
     case "lift.moved": {
       const before = record(s.before);
       const after = record(s.after);
-      detail = `廠區：${siteName(num(before.siteId), str(before.siteName))} → ${siteName(num(after.siteId), str(after.siteName))}`;
+      detail = [
+        `廠區：${siteName(num(before.siteId), str(before.siteName))} → ${siteName(num(after.siteId), str(after.siteName))}`,
+        // 這次以前的換廠區不會換車號，沒有記下前後的車號
+        "code" in before || "code" in after ? `車號：${fieldValue("code", before.code)} → ${fieldValue("code", after.code)}` : "",
+        cancelledCount(s),
+      ]
+        .filter(Boolean)
+        .join("；");
       break;
     }
     case "user.registered":
@@ -260,7 +285,7 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
       break;
     case "reservation.reassigned": {
       const lift = (side: Record<string, unknown>) =>
-        liftLabel(siteName(num(side.siteId), str(side.siteName)), liftCode(num(side.liftId), str(side.liftCode)));
+        liftLabel(siteName(num(side.siteId), str(side.siteName)), codeAtTheTime(side, "liftCode", num(side.liftId)));
       const days = partialDays(s);
       detail = [`${days ? `改派 ${days}：` : "自走車："}${lift(record(s.before))} → ${lift(record(s.after))}`, splitText(s)]
         .filter(Boolean)
@@ -296,7 +321,8 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
     targetLabel,
     detail,
     siteName: site,
-    liftCode: code,
+    liftCode: code ?? "",
+    liftSerialNumber: serial,
     liftName,
     reservationDate,
     subjectName,

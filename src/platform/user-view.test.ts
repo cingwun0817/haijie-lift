@@ -4,6 +4,7 @@ import { createMemoryStore } from "@/reservation/memory-store";
 import { createReservationRules, type ReservationRules } from "@/reservation/rules";
 import type { CommandContext, Lift, Site, User } from "@/reservation/types";
 import { loadUserPlatform, userViewDate } from "./user-view";
+import { testSerialNumber } from "@/reservation/test-serial";
 
 // 台灣時間 2026-12-13（日）早上 9 點
 const earlier = new Date("2026-12-10T09:00:00+08:00");
@@ -24,7 +25,7 @@ async function site(name: string): Promise<Site> {
 }
 
 async function lift(s: Site, code: string): Promise<Lift> {
-  const result = await rules.commands.createLift(admin, { siteId: s.id, code, name: `${code} 號車`, note: "" });
+  const result = await rules.commands.createLift(admin, { siteId: s.id, serialNumber: testSerialNumber(), code, name: `${code} 號車`, note: "" });
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
 }
@@ -96,6 +97,21 @@ describe("使用者的唯讀平台", () => {
     expect(view.days).toEqual([
       { liftId: a01.id, code: "A-01", name: "A-01 號車", siteName: "北廠", state: "reserved", holderName: "李小華", mine: false, reported: false },
       { liftId: a02.id, code: "A-02", name: "A-02 號車", siteName: "北廠", state: "maintenance", holderName: null, mine: false, reported: false },
+    ]);
+  });
+
+  it("待查核（還沒有車號）的車標示待查核，不會被當成可預約", async () => {
+    const north = await site("北廠");
+    const a01 = await lift(north, "A-01");
+    const created = await rules.commands.createLift(admin, { siteId: north.id, serialNumber: testSerialNumber(), name: "新車", note: "" });
+    if (!created.ok) throw new Error(created.error.message);
+    const ming = await user("王小明");
+
+    const view = await loadUserPlatform(rules, await viewerOf(ming), { date: "2026-12-15" }, now);
+
+    expect(view.days.map((d) => ({ liftId: d.liftId, code: d.code, state: d.state }))).toEqual([
+      { liftId: a01.id, code: "A-01", state: "available" },
+      { liftId: created.value.id, code: null, state: "pending_check" },
     ]);
   });
 

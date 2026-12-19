@@ -4,6 +4,7 @@ import { createReservationRules, type ReservationRules } from "@/reservation/rul
 import { createLineAdapter } from "./adapter";
 import { createRecordingLineClient } from "./client";
 import { createLineSimulator, type LineSimulator } from "./simulator";
+import { testSerialNumber } from "@/reservation/test-serial";
 
 const now = new Date("2026-12-13T09:00:00+08:00");
 let rules: ReservationRules;
@@ -95,7 +96,7 @@ describe("LINE 模擬器", () => {
     await rules.commands.activateUser(admin, user!.id);
     const site = await rules.commands.createSite(admin, { name: "北廠" });
     if (!site.ok) throw new Error("setup failed");
-    await rules.commands.createLift(admin, { siteId: site.value.id, code: "A-01", name: "一號車", note: "" });
+    await rules.commands.createLift(admin, { siteId: site.value.id, serialNumber: testSerialNumber(), code: "A-01", name: "一號車", note: "" });
 
     await sim.tapMenu(lineUserId, "reserve");
     // 對話記錄保留訊息原文，模擬器依此畫出快速回覆

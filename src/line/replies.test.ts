@@ -21,6 +21,7 @@ const site = (name = "北廠", id = 1): Site => ({ id, name, status: "active" })
 const lift = (id: number, code: string, name = `${id} 號車`, siteId = 1): Lift => ({
   id,
   siteId,
+  serialNumber: `SN-${id}`,
   code,
   name,
   note: "",
@@ -34,6 +35,8 @@ function reservation(id: number, liftId: number, userId: number, userName: strin
     endDate: date,
     liftId,
     siteId: 1,
+    liftCode: `L${liftId}`,
+    liftSerialNumber: `SN-${liftId}`,
     userId,
     status: "active",
     activeRange: { from: date, to: date },

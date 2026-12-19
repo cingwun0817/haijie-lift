@@ -18,7 +18,8 @@ export type ReservationActionResult =
   | { ok: false; error: RuleError };
 
 /** 補登、改派時可以選的自走車：那段日期整段可以預約的車 */
-export type AvailableLiftOption = { id: number; code: string; name: string; siteId: number; siteName: string };
+/** 可以改派過去的車；待查核的車不會出現，所以都有車號，code 型別仍跟著自走車可為 null */
+export type AvailableLiftOption = { id: number; code: string | null; serialNumber: string; name: string; siteId: number; siteName: string };
 
 /** 管理者指定的日子；沒有給或格式不對時是整段（交給規則模組檢查） */
 function daysParam(input: unknown): DateRange | undefined {
@@ -98,5 +99,5 @@ export async function availableLiftsAction(date: string, endDate?: string): Prom
   const to = asString(endDate ?? date);
   if (!isDateString(from) || !isDateString(to)) return [];
   const lifts = await app().rules.queries.availableLiftsForRange({ from, to });
-  return lifts.map(({ lift, site }) => ({ id: lift.id, code: lift.code, name: lift.name, siteId: site.id, siteName: site.name }));
+  return lifts.map(({ lift, site }) => ({ id: lift.id, code: lift.code, serialNumber: lift.serialNumber, name: lift.name, siteId: site.id, siteName: site.name }));
 }

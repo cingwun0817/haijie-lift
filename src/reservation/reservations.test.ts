@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createMemoryStore } from "./memory-store";
 import { createReservationRules, type ReservationRules } from "./rules";
 import type { CommandContext, Lift, User } from "./types";
+import { testSerialNumber } from "@/reservation/test-serial";
 
 // 台灣時間 2026-12-13（日）早上 9 點
 const now = new Date("2026-12-13T09:00:00+08:00");
@@ -23,7 +24,7 @@ async function siteId(): Promise<number> {
 }
 
 async function lift(code: string, name = `${code} 號車`): Promise<Lift> {
-  const result = await rules.commands.createLift(admin, { siteId: await siteId(), code, name, note: "" });
+  const result = await rules.commands.createLift(admin, { siteId: await siteId(), serialNumber: testSerialNumber(), code, name, note: "" });
   if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
   return result.value;
 }
@@ -71,6 +72,7 @@ describe("使用者預約", () => {
           endDate: "2026-12-14",
           liftId: a01.id,
           liftCode: "A-01",
+          liftSerialNumber: a01.serialNumber,
           siteId: a01.siteId,
           siteName: "北廠",
           userId: ming.id,
@@ -631,7 +633,7 @@ describe("某段日期整段都可以預約的車（選車卡片）", () => {
     const a01 = await lift("A-01");
     const south = await rules.commands.createSite(admin, { name: "南廠" });
     if (!south.ok) throw new Error("setup failed");
-    await rules.commands.createLift(admin, { siteId: south.value.id, code: "S-01", name: "南廠一號", note: "" });
+    await rules.commands.createLift(admin, { siteId: south.value.id, serialNumber: testSerialNumber(), code: "S-01", name: "南廠一號", note: "" });
 
     expect((await rules.queries.availableLiftsForRange({ from: "2026-12-15", to: "2026-12-16" }, { siteId: a01.siteId })).map((l) => l.lift.code)).toEqual(["A-01"]);
     expect(await rules.queries.availableLiftsForRange({ from: "2026-12-16", to: "2026-12-15" })).toEqual([]);

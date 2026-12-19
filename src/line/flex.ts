@@ -73,8 +73,8 @@ export const FULL_WIDTH_BUTTON_LABEL_MAX = 15;
  * 列表裡和列表按鈕的 displayText 用的「廠區＋編號」；太長時從中間截斷，
  * 保留開頭和結尾（例如 JLG-1930ES-A-001 → JLG-193…S-A-001），前段相同的編號仍能區分。
  */
-export function listLiftLabel(siteName: string, code: string): string {
-  return liftLabel(truncateMiddle(siteName, LIST_TEXT_MAX.site), truncateMiddle(code, LIST_TEXT_MAX.code));
+export function listLiftLabel(siteName: string, code: string | null): string {
+  return liftLabel(truncateMiddle(siteName, LIST_TEXT_MAX.site), code === null ? null : truncateMiddle(code, LIST_TEXT_MAX.code));
 }
 
 /** 超過上限時從中間截斷：保留開頭和結尾，中間換成「…」；以字（code point）計算，結果剛好 max 個字 */

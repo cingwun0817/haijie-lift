@@ -287,6 +287,34 @@ export const migrations: { id: string; statements: string[] }[] = [
         ADD CONSTRAINT fk_reservations_split_from FOREIGN KEY IF NOT EXISTS (split_from_id) REFERENCES reservations (id)`,
     ],
   },
+  {
+    id: "0013_lift_serial_number",
+    // 自走車有兩個編號（owner 2026-12-17 核准）：出廠序號（全系統唯一，已除役的車也算）和車號（原本的 code，
+    // 改成可以空著＝待查核，同一廠區內唯一；唯一索引允許多個 NULL，所以兩台待查核的車不衝突）。
+    // 既有的車先填暫用的出廠序號 TEMP-<id>，管理者之後再改；預約記下當時的車號和出廠序號，既有預約補上現在的值。
+    // 換廠區會取消今天起的日子，取消原因多一個 lift_moved（只在 ENUM 最後加一個值）。
+    // 每一步都寫成可以重跑：中途失敗（DDL 無法撤回）時，重新啟動會從頭再套用一次。
+    statements: [
+      `ALTER TABLE lifts
+        ADD COLUMN IF NOT EXISTS serial_number VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL AFTER site_id`,
+      `UPDATE lifts SET serial_number = CONCAT('TEMP-', id) WHERE serial_number IS NULL`,
+      `ALTER TABLE lifts
+        MODIFY COLUMN serial_number VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+        MODIFY COLUMN code VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
+        ADD UNIQUE KEY IF NOT EXISTS uq_lifts_serial_number (serial_number)`,
+      `ALTER TABLE reservations
+        ADD COLUMN IF NOT EXISTS lift_code VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL AFTER site_id,
+        ADD COLUMN IF NOT EXISTS lift_serial_number VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL AFTER lift_code`,
+      `UPDATE reservations r JOIN lifts l ON l.id = r.lift_id
+        SET r.lift_code = l.code, r.lift_serial_number = l.serial_number
+        WHERE r.lift_serial_number IS NULL`,
+      `ALTER TABLE reservations
+        MODIFY COLUMN lift_code VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+        MODIFY COLUMN lift_serial_number VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL`,
+      `ALTER TABLE reservation_days
+        MODIFY cancel_reason ENUM('user_cancelled', 'manager_cancelled', 'ended_early', 'maintenance', 'retired', 'user_disabled', 'lift_moved') NULL`,
+    ],
+  },
 ];
 
 /**

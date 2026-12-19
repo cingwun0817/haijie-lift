@@ -1,7 +1,7 @@
 // 預約管理頁和車況表的畫面資料：把規則模組的結果轉成瀏覽器用得到的欄位。純函式，不讀資料庫。
 
 import { formatDatesLabel } from "@/lib/taipei-time";
-import { liftLabel, type DateRange, type Lift, type ReservationListItem, type RuleError, type Site } from "@/reservation/types";
+import { liftLabel, type DateRange, type Reservation, type ReservationListItem, type RuleError, type Site } from "@/reservation/types";
 
 /** 列表上的狀態：有效、提早結束（使用者提早結束過，還有有效的日子）、已取消（每一天都取消了） */
 export type ReservationRowStatus = "active" | "ended_early" | "cancelled";
@@ -24,8 +24,11 @@ export type ReservationRow = {
   activeTo: string | null;
   activeDays: number;
   liftId: number;
-  /** 「預約當時的廠區＋編號」 */
+  /** 「預約當時的廠區＋車號」 */
   liftLabel: string;
+  /** 預約記下的車號和出廠序號 */
+  liftCode: string;
+  liftSerialNumber: string;
   liftName: string;
   siteId: number;
   userId: number;
@@ -50,7 +53,10 @@ export function reservationRow(item: ReservationListItem): ReservationRow {
     activeTo: r.activeRange?.to ?? null,
     activeDays: r.activeDays,
     liftId: item.lift.id,
-    liftLabel: liftLabel(item.site.name, item.lift.code),
+    // 車號是預約記下的，之後這台車換廠區、換車號都不影響
+    liftLabel: liftLabel(item.site.name, r.liftCode),
+    liftCode: r.liftCode,
+    liftSerialNumber: r.liftSerialNumber,
     liftName: item.lift.name,
     siteId: item.site.id,
     userId: r.userId,
@@ -93,7 +99,7 @@ export function reserveErrorView(error: RuleError): { field: ReserveErrorField; 
   return { field, message: error.message, blockedDates };
 }
 
-/** 因為自走車維修中、除役或使用者停用而被取消的一筆預約：被取消的日子從 date 到 endDate；liftLabel 是預約當時的廠區＋車號 */
+/** 因為自走車維修中、除役、換廠區或使用者停用而被取消的一筆預約：被取消的日子從 date 到 endDate；liftLabel 是預約當時的廠區＋車號 */
 export type CancelledReservationItem = { id: number; date: string; endDate: string; userName: string; liftLabel: string };
 
 /**
@@ -101,16 +107,15 @@ export type CancelledReservationItem = { id: number; date: string; endDate: stri
  * lookups.userName 是預約上沒有名字時用的名字（停用使用者時就是被停用的人）。
  */
 export function cancelledDaysItems(
-  cancelled: readonly { reservation: { id: number; liftId: number; siteId: number; userName?: string }; days: DateRange }[],
-  lookups: { lifts: readonly Pick<Lift, "id" | "code">[]; sites: readonly Pick<Site, "id" | "name">[]; userName?: string },
+  cancelled: readonly { reservation: Pick<Reservation, "id" | "siteId" | "liftCode"> & { userName?: string }; days: DateRange }[],
+  lookups: { sites: readonly Pick<Site, "id" | "name">[]; userName?: string },
 ): CancelledReservationItem[] {
-  const codes = new Map(lookups.lifts.map((l) => [l.id, l.code]));
   const siteNames = new Map(lookups.sites.map((s) => [s.id, s.name]));
   return cancelled.map(({ reservation: r, days }) => ({
     id: r.id,
     date: days.from,
     endDate: days.to,
     userName: r.userName ?? lookups.userName ?? "",
-    liftLabel: liftLabel(siteNames.get(r.siteId) ?? "", codes.get(r.liftId) ?? ""),
+    liftLabel: liftLabel(siteNames.get(r.siteId) ?? "", r.liftCode),
   }));
 }

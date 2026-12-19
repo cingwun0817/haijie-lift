@@ -84,9 +84,9 @@ describe("migration 0008_sites", () => {
     const south = await store.sites.insert({ name: "南廠", status: "active" });
     const [defaultSite] = (await store.sites.list()).filter((s) => s.name === "預設廠區");
 
-    await store.lifts.insert({ siteId: south.id, code: "A-01", name: "南廠一號", note: "", status: "available" });
+    await store.lifts.insert({ siteId: south.id, serialNumber: "SN-S1", code: "A-01", name: "南廠一號", note: "", status: "available" });
     await expect(
-      store.lifts.insert({ siteId: defaultSite.id, code: "A-01", name: "重複", note: "", status: "available" }),
+      store.lifts.insert({ siteId: defaultSite.id, serialNumber: "SN-D1", code: "A-01", name: "重複", note: "", status: "available" }),
     ).rejects.toMatchObject({ field: "code" });
   });
 
@@ -168,6 +168,8 @@ describe("migration 0010_reservation_note", () => {
       endDate: "2026-12-15",
       liftId: 1,
       siteId: 1,
+      liftCode: "A-01",
+      liftSerialNumber: "TEMP-1",
       userId: 1,
       createdAt: new Date("2026-12-13T01:00:00.000Z"),
       createdBy: { type: "user", userId: 1 },
@@ -319,7 +321,13 @@ describe("migration 0012_reservation_days", () => {
     await seedSingleDayReservations();
     await migrate(db.pool);
     const store = createMariaDbStore(db.pool);
-    const base = { siteId: 1, createdAt: new Date("2026-12-13T01:00:00.000Z"), createdBy: { type: "user" as const, userId: 2 } };
+    const base = {
+      siteId: 1,
+      liftCode: "A-01",
+      liftSerialNumber: "TEMP-1",
+      createdAt: new Date("2026-12-13T01:00:00.000Z"),
+      createdBy: { type: "user" as const, userId: 2 },
+    };
 
     await expect(store.reservations.insert({ ...base, startDate: "2026-12-13", endDate: "2026-12-14", liftId: 1, userId: 2 })).rejects.toMatchObject({
       field: "liftDate",
@@ -350,5 +358,91 @@ describe("migration 0012_reservation_days", () => {
       [14, "2026-12-16", "cancelled"],
     ]);
     expect(await store.reservations.listActiveDays({ from: "2026-12-01", to: "2026-12-31" })).toHaveLength(1);
+  });
+});
+
+describe("migration 0013_lift_serial_number", () => {
+  beforeEach(async () => {
+    await migrateUntil("0012_reservation_days");
+  });
+
+  afterAll(async () => {
+    await migrate(db.pool);
+    await db.reset();
+  });
+
+  /** 0012 時的資料：兩個廠區、三台車（一台已除役）、一位使用者、兩筆預約 */
+  async function seedBeforeSerialNumbers() {
+    await db.pool.query(`INSERT INTO sites (id, name) VALUES (1, '北廠'), (2, '南廠')`);
+    await db.pool.query(
+      `INSERT INTO lifts (id, site_id, code, name, note, status) VALUES
+       (1, 1, 'A-01', '一號車', '', 'available'), (2, 2, 'A-01', '南廠一號', '', 'available'), (3, 1, 'B-01', '舊車', '', 'retired')`,
+    );
+    await db.pool.query(
+      `INSERT INTO users (id, line_user_id, name, status, note, created_at) VALUES (1, 'U1', '王小明', 'active', '', NOW(3))`,
+    );
+    await db.pool.query(
+      `INSERT INTO reservations (id, start_date, end_date, lift_id, site_id, user_id, created_at, created_by_type, created_by_id, note)
+       VALUES (11, '2026-12-14', '2026-12-15', 1, 1, 1, NOW(3), 'user', 1, ''), (12, '2026-12-01', '2026-12-01', 3, 1, 1, NOW(3), 'user', 1, '')`,
+    );
+    await db.pool.query(
+      `INSERT INTO reservation_days (reservation_id, date, lift_id, site_id, user_id, status) VALUES
+       (11, '2026-12-14', 1, 1, 1, 'active'), (11, '2026-12-15', 1, 1, 1, 'active'), (12, '2026-12-01', 3, 1, 1, 'active')`,
+    );
+  }
+
+  it("現有的車原本的編號變成車號，出廠序號是 TEMP-<id>；既有預約記下當時的車號和出廠序號", async () => {
+    await seedBeforeSerialNumbers();
+
+    await migrate(db.pool);
+
+    const store = createMariaDbStore(db.pool);
+    expect((await store.lifts.list()).map((l) => [l.id, l.siteId, l.code, l.serialNumber])).toEqual([
+      [1, 1, "A-01", "TEMP-1"],
+      [2, 2, "A-01", "TEMP-2"],
+      [3, 1, "B-01", "TEMP-3"],
+    ]);
+    expect((await store.reservations.list()).map((r) => [r.id, r.liftCode, r.liftSerialNumber])).toEqual([
+      [12, "B-01", "TEMP-3"],
+      [11, "A-01", "TEMP-1"],
+    ]);
+  });
+
+  it("升級後車號可以空著；出廠序號全系統唯一（已除役的車也算）", async () => {
+    await seedBeforeSerialNumbers();
+    await migrate(db.pool);
+    const store = createMariaDbStore(db.pool);
+
+    const a = await store.lifts.insert({ siteId: 1, serialNumber: "SN-100", code: null, name: "新車", note: "", status: "available" });
+    const b = await store.lifts.insert({ siteId: 1, serialNumber: "SN-101", code: null, name: "新車二", note: "", status: "available" });
+    expect([a.code, b.code]).toEqual([null, null]);
+    await expect(
+      store.lifts.insert({ siteId: 2, serialNumber: "TEMP-3", code: "C-01", name: "重複", note: "", status: "available" }),
+    ).rejects.toMatchObject({ field: "serialNumber" });
+  });
+
+  it("升級後，換廠區取消的日子可以記下原因", async () => {
+    await seedBeforeSerialNumbers();
+    await migrate(db.pool);
+    const store = createMariaDbStore(db.pool);
+
+    const done = await store.reservations.cancelDays(11, { from: "2026-12-15", to: "2026-12-15" }, {
+      at: new Date("2026-12-14T01:00:00.000Z"),
+      by: { type: "admin", adminId: 1 },
+      reason: "lift_moved",
+    });
+    expect(done.map((d) => [d.date, d.cancelReason])).toEqual([["2026-12-15", "lift_moved"]]);
+  });
+
+  it("中途失敗後重新套用，可以從頭再跑一次", async () => {
+    await seedBeforeSerialNumbers();
+    const pending = migrations.find((m) => m.id === "0013_lift_serial_number")!;
+    for (const sql of pending.statements.slice(0, 3)) await db.pool.query(sql);
+
+    await migrate(db.pool);
+
+    const store = createMariaDbStore(db.pool);
+    expect((await store.lifts.list()).map((l) => l.serialNumber)).toEqual(["TEMP-1", "TEMP-2", "TEMP-3"]);
+    expect((await store.reservations.list()).map((r) => r.liftSerialNumber)).toEqual(["TEMP-3", "TEMP-1"]);
   });
 });

@@ -7,6 +7,7 @@ import { createLineAdapter, type LineAdapter } from "./adapter";
 import { createRecordingLineClient, type FlexButton, type FlexMessage, type FlexText, type LineMessage, type RecordingLineClient } from "./client";
 import type { WebhookEvent } from "./events";
 import { signBody } from "./signature";
+import { testSerialNumber } from "@/reservation/test-serial";
 
 const SECRET = "test-channel-secret";
 const now = new Date("2026-12-13T09:00:00+08:00");
@@ -598,8 +599,9 @@ async function site(name = "北廠") {
   return result.value;
 }
 
-async function createLift(code: string, name: string, siteName = "北廠") {
-  const result = await rules.commands.createLift(admin, { siteId: (await site(siteName)).id, code, name, note: "" });
+/** code 是 null 時是待查核（還沒有車號）的車 */
+async function createLift(code: string | null, name: string, siteName = "北廠", serialNumber = testSerialNumber()) {
+  const result = await rules.commands.createLift(admin, { siteId: (await site(siteName)).id, serialNumber, code: code ?? "", name, note: "" });
   if (!result.ok) throw new Error("setup failed");
   return result.value;
 }
@@ -1985,5 +1987,98 @@ describe("報修", () => {
 
     expect(rows(lastReply())[0].texts).not.toContain("已有人報修");
     expect(client.sent.filter((s) => s.kind === "push")).toEqual([]);
+  });
+});
+
+describe("車號與出廠序號", () => {
+  /** 選車卡片上某台車的「預約」按鈕 */
+  function bookButton(label: string): { data: string } {
+    const card = rows(lastReply()).find((c) => c.texts.includes(label));
+    const button = card?.buttons[0];
+    if (!button || button.type !== "postback") throw new Error(`找不到預約按鈕：${label}`);
+    return button;
+  }
+
+  it("選車卡片、收據、推播只顯示車號，不顯示出廠序號", async () => {
+    const a01 = await createLift("A-01", "一號車", "北廠", "SN-HIDDEN-1");
+    await createLift("B-05", "五號車", "南廠", "SN-HIDDEN-2");
+    const ming = await activeUser("U1", "王小明");
+
+    await pickSite("U1", "2026-12-14");
+    expect(rows(lastReply()).map((c) => c.texts[0])).toEqual(["北廠 A-01"]);
+    const sent: unknown[] = [lastReply()];
+    await send(postback("U1", bookButton("北廠 A-01").data));
+    await send(postback("U1", skipNoteButton().data));
+    expect(lastReply()).toEqual([expect.objectContaining({ type: "flex", altText: expect.stringContaining("北廠 A-01") })]);
+    sent.push(lastReply());
+
+    const [mine] = await rules.queries.myReservations(ming.id, now);
+    const south = (await rules.queries.listLifts()).find((l) => l.code === "B-05")!;
+    const reassigned = await rules.commands.reassignReservation(admin, mine.reservation.id, south.id);
+    if (!reassigned.ok) throw new Error("setup failed");
+    await line.deliverNotifications(reassigned.notifications);
+    const moved = await rules.commands.moveLift(admin, south.id, { siteId: a01.siteId, confirmed: true });
+    if (!moved.ok) throw new Error("setup failed");
+    await line.deliverNotifications(moved.notifications);
+
+    const pushes = client.sent.filter((s) => s.kind === "push");
+    expect(pushes).toHaveLength(2);
+    expect(pushes.map((p) => p.messages[0])).toEqual([
+      expect.objectContaining({ altText: "管理者已改派你 12/14（一）的預約：北廠 A-01 → 南廠 B-05" }),
+      expect.objectContaining({ altText: expect.stringContaining("南廠 B-05") }),
+    ]);
+    expect(JSON.stringify([...sent, pushes])).not.toContain("SN-HIDDEN");
+  });
+
+  it("車換廠區時，推播給受影響的使用者：以原本的廠區和車號稱呼，說明換了廠區、列出被取消的日子", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const south = await site("南廠");
+    const ming = await activeUser("U1", "王小明");
+    await rules.commands.reserve({ actor: { type: "user", userId: ming.id }, now }, { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-15" });
+    const result = await rules.commands.moveLift(admin, a01.id, { siteId: south.id, confirmed: true });
+    if (!result.ok) throw new Error("setup failed");
+
+    expect(await line.deliverNotifications(result.notifications)).toEqual({ delivered: 1, failed: 0 });
+
+    const [push] = client.sent.filter((s) => s.kind === "push");
+    expect(push.messages[0]).toEqual(
+      expect.objectContaining({ altText: "你預約的自走車 北廠 A-01 換到別的廠區，12/14（一）–12/15（二），共 2 天的預約已被取消" }),
+    );
+    expect(bubbles(push.messages)[0].texts).toEqual(expect.arrayContaining(["預約已取消", "自走車換到別的廠區", "北廠 A-01（一號車）"]));
+  });
+
+  it("選車卡片不列待查核（還沒有車號）的車", async () => {
+    await createLift("A-01", "一號車");
+    await createLift(null, "新車");
+    await activeUser("U1", "王小明");
+
+    await pickSite("U1", "2026-12-14");
+
+    expect(rows(lastReply()).map((c) => c.texts[0])).toEqual(["北廠 A-01"]);
+  });
+
+  it("報修選廠區和選車都不列待查核的車；廠區只剩待查核的車時不列這個廠區", async () => {
+    await createLift("A-01", "一號車");
+    await createLift(null, "新車");
+    await createLift(null, "南廠新車", "南廠");
+    await activeUser("U1", "王小明");
+
+    await send(menu("U1", "repair"));
+    expect(quickReplies().map((b) => b.label)).toEqual(["北廠（1 台）"]);
+    await send(postback("U1", (quickReplies()[0] as { data: string }).data));
+
+    expect(rows(lastReply()).map((c) => c.texts[0])).toEqual(["北廠 A-01"]);
+  });
+
+  it("我的預約和收據用預約記下的車號；之後這台車改了車號，舊的預約仍然是原本的車號", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const ming = await activeUser("U1", "王小明");
+    await rules.commands.reserve({ actor: { type: "user", userId: ming.id }, now }, { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-14" });
+    await rules.commands.updateLift(admin, a01.id, { name: "一號車", note: "", code: "A-99" });
+
+    await send(menu("U1", "my-reservations"));
+
+    expect(bubbles(lastReply())[0].texts).toContain("北廠 A-01");
+    expect(JSON.stringify(lastReply())).not.toContain("A-99");
   });
 });

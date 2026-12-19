@@ -10,7 +10,8 @@ import type { DateRange, LiftDayState } from "@/reservation/types";
 /** 某天車況的一台自走車 */
 export type UserLiftDay = {
   liftId: number;
-  code: string;
+  /** 車號；待查核（還沒有車號）時是 null */
+  code: string | null;
   name: string;
   siteName: string;
   state: LiftDayState;
@@ -30,6 +31,7 @@ export type UserReservation = {
   endDate: string;
   /** 有效的天數 */
   activeDays: number;
+  /** 預約記下的車號 */
   code: string;
   name: string;
   /** 預約當時的廠區 */
@@ -104,7 +106,7 @@ export async function loadUserPlatform(
       date: reservation.activeRange?.from ?? reservation.startDate,
       endDate: reservation.activeRange?.to ?? reservation.endDate,
       activeDays: reservation.activeDays,
-      code: lift.code,
+      code: reservation.liftCode,
       name: lift.name,
       siteName: at.name,
       note: reservation.note,

@@ -3,6 +3,7 @@ import { createMemoryStore } from "./memory-store";
 import { createReservationRules, type ReservationRules } from "./rules";
 import type { Store } from "./store";
 import type { CommandContext, Lift, Reservation, Role, User } from "./types";
+import { testSerialNumber } from "@/reservation/test-serial";
 
 // 台灣時間 2026-12-14（一）早上 10 點
 const now = new Date("2026-12-14T10:00:00+08:00");
@@ -33,7 +34,7 @@ async function person(name: string, role: Role = "user"): Promise<User> {
 }
 
 async function lift(code: string): Promise<Lift> {
-  const result = await rules.commands.createLift(systemAdmin, { siteId, code, name: code, note: "" });
+  const result = await rules.commands.createLift(systemAdmin, { siteId, serialNumber: testSerialNumber(), code, name: code, note: "" });
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
 }
@@ -317,7 +318,7 @@ describe("停用、重新啟用的權限", () => {
 describe("預約天數統計", () => {
   /** 直接寫入儲存，建立任意日期的預約（不受預約期間限制） */
   async function seed(u: User, l: Lift, date: string, cancelled = false): Promise<void> {
-    const r = await store.reservations.insert({ startDate: date, endDate: date, liftId: l.id, siteId, userId: u.id, createdAt: now, createdBy: { type: "user", userId: u.id } });
+    const r = await store.reservations.insert({ startDate: date, endDate: date, liftId: l.id, siteId, liftCode: l.code ?? "", liftSerialNumber: l.serialNumber, userId: u.id, createdAt: now, createdBy: { type: "user", userId: u.id } });
     if (cancelled) {
       await store.reservations.cancelDays(r.id, { from: date, to: date }, { at: now, by: { type: "user", userId: u.id }, reason: "user_cancelled" });
     }

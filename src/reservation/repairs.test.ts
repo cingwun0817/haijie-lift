@@ -3,6 +3,7 @@ import { createMemoryStore } from "./memory-store";
 import { createReservationRules, type ReservationRules } from "./rules";
 import type { Store } from "./store";
 import type { CommandContext, Lift, Site, User } from "./types";
+import { testSerialNumber } from "@/reservation/test-serial";
 
 // 台灣時間 2026-12-13（日）早上 9 點
 const now = new Date("2026-12-13T09:00:00+08:00");
@@ -24,7 +25,7 @@ async function site(name: string): Promise<Site> {
 }
 
 async function lift(s: Site, code: string): Promise<Lift> {
-  const result = await rules.commands.createLift(admin, { siteId: s.id, code, name: `${code} 號車`, note: "" });
+  const result = await rules.commands.createLift(admin, { siteId: s.id, serialNumber: testSerialNumber(), code, name: `${code} 號車`, note: "" });
   if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
   return result.value;
 }
@@ -170,6 +171,7 @@ describe("報修", () => {
       summary: {
         liftId: a01.id,
         liftCode: "A-01",
+        liftSerialNumber: a01.serialNumber,
         siteId: north.id,
         siteName: "北廠",
         userId: ming.id,
@@ -267,6 +269,7 @@ describe("處理報修", () => {
       summary: {
         liftId: a01.id,
         liftCode: "A-01",
+        liftSerialNumber: a01.serialNumber,
         siteId: north.id,
         siteName: "北廠",
         before: "open",
@@ -304,7 +307,7 @@ describe("報修清單與待處理件數", () => {
     const ra = await report(ming, a01);
     const rs = await report(ming, s01, "壞了", later);
     await rules.commands.resolveRepair(admin, rs.id, { resolution: "" });
-    await rules.commands.moveLift(admin, a01.id, south.id);
+    await rules.commands.moveLift(admin, a01.id, { siteId: south.id });
 
     expect((await rules.queries.listRepairs({ siteId: north.id })).map((r) => r.id)).toEqual([ra.id]);
     expect((await rules.queries.listRepairs({ siteId: north.id }))[0].site.name).toBe("北廠");
