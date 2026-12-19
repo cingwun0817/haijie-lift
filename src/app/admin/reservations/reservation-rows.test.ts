@@ -1,7 +1,7 @@
-// 預約管理頁和車況表的畫面資料：列表的一列、處理後拆出來的各段、補登失敗時的說明、連帶取消的日子（#74）。
+// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、補登失敗時的說明、連帶取消的日子（#74）。
 import { describe, expect, it } from "vitest";
 import type { Lift, Reservation, ReservationListItem, Site } from "@/reservation/types";
-import { cancelledDaysItems, reservationRow, reserveErrorView, segmentsOf } from "./reservation-rows";
+import { cancelledDaysItems, compareByCreatedAt, compareByDateRange, reservationRow, reserveErrorView, segmentsOf, type ReservationRow } from "./reservation-rows";
 
 const north: Site = { id: 1, name: "北廠", status: "active" };
 const south: Site = { id: 2, name: "南廠", status: "active" };
@@ -36,9 +36,13 @@ function item(r: Reservation, lift = lift3, site = north): ReservationListItem {
   return { reservation: r, lift, site, userName: "王小明", createdByName: "系統管理員", cancelledByName: r.status === "cancelled" ? "陳經理" : null };
 }
 
+/** 台灣時間的今天 */
+const TODAY = "2026-12-20";
+const rowOf = (i: ReservationListItem) => reservationRow(i, TODAY);
+
 describe("預約列表的一列", () => {
   it("一段預約一列：日期範圍、有效的日子和有效天數、當時的廠區和車號、備註", () => {
-    const row = reservationRow(item(reservation({ note: "早上到", activeRange: { from: "2026-12-20", to: "2026-12-23" }, activeDays: 4 })));
+    const row = rowOf(item(reservation({ note: "早上到", activeRange: { from: "2026-12-20", to: "2026-12-23" }, activeDays: 4 })));
 
     expect(row).toEqual(
       expect.objectContaining({
@@ -64,20 +68,59 @@ describe("預約列表的一列", () => {
 
   it("車號和出廠序號是預約記下的：之後這台車換廠區、清空或改了車號，列表仍然顯示當時的", () => {
     const moved: Lift = { ...lift3, siteId: south.id, code: null };
-    const row = reservationRow(item(reservation({ liftCode: "3", liftSerialNumber: "TEMP-3" }), moved, north));
+    const row = rowOf(item(reservation({ liftCode: "3", liftSerialNumber: "TEMP-3" }), moved, north));
 
     expect(row).toEqual(expect.objectContaining({ liftLabel: "北廠 3", liftCode: "3", liftSerialNumber: "TEMP-3" }));
   });
 
   it("狀態：有效、提早結束、已取消；每一天都取消時算已取消，即使之前提早結束過", () => {
-    expect(reservationRow(item(reservation({}))).statusLabel).toBe("有效");
-    expect(reservationRow(item(reservation({ endedEarly: true, activeDays: 2 })))).toEqual(
+    expect(rowOf(item(reservation({}))).statusLabel).toBe("有效");
+    expect(rowOf(item(reservation({ endedEarly: true, activeDays: 2 })))).toEqual(
       expect.objectContaining({ status: "ended_early", statusLabel: "提早結束", statusColor: "orange" }),
     );
     const cancelled = reservation({ status: "cancelled", activeRange: null, activeDays: 0, endedEarly: true });
-    expect(reservationRow(item(cancelled))).toEqual(
+    expect(rowOf(item(cancelled))).toEqual(
       expect.objectContaining({ status: "cancelled", statusLabel: "已取消", activeFrom: null, activeTo: null, activeDays: 0, cancelledByName: "陳經理" }),
     );
+  });
+});
+
+describe("建立時間", () => {
+  it("一列帶有建立時間：排序用的原始時間，和台灣時間 MM/DD HH:mm 的顯示文字", () => {
+    const r = rowOf(item(reservation({ createdAt: new Date("2026-12-15T02:05:00Z") })));
+
+    expect(r.createdAt).toBe("2026-12-15T02:05:00.000Z");
+    expect(r.createdAtLabel).toBe("12/15 10:05");
+  });
+
+  it("UTC 16:00 以後算台灣的隔天", () => {
+    expect(rowOf(item(reservation({ createdAt: new Date("2026-12-14T15:59:00Z") }))).createdAtLabel).toBe("12/14 23:59");
+    expect(rowOf(item(reservation({ createdAt: new Date("2026-12-14T16:00:00Z") }))).createdAtLabel).toBe("12/15 00:00");
+  });
+
+  it("不是今年建立的加上年份；今年以台灣時間的今天判斷", () => {
+    expect(rowOf(item(reservation({ createdAt: new Date("2025-12-31T15:10:00Z") }))).createdAtLabel).toBe("2025/12/31 23:10");
+    // UTC 還是 2025 年，台灣已經是 2026 年
+    expect(rowOf(item(reservation({ createdAt: new Date("2025-12-31T16:30:00Z") }))).createdAtLabel).toBe("01/01 00:30");
+    // 台灣的今天是 2027-01-01 時，2026 年底建立的就要加年份
+    expect(reservationRow(item(reservation({ createdAt: new Date("2026-12-31T15:10:00Z") })), "2027-01-01").createdAtLabel).toBe("2026/12/31 23:10");
+  });
+});
+
+describe("欄位排序", () => {
+  const at = (id: number, startDate: string, createdAt: string): ReservationRow =>
+    rowOf(item(reservation({ id, startDate, endDate: startDate, createdAt: new Date(createdAt) })));
+
+  it("日期範圍依開始日由早到晚排，開始日相同時依預約編號", () => {
+    const rows = [at(3, "2026-12-22", "2026-12-01T00:00:00Z"), at(2, "2026-12-20", "2026-12-03T00:00:00Z"), at(1, "2026-12-22", "2026-12-02T00:00:00Z")];
+
+    expect([...rows].sort(compareByDateRange).map((r) => r.id)).toEqual([2, 1, 3]);
+  });
+
+  it("建立時間由早到晚排，建立時間相同時依預約編號", () => {
+    const rows = [at(3, "2026-12-20", "2026-12-02T00:00:00Z"), at(2, "2026-12-25", "2026-12-02T00:00:00Z"), at(1, "2026-12-21", "2026-12-05T00:00:00Z")];
+
+    expect([...rows].sort(compareByCreatedAt).map((r) => r.id)).toEqual([2, 3, 1]);
   });
 });
 
@@ -93,7 +136,7 @@ describe("處理後拆出來的各段", () => {
     const other = item(reservation({ id: 4, startDate: "2026-12-01", endDate: "2026-12-01", activeRange: { from: "2026-12-01", to: "2026-12-01" }, activeDays: 1 }));
     const gone = item(reservation({ id: 11, status: "cancelled", activeRange: null, activeDays: 0 }));
 
-    const segments = segmentsOf([tail, other, middle, gone, head], [1, 9, 10, 11]);
+    const segments = segmentsOf([tail, other, middle, gone, head], [1, 9, 10, 11], TODAY);
 
     expect(segments.map((s) => [s.id, s.activeFrom, s.activeTo, s.liftLabel])).toEqual([
       [1, "2026-12-20", "2026-12-21", "北廠 3"],

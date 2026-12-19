@@ -18,6 +18,7 @@ function dateParam(raw: string | undefined, fallback: string): string | null {
 
 /**
  * 預約管理：一段預約一列，列出日期範圍、有效天數、狀態（含提早結束）和備註；包含已取消的預約。
+ * 預設依建立時間由新到舊排，「日期範圍」和「建立時間」兩欄可以在畫面上切換排序。
  * 依日期範圍（和預約的範圍有重疊就列出）、廠區、自走車、使用者篩選，日期範圍預設是今天到 14 天後。
  * 可以補登一段日期（開始日不限制），也可以對有效的預約整段或其中幾天取消、改派。
  */
@@ -49,7 +50,8 @@ export default async function ReservationsPage({ searchParams }: { searchParams:
   const { rows, truncated } = await rules.queries.reservationList(query);
   const siteName = new Map(sites.map((s) => [s.id, s.name]));
   // 只把畫面用得到的欄位傳給瀏覽器
-  const data = rows.map(reservationRow);
+  const today = taipeiDate(now);
+  const data = rows.map((r) => reservationRow(r, today));
   return (
     <ReservationsTable
       rows={data}
@@ -57,7 +59,7 @@ export default async function ReservationsPage({ searchParams }: { searchParams:
       limit={RESERVATION_LIST_PAGE_SIZE}
       filter={filter}
       defaultRange={window}
-      today={taipeiDate(now)}
+      today={today}
       options={{
         users: users.map((u) => ({ value: u.id, label: u.name })),
         lifts: lifts.map((l) => ({ value: l.id, label: liftOptionLabel(l, siteName.get(l.siteId) ?? ""), siteId: l.siteId })),

@@ -8,7 +8,7 @@ import { useState, useTransition } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
 import type { DateRange } from "@/reservation/types";
 import { ManageReservation, ReserveForm, type ManagedReservation, type SiteOption, type UserOption } from "./reservation-dialogs";
-import type { ReservationRow } from "./reservation-rows";
+import { compareByCreatedAt, compareByDateRange, type ReservationRow } from "./reservation-rows";
 
 export type { ReservationRow } from "./reservation-rows";
 
@@ -102,6 +102,9 @@ export function ReservationsTable({
       title: "日期範圍",
       dataIndex: "date",
       width: 150,
+      // 依開始日；只在由早到晚、由晚到早之間切換，不會回到不排序
+      sorter: compareByDateRange,
+      sortDirections: ["ascend", "descend", "ascend"],
       render: (_: string, r) => (
         <Flex vertical gap={2}>
           <span style={{ whiteSpace: "nowrap" }}>{formatRangeLabel({ from: r.date, to: r.endDate })}</span>
@@ -137,6 +140,16 @@ export function ReservationsTable({
       ),
     },
     { title: "預約人", dataIndex: "userName", width: 120 },
+    {
+      title: "建立時間",
+      dataIndex: "createdAtLabel",
+      width: 140,
+      // 預設由新到舊
+      sorter: compareByCreatedAt,
+      defaultSortOrder: "descend",
+      sortDirections: ["descend", "ascend", "descend"],
+      render: (label: string) => <span style={{ whiteSpace: "nowrap" }}>{label}</span>,
+    },
     {
       title: "備註",
       dataIndex: "note",
@@ -276,11 +289,13 @@ export function ReservationsTable({
       <Card variant="borderless" styles={{ body: { padding: 0 } }}>
         <div style={{ opacity: pending ? 0.5 : 1, transition: "opacity .15s" }}>
           <Table<ReservationRow>
+            // 改篩選條件後排序和分頁回到預設；排序只重排已載入的資料，不記在網址上
+            key={JSON.stringify(filter)}
             rowKey="id"
             columns={columns}
             dataSource={rows}
             pagination={{ pageSize: 50, hideOnSinglePage: true, showSizeChanger: false }}
-            scroll={{ x: 900 }}
+            scroll={{ x: 1040 }}
             // 已取消的預約淡一點，一眼分得出來
             onRow={(r) => (r.status === "cancelled" ? { style: { opacity: 0.6 } } : {})}
             locale={{
