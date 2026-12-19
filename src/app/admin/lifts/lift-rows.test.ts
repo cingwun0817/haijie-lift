@@ -1,7 +1,7 @@
 // 自走車列表的顯示和搜尋：車號、出廠序號都列出，任一個都能搜尋；沒有車號的顯示「待查核」（#75）。
 import { describe, expect, it } from "vitest";
 import type { Lift } from "@/reservation/types";
-import { filterLifts, liftActions, liftCodeText, liftMenuEntries, liftOptionLabel, liftsOnPage, matchesLiftKeyword } from "./lift-rows";
+import { filterLifts, liftActions, liftCodeText, liftMenuEntries, liftOptionLabel, matchesLiftKeyword } from "./lift-rows";
 
 const a01: Lift = { id: 1, siteId: 1, serialNumber: "SN-2026-0001", code: "A-01", name: "一號車", note: "停在 B1", status: "available" };
 const pending: Lift = { id: 2, siteId: 1, serialNumber: "SN-2026-0002", code: null, name: "新車", note: "", status: "available" };
@@ -88,19 +88,5 @@ describe("手機卡片的「⋯」選單", () => {
 
   it("已除役的車只有編輯、換廠區，沒有分隔線", () => {
     expect(liftMenuEntries({ status: "retired" })).toEqual([{ kind: "edit" }, { kind: "move" }]);
-  });
-});
-
-describe("卡片清單的分頁", () => {
-  const items = Array.from({ length: 45 }, (_, i) => i + 1);
-
-  it("每頁 20 台，第 3 頁是剩下的 5 台", () => {
-    expect(liftsOnPage(items, 1)).toEqual(items.slice(0, 20));
-    expect(liftsOnPage(items, 3)).toEqual([41, 42, 43, 44, 45]);
-  });
-
-  it("頁碼超過最後一頁時（例如車變少了）顯示最後一頁", () => {
-    expect(liftsOnPage(items, 9)).toEqual([41, 42, 43, 44, 45]);
-    expect(liftsOnPage([], 2)).toEqual([]);
   });
 });

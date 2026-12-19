@@ -1,0 +1,31 @@
+import type { Site } from "@/reservation/types";
+
+/** 一個廠區可以做的操作 */
+export type SiteAction = "edit" | "disable" | "enable";
+
+/** 按下停用後跳出的確認框；確認按鈕是危險樣式 */
+export type DisableSiteConfirm = { title: string; description: string; okText: string; danger: true };
+
+export type SiteActions = {
+  /** 依序列出；電腦版的按鈕和手機的「⋯」選單都從這裡產生 */
+  actions: SiteAction[];
+  /** 停用前的確認內容；不能停用時是 null。重新啟用不用確認 */
+  disableConfirm: DisableSiteConfirm | null;
+};
+
+/** 一個廠區有哪些操作、怎麼排，以及停用前的確認內容；lifts 是未除役的自走車台數 */
+export function siteActions(site: Pick<Site, "name" | "status"> & { lifts: number }): SiteActions {
+  if (site.status === "disabled") return { actions: ["edit", "enable"], disableConfirm: null };
+  return {
+    actions: ["edit", "disable"],
+    disableConfirm: {
+      title: `停用 ${site.name}？`,
+      description:
+        site.lifts > 0
+          ? `這個廠區還有 ${site.lifts} 台未除役的自走車，要先除役或換到別的廠區才能停用。`
+          : "停用後不能再把自走車放進這個廠區，之後可以重新啟用。",
+      okText: "停用",
+      danger: true,
+    },
+  };
+}

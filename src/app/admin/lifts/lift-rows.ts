@@ -58,13 +58,3 @@ export function liftMenuEntries(lift: Pick<Lift, "status">): LiftMenuEntry[] {
   const statuses = actions.filter((a) => a.kind === "status");
   return statuses.length === 0 ? basic : [...basic, { kind: "divider" }, ...statuses];
 }
-
-/** 列表每頁幾台；表格和卡片清單共用 */
-export const LIFTS_PAGE_SIZE = 20;
-
-/** 卡片清單某一頁的車；頁碼超過最後一頁時（例如車變少了）顯示最後一頁 */
-export function liftsOnPage<T>(items: T[], page: number): T[] {
-  const last = Math.max(1, Math.ceil(items.length / LIFTS_PAGE_SIZE));
-  const p = Math.min(Math.max(1, page), last);
-  return items.slice((p - 1) * LIFTS_PAGE_SIZE, p * LIFTS_PAGE_SIZE);
-}
