@@ -15,6 +15,7 @@ import {
   Segmented,
   Select,
   Space,
+  Spin,
   Table,
   Tag,
   Tooltip,
@@ -22,7 +23,7 @@ import {
   type TableColumnsType,
 } from "antd";
 import { usePathname, useRouter } from "next/navigation";
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { formatRangeLabel, formatTaipeiDateTime } from "@/lib/taipei-time";
 import { normalizePhone, PHONE_EXAMPLE, PHONE_FORMAT_MESSAGE } from "@/reservation/phone";
 import {
@@ -37,9 +38,13 @@ import {
 } from "@/reservation/types";
 import { USER_ROLE, USER_STATUS, USER_STATUS_ORDER } from "../../user-status";
 import { TRADE_OPTIONS } from "./trade-options";
-import { userRowActions, type RowActionSlot } from "./row-actions";
+import { CardList, ListCard, MoreMenu, ResponsiveList } from "../card-list/card-list";
+import cardStyles from "../card-list/card-list.module.css";
+import { LIST_PAGE_SIZE } from "../card-list/paging";
+import { CANNOT_MANAGE_HINT, userMenuItems, userRowActions, type RowActionSlot } from "./row-actions";
 import { roleCellView, roleChangeConfirm } from "./role-change";
 import { activateUserAction, changeUserRoleAction, disableUserAction, updateUserAction } from "./actions";
+import styles from "./users.module.css";
 
 /**
  * 列表的一列：使用者，加上目前的操作者能不能處理他、能不能調整他的角色、是不是操作者本人，
@@ -51,8 +56,6 @@ export type UserRow = User & {
   isSelf: boolean;
   reservationDays: ReservationDayCount;
 };
-
-const CANNOT_MANAGE_HINT = "管理者只能處理角色為使用者的人";
 
 /** 操作欄：按鈕間距和啟用、停用位置的寬度（放得下「重新啟用」） */
 const ACTION_GAP = 12;
@@ -92,6 +95,33 @@ function LineBinding({ lineUserId }: { lineUserId: string }) {
         </Typography.Text>
       </Space>
     </Tooltip>
+  );
+}
+
+function StatusTag({ status }: { status: UserStatus }) {
+  return (
+    <Tag color={USER_STATUS[status].color} variant="filled">
+      {USER_STATUS[status].label}
+    </Tag>
+  );
+}
+
+function Phone({ phone }: { phone: string | null }) {
+  if (!phone) return <Missing />;
+  return (
+    <Typography.Text copyable={{ text: phone }} style={{ whiteSpace: "nowrap" }}>
+      {phone}
+    </Typography.Text>
+  );
+}
+
+/** 預約天數：本月／累計 */
+function ReservationDays({ days }: { days: ReservationDayCount }) {
+  return (
+    <Typography.Text style={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
+      {days.thisMonth}
+      <Typography.Text type="secondary"> ／ {days.total}</Typography.Text>
+    </Typography.Text>
   );
 }
 
@@ -249,7 +279,7 @@ function RowActions({
               <Popconfirm
                 title={activateConfirm.title}
                 description={activateConfirm.description}
-                okText="啟用"
+                okText={activateConfirm.okText}
                 cancelText="取消"
                 onConfirm={onActivate}
               >
@@ -297,6 +327,46 @@ function RowActions({
   );
 }
 
+function CardField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className={styles.field}>
+      <Typography.Text type="secondary">{label}</Typography.Text>
+      {children}
+    </div>
+  );
+}
+
+/** 手機的使用者卡片：第一行名字、狀態標籤和「⋯」，往下是角色、電話、工種、預約天數，有備註才顯示備註 */
+function UserCard({
+  user,
+  roleCell,
+  busy,
+  onSelect,
+}: {
+  user: UserRow;
+  roleCell: ReactNode;
+  busy: boolean;
+  onSelect: (key: string) => void;
+}) {
+  return (
+    <ListCard
+      title={<div className={cardStyles.cardTitle}>{user.name}</div>}
+      tag={<StatusTag status={user.status} />}
+      more={<MoreMenu name={user.name} items={userMenuItems(user)} onSelect={onSelect} loading={busy} />}
+    >
+      <CardField label="角色">{roleCell}</CardField>
+      <CardField label="電話">
+        <Phone phone={user.phone} />
+      </CardField>
+      <CardField label="工種">{user.trade ? TRADE_LABEL[user.trade] : <Missing />}</CardField>
+      <CardField label="預約天數（本月／累計）">
+        <ReservationDays days={user.reservationDays} />
+      </CardField>
+      {user.note && <div className={cardStyles.note}>{user.note}</div>}
+    </ListCard>
+  );
+}
+
 export function UsersTable({
   users,
   counts,
@@ -320,6 +390,13 @@ export function UsersTable({
   const [filtering, startFiltering] = useTransition();
   const [activatingId, setActivatingId] = useState<number | null>(null);
   const [disablingId, setDisablingId] = useState<number | null>(null);
+  // 表格和手機的卡片清單共用同一個頁碼；狀態篩選改變時（包含按上一頁回來）回到第 1 頁
+  const [page, setPage] = useState(1);
+  const [pageStatus, setPageStatus] = useState(status);
+  if (pageStatus !== status) {
+    setPageStatus(status);
+    setPage(1);
+  }
   const total = counts.pending + counts.active + counts.disabled;
 
   const visible = useMemo(() => {
@@ -413,6 +490,58 @@ export function UsersTable({
     modal.confirm(confirm);
   };
 
+  // 手機「⋯」選單的操作：啟用、停用先跳出畫面中央的確認對話框，內容跟電腦版的小確認框相同
+  const selectFromMenu = (user: UserRow, key: string) => {
+    const { activateConfirm, disableConfirm } = userRowActions(user);
+    if (key === "edit") {
+      openEdit(user);
+    } else if (key === "activate" && activateConfirm) {
+      modal.confirm({
+        centered: true,
+        title: activateConfirm.title,
+        content: activateConfirm.description,
+        okText: activateConfirm.okText,
+        cancelText: "取消",
+        // 不回傳 promise：對話框馬上關閉，處理中的狀態顯示在「⋯」按鈕上
+        onOk: () => void activate(user),
+      });
+    } else if (key === "disable" && disableConfirm) {
+      modal.confirm({
+        centered: true,
+        title: disableConfirm.title,
+        content: disableConfirm.description,
+        okText: disableConfirm.okText,
+        okButtonProps: { danger: disableConfirm.danger },
+        cancelText: "取消",
+        onOk: () => void disable(user),
+      });
+    }
+  };
+
+  // 角色選單；表格和卡片共用同一套確認和儲存流程
+  const roleCell = (user: UserRow) => (
+    <RoleCell
+      user={user}
+      pendingRole={pendingRole?.userId === user.id ? pendingRole.role : null}
+      saving={roleSavingId === user.id && savingRole}
+      onChange={(role) => changeRole(user, role)}
+    />
+  );
+
+  // 沒有使用者時的提示；表格和卡片清單共用
+  const empty = (
+    <Empty
+      image={Empty.PRESENTED_IMAGE_SIMPLE}
+      description={
+        total === 0
+          ? "還沒有人透過 LINE 加入"
+          : keyword
+            ? "找不到符合的使用者"
+            : `沒有${status === "all" ? "" : USER_STATUS[status].label}的使用者`
+      }
+    />
+  );
+
   const columns: TableColumnsType<UserRow> = [
     {
       title: "名字",
@@ -425,37 +554,19 @@ export function UsersTable({
       title: "狀態",
       dataIndex: "status",
       width: 100,
-      render: (s: UserStatus) => (
-        <Tag color={USER_STATUS[s].color} variant="filled">
-          {USER_STATUS[s].label}
-        </Tag>
-      ),
+      render: (s: UserStatus) => <StatusTag status={s} />,
     },
     {
       title: "角色",
       dataIndex: "role",
       width: 190,
-      render: (_: Role, user) => (
-        <RoleCell
-          user={user}
-          pendingRole={pendingRole?.userId === user.id ? pendingRole.role : null}
-          saving={roleSavingId === user.id && savingRole}
-          onChange={(role) => changeRole(user, role)}
-        />
-      ),
+      render: (_: Role, user) => roleCell(user),
     },
     {
       title: "電話",
       dataIndex: "phone",
       width: 160,
-      render: (phone: string | null) =>
-        phone ? (
-          <Typography.Text copyable={{ text: phone }} style={{ whiteSpace: "nowrap" }}>
-            {phone}
-          </Typography.Text>
-        ) : (
-          <Missing />
-        ),
+      render: (phone: string | null) => <Phone phone={phone} />,
     },
     {
       title: "工種",
@@ -471,12 +582,7 @@ export function UsersTable({
       ),
       key: "reservationDays",
       width: 170,
-      render: (_, user) => (
-        <Typography.Text style={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
-          {user.reservationDays.thisMonth}
-          <Typography.Text type="secondary"> ／ {user.reservationDays.total}</Typography.Text>
-        </Typography.Text>
-      ),
+      render: (_, user) => <ReservationDays days={user.reservationDays} />,
     },
     {
       title: "備註",
@@ -538,7 +644,7 @@ export function UsersTable({
       </div>
 
       <Card variant="borderless" styles={{ body: { padding: 0 } }}>
-        <Flex wrap gap={12} justify="space-between" align="center" style={{ padding: 16 }}>
+        <Flex wrap gap={12} justify="space-between" align="center" className={styles.filters}>
           <Segmented<Filter>
             value={status}
             options={filterOptions}
@@ -550,31 +656,44 @@ export function UsersTable({
             prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
             placeholder="搜尋名字、電話或備註"
             value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
+            onChange={(e) => {
+              setKeyword(e.target.value);
+              setPage(1);
+            }}
             style={{ maxWidth: 280 }}
           />
         </Flex>
-        <Table<UserRow>
-          rowKey="id"
-          columns={columns}
-          dataSource={visible}
-          loading={filtering}
-          pagination={{ pageSize: 20, hideOnSinglePage: true }}
-          scroll={{ x: 1690 }}
-          locale={{
-            emptyText: (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={
-                  total === 0
-                    ? "還沒有人透過 LINE 加入"
-                    : keyword
-                      ? "找不到符合的使用者"
-                      : `沒有${status === "all" ? "" : USER_STATUS[status].label}的使用者`
-                }
+        <ResponsiveList
+          cards={
+            <Spin spinning={filtering}>
+              <CardList
+                items={visible}
+                page={page}
+                onPageChange={setPage}
+                empty={empty}
+                renderCard={(user) => (
+                  <UserCard
+                    key={user.id}
+                    user={user}
+                    roleCell={roleCell(user)}
+                    busy={activatingId === user.id || disablingId === user.id}
+                    onSelect={(key) => selectFromMenu(user, key)}
+                  />
+                )}
               />
-            ),
-          }}
+            </Spin>
+          }
+          table={
+            <Table<UserRow>
+              rowKey="id"
+              columns={columns}
+              dataSource={visible}
+              loading={filtering}
+              pagination={{ current: page, pageSize: LIST_PAGE_SIZE, hideOnSinglePage: true, showSizeChanger: false, onChange: setPage }}
+              scroll={{ x: 1690 }}
+              locale={{ emptyText: empty }}
+            />
+          }
         />
       </Card>
 

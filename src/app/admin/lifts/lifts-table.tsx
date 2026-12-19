@@ -38,6 +38,7 @@ import { useEffect, useMemo, useState, useTransition, type ReactNode } from "rea
 import { formatRangeLabel } from "@/lib/taipei-time";
 import { LIFT_STATUS_LABEL, liftLabel, type Lift, type LiftStatus, type Site } from "@/reservation/types";
 import { CardList, ListCard, MoreMenu, ResponsiveList } from "../card-list/card-list";
+import cardStyles from "../card-list/card-list.module.css";
 import { LIST_PAGE_SIZE } from "../card-list/paging";
 import {
   filterLifts,
@@ -580,7 +581,7 @@ function LiftCard({ lift, siteName, onAction }: { lift: Lift; siteName: string; 
       <Typography.Text type="secondary" className={styles.serial} ellipsis>
         {lift.serialNumber}
       </Typography.Text>
-      {lift.note && <div className={styles.note}>{lift.note}</div>}
+      {lift.note && <div className={cardStyles.note}>{lift.note}</div>}
     </ListCard>
   );
 }
