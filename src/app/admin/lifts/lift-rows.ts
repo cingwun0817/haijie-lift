@@ -47,3 +47,24 @@ const NEXT_STATUSES: Record<LiftStatus, LiftStatus[]> = {
 export function liftActions(lift: Pick<Lift, "status">): LiftAction[] {
   return [{ kind: "edit" }, { kind: "move" }, ...NEXT_STATUSES[lift.status].map((to) => ({ kind: "status" as const, to }))];
 }
+
+/** 手機卡片「⋯」選單的一項：操作項目，或編輯、換廠區和狀態變更之間的分隔線 */
+export type LiftMenuEntry = LiftAction | { kind: "divider" };
+
+/** 手機卡片的「⋯」選單攤平列出：編輯、換廠區、分隔線、可以改成的狀態；沒有狀態項目（已除役）時不放分隔線 */
+export function liftMenuEntries(lift: Pick<Lift, "status">): LiftMenuEntry[] {
+  const actions = liftActions(lift);
+  const basic = actions.filter((a) => a.kind !== "status");
+  const statuses = actions.filter((a) => a.kind === "status");
+  return statuses.length === 0 ? basic : [...basic, { kind: "divider" }, ...statuses];
+}
+
+/** 列表每頁幾台；表格和卡片清單共用 */
+export const LIFTS_PAGE_SIZE = 20;
+
+/** 卡片清單某一頁的車；頁碼超過最後一頁時（例如車變少了）顯示最後一頁 */
+export function liftsOnPage<T>(items: T[], page: number): T[] {
+  const last = Math.max(1, Math.ceil(items.length / LIFTS_PAGE_SIZE));
+  const p = Math.min(Math.max(1, page), last);
+  return items.slice((p - 1) * LIFTS_PAGE_SIZE, p * LIFTS_PAGE_SIZE);
+}
