@@ -21,6 +21,17 @@ PR 說明裡要寫英文的 `Closes #<issue 編號>`（一張 issue 一行），
 
 整合測試（`npm run test:int`，接 MariaDB）太耗 token，開發單一功能、開 PR 和驗收時都不跑，PR 說明也不寫整合測試。只有 owner 主動要求時才跑。只能靠整合測試驗證的驗收條件，在驗收表格裡改用開發資料庫的查詢驗得到的部分，其餘寫成「讀程式」（見 `docs/agents/pr-verification.md`）。
 
+## 需求流程
+
+新需求不分大小，一律照這個順序走，不跳步，也不在訪談完直接用 `gh issue create` 開 ticket：
+
+1. 訪談：`/grill-with-docs`。
+2. 寫 spec：`/to-spec`，開成 GitHub issue。
+3. 拆 ticket：`/to-tickets`，把 spec 拆成可以各自實作的 issue。
+4. 實作：`implement #<ticket 編號>`，接著走下面的「開發流程：實作與驗收」。
+
+工作階段裡沒有某個步驟的技能時，請 owner 自己輸入那個指令，不要自己用別的方式代做。
+
 ## 開發流程：實作與驗收
 
 每個 issue 由兩個代理人分工：實作 agent 寫，驗收 agent 驗，驗收通過後由驗收 agent 合併。
