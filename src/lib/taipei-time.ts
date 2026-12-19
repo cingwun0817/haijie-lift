@@ -69,6 +69,15 @@ export function formatTaipeiDateTime(at: Date | string | number): string {
   return `${p.y}/${p.m}/${p.d} ${p.hh}:${p.mm}`;
 }
 
+/**
+ * 列表用的簡短日期時間，例如 12/13 09:05；不是 today（台灣時間的 YYYY-MM-DD）那一年的，加上年份，例如 2025/12/31 23:10
+ */
+export function formatTaipeiShortDateTime(at: Date | string | number, today: string): string {
+  const p = parts(at);
+  const monthDayTime = `${p.m}/${p.d} ${p.hh}:${p.mm}`;
+  return String(p.y) === today.slice(0, 4) ? monthDayTime : `${p.y}/${monthDayTime}`;
+}
+
 /** 匯出用，到秒，例如 2026-12-15 14:03:22 */
 export function formatTaipeiDateTimeSeconds(at: Date | string | number): string {
   const p = parts(at);

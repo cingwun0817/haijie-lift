@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { addDaysToDate, isDateString } from "@/lib/taipei-time";
+import { addDaysToDate, isDateString, taipeiDate } from "@/lib/taipei-time";
 import { RESERVATION_MAX_DAYS, type DateRange, type RuleError } from "@/reservation/types";
 import { app } from "@/server/app";
 import { adminContext, asString } from "../admin-context";
@@ -39,7 +39,7 @@ async function segmentsAfter(userId: number, around: DateRange, ids: number[]): 
     from: addDaysToDate(around.from, -margin),
     to: addDaysToDate(around.to, margin),
   });
-  return segmentsOf(rows, ids);
+  return segmentsOf(rows, ids, taipeiDate(new Date()));
 }
 
 /** 管理者補登：替已啟用的使用者預約一段日期（開始日不限制，包括過去；每段最多 14 天），可以填備註；endDate 沒有給時只預約一天 */

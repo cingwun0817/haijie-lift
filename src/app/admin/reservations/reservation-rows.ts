@@ -1,6 +1,6 @@
 // 預約管理頁和車況表的畫面資料：把規則模組的結果轉成瀏覽器用得到的欄位。純函式，不讀資料庫。
 
-import { formatDatesLabel } from "@/lib/taipei-time";
+import { formatDatesLabel, formatTaipeiShortDateTime } from "@/lib/taipei-time";
 import { liftLabel, type DateRange, type Reservation, type ReservationListItem, type RuleError, type Site } from "@/reservation/types";
 
 /** 列表上的狀態：有效、提早結束（使用者提早結束過，還有有效的日子）、已取消（每一天都取消了） */
@@ -40,9 +40,13 @@ export type ReservationRow = {
   statusColor: string;
   createdByName: string;
   cancelledByName: string | null;
+  /** 建立時間：排序用的原始時間（ISO 8601，UTC），和顯示用的文字（台灣時間 MM/DD HH:mm，不是今年的加上年份） */
+  createdAt: string;
+  createdAtLabel: string;
 };
 
-export function reservationRow(item: ReservationListItem): ReservationRow {
+/** today 是台灣時間的今天（YYYY-MM-DD），判斷建立時間要不要加年份 */
+export function reservationRow(item: ReservationListItem, today: string): ReservationRow {
   const r = item.reservation;
   const status: ReservationRowStatus = r.status === "cancelled" ? "cancelled" : r.endedEarly ? "ended_early" : "active";
   return {
@@ -67,15 +71,27 @@ export function reservationRow(item: ReservationListItem): ReservationRow {
     statusColor: RESERVATION_ROW_STATUS[status].color,
     createdByName: item.createdByName,
     cancelledByName: item.cancelledByName,
+    createdAt: r.createdAt.toISOString(),
+    createdAtLabel: formatTaipeiShortDateTime(r.createdAt, today),
   };
 }
 
+/** 「日期範圍」欄的排序：依開始日由早到晚，開始日相同時依預約編號 */
+export function compareByDateRange(a: ReservationRow, b: ReservationRow): number {
+  return a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id;
+}
+
+/** 「建立時間」欄的排序：依建立時間由早到晚，建立時間相同時依預約編號 */
+export function compareByCreatedAt(a: ReservationRow, b: ReservationRow): number {
+  return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id - b.id;
+}
+
 /** 管理者取消或改派之後拆出來的各段：items 裡屬於 ids、而且還有有效日子的預約，依有效的第一天排序 */
-export function segmentsOf(items: readonly ReservationListItem[], ids: readonly number[]): ReservationRow[] {
+export function segmentsOf(items: readonly ReservationListItem[], ids: readonly number[], today: string): ReservationRow[] {
   const wanted = new Set(ids);
   return items
     .filter((i) => wanted.has(i.reservation.id) && i.reservation.activeRange !== null)
-    .map(reservationRow)
+    .map((i) => reservationRow(i, today))
     .sort((a, b) => (a.activeFrom! < b.activeFrom! ? -1 : a.activeFrom! > b.activeFrom! ? 1 : a.id - b.id));
 }
 
