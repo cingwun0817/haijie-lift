@@ -165,6 +165,20 @@ function siteAction(site: Site, range: DateRange, label: string): PostbackAction
   };
 }
 
+/**
+ * 收據上的「同一段日期再預約一台」：沿用這筆預約的日期範圍和廠區，直接到選車（同選廠區的按鈕）。
+ * again 讓沒有空車時的回覆改成提示改選別的廠區。
+ */
+export function bookAnotherAction(r: Pick<Reservation, "siteId" | "startDate" | "endDate">): PostbackAction {
+  const range = { from: r.startDate, to: r.endDate };
+  return {
+    type: "postback",
+    label: "同一段日期再預約一台",
+    data: new URLSearchParams({ action: SITE_ACTION, site: String(r.siteId), start: range.from, end: range.to, again: "1" }).toString(),
+    displayText: `再預約一台 · ${formatRangeLabel(range)}`,
+  };
+}
+
 /** 選結束日的日期選擇器的 data */
 function endPickerData(start: string): string {
   return new URLSearchParams({ action: RESERVE_END_ACTION, start }).toString();
@@ -418,20 +432,25 @@ export function createLineAdapter({
 
   /**
    * 這段日期不能預約時的回覆：開始日不在可以選的範圍（例如隔天才按舊的日期選擇器）時重新給日期選擇器；
-   * 結束日不對時重新給選結束日的日期選擇器；自己在這段日期裡已經有預約時，回覆卡住的日期。可以時回傳 null。
+   * 結束日不對時重新給選結束日的日期選擇器。可以時回傳 null。
+   * 自己在這段日期裡已經有預約不算（一個人同一天可以預約多台，ADR-0003），選車時另外提醒（見 heldInRange）。
    */
-  async function checkRange(user: User, range: DateRange): Promise<LineMessage[] | null> {
+  function checkRange(range: DateRange): LineMessage[] | null {
     const badStart = checkDate(range.from);
     if (badStart) return badStart;
     const badRange = checkUserReservableRange(now(), range);
     if (badRange) {
       return [replies.endDateOutOfRange(badRange.message, endDateWindow(range.from), endPickerData(range.from))];
     }
-    const held = (await myItems(user.id)).flatMap((item) => {
+    return null;
+  }
+
+  /** 自己在這段日期裡已經有的預約，和每一筆落在這段日期裡的日子 */
+  async function heldInRange(user: User, range: DateRange): Promise<{ item: MyReservation; dates: string[] }[]> {
+    return (await myItems(user.id)).flatMap((item) => {
       const overlap = item.reservation.activeRange && overlapOf(item.reservation.activeRange, range);
       return overlap ? [{ item, dates: datesOf(overlap) }] : [];
     });
-    return held.length === 0 ? null : [replies.alreadyReservedInRange(held)];
   }
 
   /** 選的日期不能預約時（例如隔天才按舊的日期選擇器）：說明原因，再給一個新的日期選擇器 */
@@ -454,12 +473,11 @@ export function createLineAdapter({
   }
 
   /**
-   * 選好結束日：確認這段日期可以預約、自己在這段日期裡沒有別的預約，再請他選廠區；
-   * 每個廠區附上整段都可以預約的台數。
+   * 選好結束日：確認這段日期可以預約，再請他選廠區；每個廠區附上整段都可以預約的台數。
    */
-  async function onReserveEnd(user: User, params: URLSearchParams, end: string | undefined): Promise<LineMessage[]> {
+  async function onReserveEnd(params: URLSearchParams, end: string | undefined): Promise<LineMessage[]> {
     const range = { from: params.get("start") ?? "", to: end ?? "" };
-    const bad = await checkRange(user, range);
+    const bad = checkRange(range);
     if (bad) return bad;
     // 只列出有未除役自走車的廠區
     const [groups, available] = await Promise.all([
@@ -482,19 +500,28 @@ export function createLineAdapter({
     return { from, to: params.get("end") ?? from };
   }
 
-  /** 選好廠區：回覆選車卡片，只列這個廠區這段日期整段都可以預約的車 */
+  /**
+   * 選好廠區（或按了收據上的「同一段日期再預約一台」，data 帶 again）：回覆選車卡片，只列這個廠區這段日期整段都可以預約的車。
+   * 自己在這段日期裡已經有預約時，照常列出車，上面先提醒已經預約的日期和車。
+   */
   async function onPickSite(user: User, params: URLSearchParams): Promise<LineMessage[]> {
     const range = rangeParam(params);
-    const bad = await checkRange(user, range);
+    const bad = checkRange(range);
     if (bad) return bad;
     const siteId = idParam(params, "site");
-    const [days, lifts] = await Promise.all([
+    const [days, lifts, held] = await Promise.all([
       siteId === null ? Promise.resolve([]) : rules.queries.dayStatus(range.from, { siteId }),
       siteId === null ? Promise.resolve([]) : rules.queries.availableLiftsForRange(range, { siteId }),
+      heldInRange(user, range),
     ]);
     if (days.length === 0) return [replies.noLiftsAtSite()];
-    if (lifts.length === 0) return [replies.noLiftsForRange(days[0].site, range)];
-    return [replies.liftCards(range, lifts, (l) => bookAction(l.lift.id, listLiftLabel(l.site.name, l.lift.code), range))];
+    if (lifts.length === 0) {
+      return [params.has("again") ? replies.noLiftsForAnother(days[0].site, range) : replies.noLiftsForRange(days[0].site, range)];
+    }
+    return [
+      ...(held.length > 0 ? [replies.alreadyReservedReminder(held)] : []),
+      replies.liftCards(range, lifts, (l) => bookAction(l.lift.id, listLiftLabel(l.site.name, l.lift.code), range)),
+    ];
   }
 
   /** 以這位使用者為操作者、現在時間的指令情境 */
@@ -544,7 +571,7 @@ export function createLineAdapter({
     const current = await liftAndSite(r);
     if (!current) return [];
     const { lift, site } = current;
-    return [replies.reserved(r, lift, site, MY_RESERVATIONS, manageAction(r, liftLabel(site.name, lift.code), "取消預約"))];
+    return [replies.reserved(r, lift, site, MY_RESERVATIONS, bookAnotherAction(r), manageAction(r, liftLabel(site.name, lift.code), "取消預約"))];
   }
 
   /**
@@ -699,7 +726,7 @@ export function createLineAdapter({
       case MENU_ACTIONS.reserve:
         return onReserve(event.postback.params?.date);
       case RESERVE_END_ACTION:
-        return onReserveEnd(user, params, event.postback.params?.date);
+        return onReserveEnd(params, event.postback.params?.date);
       case SITE_ACTION:
         return onPickSite(user, params);
       case BOOK_ACTION:

@@ -446,3 +446,34 @@ describe("migration 0013_lift_serial_number", () => {
     expect((await store.reservations.list()).map((r) => r.liftSerialNumber)).toEqual(["TEMP-3", "TEMP-1"]);
   });
 });
+
+describe("migration 0014_user_reserves_multiple_lifts", () => {
+  beforeEach(async () => {
+    await migrateUntil("0013_lift_serial_number");
+  });
+
+  afterAll(async () => {
+    await migrate(db.pool);
+    await db.reset();
+  });
+
+  async function dayIndexes(): Promise<string[]> {
+    const [rows] = await db.pool.query(
+      `SELECT DISTINCT index_name AS name FROM information_schema.statistics
+       WHERE table_schema = DATABASE() AND table_name = 'reservation_days' ORDER BY index_name`,
+    );
+    return (rows as { name: string }[]).map((r) => r.name);
+  }
+
+  it("拿掉一人一天的唯一索引，保留一車一天的唯一索引；重跑也不出錯", async () => {
+    await migrate(db.pool);
+
+    const indexes = await dayIndexes();
+    expect(indexes).toContain("uq_reservation_days_lift_date");
+    expect(indexes).toContain("idx_reservation_days_user_date");
+    expect(indexes).not.toContain("uq_reservation_days_user_date");
+    const pending = migrations.find((m) => m.id === "0014_user_reserves_multiple_lifts")!;
+    for (const sql of pending.statements) await db.pool.query(sql);
+    expect(await dayIndexes()).toEqual(indexes);
+  });
+});

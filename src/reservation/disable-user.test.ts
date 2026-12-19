@@ -342,6 +342,16 @@ describe("預約天數統計", () => {
     });
   });
 
+  it("每台車各自算天數：同一天預約了 2 台算 2 天", async () => {
+    const [a01, a02] = [await lift("A-01"), await lift("A-02")];
+    const ming = await person("王小明");
+    await seed(ming, a01, "2026-12-14");
+    await seed(ming, a02, "2026-12-14");
+    await seed(ming, a01, "2026-11-30");
+
+    expect(await rules.queries.reservationDayCounts(now)).toEqual({ [ming.id]: { thisMonth: 2, total: 3 } });
+  });
+
   it("沒有有效預約的人不列出", async () => {
     const a01 = await lift("A-01");
     const ming = await person("王小明");

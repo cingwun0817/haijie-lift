@@ -241,11 +241,10 @@ export const replies = {
 
   /** 選好結束日後：說明原因，再給一次選結束日的日期選擇器 */
   endDateOutOfRange: (reason: string, range: DateRange, data: string) => datePicker(`${reason}，請重新選擇結束日。`, range, data),
-  /** 自己在選的日期裡已經有預約：不列車，回覆卡住的日期和那筆預約的車 */
-  alreadyReservedInRange: (held: { item: MyReservation; dates: string[] }[]) =>
+  /** 選車卡片上面的提醒：自己在選的日期裡已經有預約（仍然可以再預約別台），寫出已經預約的日期和車 */
+  alreadyReservedReminder: (held: { item: MyReservation; dates: string[] }[]) =>
     text(
-      `你在 ${held.map(({ item, dates }) => `${formatDatesLabel(dates)}（${liftLabel(item.site.name, item.lift.code)}）`).join("、")}已經有預約了，` +
-        "一天只能預約一台。\n請重新點「預約自走車」選別的日期；要更改原本的預約，請到「我的預約」或聯絡管理者。",
+      `提醒：你在 ${held.map(({ item, dates }) => `${formatDatesLabel(dates)}已經預約了 ${liftLabel(item.site.name, item.lift.code)}`).join("、")}。`,
     ),
 
   /** 選好結束日後：快速回覆選廠區，附上整段都可以預約的台數 */
@@ -267,6 +266,10 @@ export const replies = {
   /** 這個廠區沒有任何車在這段日期整段都可以預約 */
   noLiftsForRange: (site: Pick<Site, "name">, range: DateRange) =>
     text(`${site.name}在 ${formatPeriodLabel(range)}沒有自走車整段都可以預約。\n請重新點「預約自走車」換別的日期或廠區。`),
+
+  /** 按了收據上的「同一段日期再預約一台」，這個廠區這段日期已經沒有空車 */
+  noLiftsForAnother: (site: Pick<Site, "name">, range: DateRange) =>
+    text(`${site.name}在 ${formatRangeLabel(range)}已經沒有空車了。\n要再預約一台，請重新點「預約自走車」改選別的廠區。`),
 
   /**
    * 選車卡片：一張泡泡列出這個廠區這段日期整段都可以預約的車，每台一列，各附「預約」按鈕；
@@ -311,7 +314,7 @@ export const replies = {
     textWithQuickReply(`${reason}，請重新輸入備註；不用備註的話，按下方的「不用備註」。`, [skip]),
 
   /**
-   * 預約成功的收據：日期範圍（含天數）、廠區、自走車、備註，附「我的預約」按鈕；
+   * 預約成功的收據：日期範圍（含天數）、廠區、自走車、備註，附「我的預約」和「同一段日期再預約一台」（another）按鈕；
    * 呼叫端給了 action 時（期限內的「取消預約」，或已經開始時的「結束」），在下面再附這個按鈕
    */
   reserved: (
@@ -319,6 +322,7 @@ export const replies = {
     lift: Lift,
     site: Site,
     myReservations: PostbackAction,
+    another: PostbackAction,
     action?: PostbackAction,
   ): FlexMessage => {
     const period = reservationPeriod(reservation);
@@ -336,6 +340,7 @@ export const replies = {
         body: rows,
         buttons: [
           button(myReservations, { style: "secondary" }),
+          button(another, { style: "secondary" }),
           ...(action ? [button(action, { style: "secondary", color: COLOR.danger })] : []),
         ],
         stackButtons: true,

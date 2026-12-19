@@ -67,7 +67,7 @@ describe("預約規則模組（MariaDB）", () => {
     expect((await rules.queries.listAuditLog()).filter((e) => e.action === "reservation.created")).toHaveLength(1);
   });
 
-  it("同一人同時預約同一天的兩台車，只有一筆成功", async () => {
+  it("同一人同時預約同一天的兩台車，兩筆都成立", async () => {
     const a = await rules.commands.createLift(admin, { siteId, serialNumber: testSerialNumber(), code: "A-01", name: "一號車", note: "" });
     const b = await rules.commands.createLift(admin, { siteId, serialNumber: testSerialNumber(), code: "B-01", name: "二號車", note: "" });
     const registered = await rules.commands.registerUser(admin, { lineUserId: "U1", name: "王小明", phone: "0912345678", trade: "partition" });
@@ -80,8 +80,7 @@ describe("預約規則模組（MariaDB）", () => {
       rules.commands.reserve(ctx, { liftId: b.value.id, startDate: "2026-12-14", endDate: "2026-12-14" }),
     ]);
 
-    expect(results.filter((r) => r.ok)).toHaveLength(1);
-    expect(results.find((r) => !r.ok)).toEqual({ ok: false, error: expect.objectContaining({ code: "user_has_reservation" }) });
+    expect(results.filter((r) => r.ok)).toHaveLength(2);
   });
 
   it("日期以台灣時間的日期存放，讀回不受時區影響", async () => {
@@ -1061,7 +1060,7 @@ describe("預約規則模組（MariaDB）", () => {
       }
     });
 
-    it("同一個人在重疊的日期預約兩台車：同時送出時只有一段成立，另一段回報自己已有預約", async () => {
+    it("同一個人在重疊的日期預約兩台車：同時送出時兩段都成立", async () => {
       const [a, b] = await liftIds(2);
       const [ming] = await people(["王小明"]);
 
@@ -1070,11 +1069,7 @@ describe("預約規則模組（MariaDB）", () => {
         rules.commands.reserve(as(ming), { liftId: b, startDate: "2026-12-16", endDate: "2026-12-19" }),
       ]);
 
-      expect(results.filter((r) => r.ok)).toHaveLength(1);
-      expect(results.find((r) => !r.ok)).toEqual({
-        ok: false,
-        error: expect.objectContaining({ code: "user_has_reservation", blockedDates: ["2026-12-16"] }),
-      });
+      expect(results.filter((r) => r.ok)).toHaveLength(2);
     });
 
     it("後送出的預約範圍裡有一天卡住：整段都沒有寫入，回傳卡住的日期", async () => {
@@ -1085,7 +1080,8 @@ describe("預約規則模組（MariaDB）", () => {
 
       const result = await rules.commands.reserve(as(ming), { liftId: a, startDate: "2026-12-14", endDate: "2026-12-20" });
 
-      expect(!result.ok && result.error.blockedDates).toEqual(["2026-12-16", "2026-12-19"]);
+      // 自己 12/19 預約的是別台車，不算卡住
+      expect(!result.ok && result.error.blockedDates).toEqual(["2026-12-16"]);
       expect((await createMariaDbStore(db.pool).reservations.list({ liftId: a })).map((r) => r.userId)).toEqual([hua.id]);
     });
 
