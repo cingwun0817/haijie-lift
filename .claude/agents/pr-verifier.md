@@ -53,7 +53,10 @@ git push origin --delete <分支>
 合併後接著關掉這個 PR 的 worktree 和容器（CLAUDE.md「合併」第 5 點）。主 clone 是 `git worktree list` 的第一列：
 
 ```sh
-docker compose down -v                # 在這個 PR 的 worktree 裡：只刪它自己的容器和 volume
+# 在這個 PR 的 worktree 裡：只在 .env 有它自己的 COMPOSE_PROJECT_NAME 時才關容器。
+# 沒有時 docker compose 會用預設的 haijie-lift-dev（主 clone 的容器），down -v 會刪掉主 clone 的開發資料庫
+p=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' .env 2>/dev/null | tail -1)
+if [ -n "$p" ] && [ "$p" != haijie-lift-dev ]; then docker compose down -v; else echo "沒有自己的容器專案，不關容器"; fi
 cd <主 clone>
 git worktree remove <worktree>
 git branch -D <分支>

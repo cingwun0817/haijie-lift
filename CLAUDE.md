@@ -58,6 +58,7 @@ PR 說明裡要寫英文的 `Closes #<issue 編號>`（一張 issue 一行），
 3. PR 有 owner 沒同意過的資料庫結構變更（新的 migration）時，不合併，先問 owner。#16、#17（兩個 PR）、#18 的 migration 已經同意過了；#71（工種 ENUM 加 `public_works`）、#72（預約主表加每天一列，見 ADR-0002）和 #75（自走車出廠序號與車號）的 schema 也在 2026-12-17 同意過了；#88（拿掉 `reservation_days` 一人一天的唯一索引，見 ADR-0003，PR #89）的 schema 在 2026-12-19 同意過了。
 4. 用 merge commit 合併（`gh pr merge <number> --merge`），再用 `git push origin --delete <分支>` 刪除遠端分支。不用 `--delete-branch`：分支簽出在 worktree 裡時，它會動到本機的分支。
 5. 合併後接著關掉這個 PR 的 worktree 和容器：在 worktree 裡 `docker compose down -v`（只刪這個 worktree 自己的容器和 volume），再到主 clone 執行 `git worktree remove <worktree>` 和 `git branch -D <分支>`。worktree 有未 commit 的改動時 `git worktree remove` 會拒絕，這時不要加 `--force`，回報給使用者。主 clone 本身不關。
+   - **先確認 worktree 有自己的容器專案**：`.env` 裡要有 `COMPOSE_PROJECT_NAME`，而且不是 `haijie-lift-dev`。沒跑過 `scripts/worktree-setup.sh` 的 worktree 沒有這個設定，`docker compose` 會用 `docker-compose.yml` 預設的 `haijie-lift-dev`，也就是主 clone 的容器，這時 `down -v` 會刪掉主 clone 的開發資料庫。沒有自己的專案名稱時，跳過 `docker compose down -v`，只移除 worktree。
 
 每合併一個 PR，其他還開著的 PR 都要重新 rebase、重新驗收。
 
