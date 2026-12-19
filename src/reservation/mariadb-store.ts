@@ -360,7 +360,7 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
       return rows[0] ? toLift(rows[0]) : null;
     },
     async list() {
-      // 沒有車號（待查核）的排在最後
+      // 沒有車號（進場檢查中）的排在最後
       const [rows] = await db.query<LiftRow[]>(`SELECT ${LIFT_COLUMNS} FROM lifts ORDER BY code IS NULL, code, id`);
       return rows.map(toLift);
     },

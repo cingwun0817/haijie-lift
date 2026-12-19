@@ -25,7 +25,7 @@ export type NewSite = { name: string; status: SiteStatus };
 export type SitePatch = Partial<Pick<Site, "name" | "status">>;
 
 export type NewLift = { siteId: number; serialNumber: string; code: string | null; name: string; note: string; status: LiftStatus };
-/** code 給 null 時清空車號（待查核）；undefined 的欄位維持原樣 */
+/** code 給 null 時清空車號（進場檢查中）；undefined 的欄位維持原樣 */
 export type LiftPatch = Partial<Pick<Lift, "siteId" | "serialNumber" | "code" | "name" | "note" | "status">>;
 
 /** 電話和工種沒有給時存成 null */
@@ -114,7 +114,7 @@ export interface Store {
     findByCode(siteId: number, code: string): Promise<Lift | null>;
     /** 出廠序號相同的自走車（包括已除役的；區分大小寫） */
     findBySerialNumber(serialNumber: string): Promise<Lift | null>;
-    /** 依車號、再依 id 排序；沒有車號（待查核）的排在最後 */
+    /** 依車號、再依 id 排序；沒有車號（進場檢查中）的排在最後 */
     list(): Promise<Lift[]>;
   };
 

@@ -339,6 +339,14 @@ describe("收據（Flex）", () => {
       expect.arrayContaining(["報修已送出", "12/13（日）", "北廠", "A-01（一號車）", "故障描述", "煞車沒反應"]),
     );
   });
+
+  it("沒有車號的車在收據上稱為「進場檢查中」", () => {
+    const pending: Lift = { ...lift(2, "", "新車"), code: null };
+    const message = replies.repairReported("2026-12-13", pending, site(), "煞車沒反應");
+
+    expect(message.altText).toBe("報修已送出：北廠 進場檢查中");
+    expect(texts(message.contents).map((t) => t.text)).toContain("進場檢查中（新車）");
+  });
 });
 
 describe("我的預約（Flex 輪播）與取消確認", () => {

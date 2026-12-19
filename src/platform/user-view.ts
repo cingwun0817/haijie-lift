@@ -10,7 +10,7 @@ import type { DateRange, LiftDayState } from "@/reservation/types";
 /** 某天車況的一台自走車 */
 export type UserLiftDay = {
   liftId: number;
-  /** 車號；待查核（還沒有車號）時是 null */
+  /** 車號；進場檢查中（還沒有車號）時是 null */
   code: string | null;
   name: string;
   siteName: string;

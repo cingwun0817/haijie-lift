@@ -599,7 +599,7 @@ async function site(name = "北廠") {
   return result.value;
 }
 
-/** code 是 null 時是待查核（還沒有車號）的車 */
+/** code 是 null 時是進場檢查中（還沒有車號）的車 */
 async function createLift(code: string | null, name: string, siteName = "北廠", serialNumber = testSerialNumber()) {
   const result = await rules.commands.createLift(admin, { siteId: (await site(siteName)).id, serialNumber, code: code ?? "", name, note: "" });
   if (!result.ok) throw new Error("setup failed");
@@ -2074,7 +2074,7 @@ describe("車號與出廠序號", () => {
     expect(bubbles(push.messages)[0].texts).toEqual(expect.arrayContaining(["預約已取消", "自走車換到別的廠區", "北廠 A-01（一號車）"]));
   });
 
-  it("選車卡片不列待查核（還沒有車號）的車", async () => {
+  it("選車卡片不列進場檢查中（還沒有車號）的車", async () => {
     await createLift("A-01", "一號車");
     await createLift(null, "新車");
     await activeUser("U1", "王小明");
@@ -2084,7 +2084,7 @@ describe("車號與出廠序號", () => {
     expect(rows(lastReply()).map((c) => c.texts[0])).toEqual(["北廠 A-01"]);
   });
 
-  it("報修選廠區和選車都不列待查核的車；廠區只剩待查核的車時不列這個廠區", async () => {
+  it("報修選廠區和選車都不列進場檢查中的車；廠區只剩進場檢查中的車時不列這個廠區", async () => {
     await createLift("A-01", "一號車");
     await createLift(null, "新車");
     await createLift(null, "南廠新車", "南廠");

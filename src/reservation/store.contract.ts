@@ -161,7 +161,7 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         expect(await store.lifts.update(a.id, { serialNumber: "SN-100" })).toEqual({ ...a, serialNumber: "SN-100" });
       });
 
-      it("車號可以空著（待查核）；同一廠區兩台都沒有車號不衝突；列表裡沒有車號的排在最後", async () => {
+      it("車號可以空著（進場檢查中）；同一廠區兩台都沒有車號不衝突；列表裡沒有車號的排在最後", async () => {
         const pending1 = await store.lifts.insert({ siteId: north, serialNumber: "SN-001", code: null, name: "a", note: "", status: "available" });
         const pending2 = await store.lifts.insert({ siteId: north, serialNumber: "SN-002", code: null, name: "b", note: "", status: "available" });
         const coded = await store.lifts.insert({ siteId: north, serialNumber: "SN-003", code: "Z-99", name: "c", note: "", status: "available" });

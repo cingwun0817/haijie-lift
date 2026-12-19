@@ -48,7 +48,7 @@ async function reserve(u: User, l: Lift, startDate: string, endDate: string) {
 }
 
 describe("換廠區：車號", () => {
-  it("換廠區後舊車號清空（待查核），寫入操作紀錄", async () => {
+  it("換廠區後舊車號清空（進場檢查中），寫入操作紀錄", async () => {
     const a01 = await lift(north, "SN-1", "A-01");
 
     const result = await rules.commands.moveLift(admin, a01.id, { siteId: south.id });
@@ -94,7 +94,7 @@ describe("換廠區：車號", () => {
     });
   });
 
-  it("新廠區未除役的車（含待查核）已經 30 台時擋下", async () => {
+  it("新廠區未除役的車（含進場檢查中）已經 30 台時擋下", async () => {
     for (let i = 1; i <= 29; i++) await lift(south, `SN-S${i}`, `S-${i}`);
     await lift(south, "SN-S30", null);
     const a01 = await lift(north, "SN-1", "A-01");

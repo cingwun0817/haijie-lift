@@ -37,7 +37,7 @@ import styles from "./board.module.css";
 /** 有待處理報修的車，在車況表上的標示 */
 const REPAIR_REPORTED_LABEL = "已有人報修";
 
-/** code 是車號，沒有車號（待查核）時是 null */
+/** code 是車號，沒有車號（進場檢查中）時是 null */
 type LiftSummary = { id: number; code: string | null; serialNumber: string; name: string; siteId: number; siteName: string };
 type SiteSummary = { id: number; name: string };
 type Cell = {
@@ -100,7 +100,7 @@ function useFilterNavigation() {
 /** 點格子開啟的對話框：空格子補登，有預約的格子取消或改派 */
 type CellDialog = { kind: "reserve"; lift: LiftSummary; date: string } | { kind: "manage"; lift: LiftSummary; cell: Cell };
 
-/** 格子包成按鈕：可預約的格子補登，有預約的格子管理；維修中和待查核的格子不能點 */
+/** 格子包成按鈕：可預約的格子補登，有預約的格子管理；維修中和進場檢查中的格子不能點 */
 function CellButton({ cell, label, onClick }: { cell: Cell; label: string; onClick: () => void }) {
   if (cell.state === "maintenance" || cell.state === "pending_check") return <CellView cell={cell} />;
   return (
@@ -118,7 +118,7 @@ function CellButton({ cell, label, onClick }: { cell: Cell; label: string; onCli
 function CellView({ cell }: { cell: Cell }) {
   if (cell.state === "pending_check") {
     return (
-      <Tooltip title="還沒有車號，查核完填上車號後才能預約">
+      <Tooltip title="還沒有車號，進場檢查完填上車號後才能預約">
         <Tag variant="filled" style={{ marginInlineEnd: 0 }}>
           {LIFT_PENDING_CHECK_LABEL}
         </Tag>

@@ -5,7 +5,8 @@ import { Button, Card, Descriptions, Empty, Flex, Tag, Timeline, Typography } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTransition } from "react";
-import { LIFT_STATUS_LABEL, liftCodeLabel, type AuditAction, type Lift, type LiftStatus } from "@/reservation/types";
+import { LIFT_DISPLAY_STATUS_LABEL, liftCodeLabel, type AuditAction, type Lift, type LiftDisplayStatus } from "@/reservation/types";
+import { liftDisplayStatus } from "../lift-rows";
 
 /** 時間軸的一筆：只放畫面用得到的欄位，時間已經轉成台灣時間的文字 */
 export type TimelineRow = {
@@ -21,7 +22,12 @@ export type TimelineRow = {
   detail: string;
 };
 
-const STATUS_COLOR: Record<LiftStatus, string> = { available: "success", maintenance: "warning", retired: "default" };
+const STATUS_COLOR: Record<LiftDisplayStatus, string> = {
+  available: "success",
+  pending_check: "processing",
+  maintenance: "warning",
+  retired: "default",
+};
 
 /** 時間軸上的顏色：恢復可用是綠色，維修中和報修是紅色，取消和除役是灰色，其他是藍色 */
 const ACTION_COLOR: Partial<Record<AuditAction, string>> = {
@@ -56,6 +62,8 @@ export function LiftDetail({
   earlier: string | null;
 }) {
   const router = useRouter();
+  // 顯示狀態：沒有車號的可預約車顯示進場檢查中
+  const status = liftDisplayStatus(lift);
   const [loading, startTransition] = useTransition();
   const loadEarlier = (date: string) =>
     startTransition(() => router.push(`/admin/lifts/${lift.id}?since=${date}`, { scroll: false }));
@@ -70,7 +78,7 @@ export function LiftDetail({
           <Typography.Title level={3} style={{ margin: 0 }}>
             {label}
           </Typography.Title>
-          <Tag color={STATUS_COLOR[lift.status]}>{LIFT_STATUS_LABEL[lift.status]}</Tag>
+          <Tag color={STATUS_COLOR[status]}>{LIFT_DISPLAY_STATUS_LABEL[status]}</Tag>
           {openRepairs > 0 && <Tag color="gold">待處理報修 {openRepairs} 件</Tag>}
         </Flex>
       </div>
@@ -83,7 +91,7 @@ export function LiftDetail({
             { key: "code", label: "車號", children: liftCodeLabel(lift.code) },
             { key: "serialNumber", label: "出廠序號", children: lift.serialNumber },
             { key: "name", label: "名稱或描述", children: lift.name || "—" },
-            { key: "status", label: "狀態", children: LIFT_STATUS_LABEL[lift.status] },
+            { key: "status", label: "狀態", children: LIFT_DISPLAY_STATUS_LABEL[status] },
             { key: "repairs", label: "待處理報修", children: `${openRepairs} 件` },
             {
               key: "note",

@@ -33,9 +33,9 @@ async function user(name: string): Promise<User> {
 
 const as = (u: User): CommandContext => ({ actor: { type: "user", userId: u.id }, now });
 
-const PENDING_MESSAGE = "自走車 北廠 待查核（出廠序號 SN-9）還沒有車號，查核完才能預約";
+const PENDING_MESSAGE = "自走車 北廠 進場檢查中（出廠序號 SN-9）還沒有車號，進場檢查完才能預約";
 
-describe("待查核（還沒有車號）的自走車", () => {
+describe("進場檢查中（還沒有車號）的自走車", () => {
   it("使用者不能預約，聊天室預約前的檢查也擋下", async () => {
     const pending = await lift("SN-9", null);
     const ming = await user("王小明");
@@ -83,7 +83,7 @@ describe("待查核（還沒有車號）的自走車", () => {
     expect(result).toMatchObject({ ok: true, value: { liftCode: "A-09", liftSerialNumber: "SN-9" } });
   });
 
-  it("選車卡片（整段都可以預約的車）和某天可預約的車不列出待查核的車", async () => {
+  it("選車卡片（整段都可以預約的車）和某天可預約的車不列出進場檢查中的車", async () => {
     const a01 = await lift("SN-1", "A-01");
     await lift("SN-9", null);
 
@@ -92,7 +92,7 @@ describe("待查核（還沒有車號）的自走車", () => {
     expect((await rules.queries.availableLifts("2026-12-14")).map((l) => l.id)).toEqual([a01.id]);
   });
 
-  it("車況表仍然列出待查核的車，每一格標示待查核；排在同廠區有車號的車後面", async () => {
+  it("車況表仍然列出進場檢查中的車，每一格標示進場檢查中；排在同廠區有車號的車後面", async () => {
     const pending = await lift("SN-9", null);
     const a01 = await lift("SN-1", "A-01");
 

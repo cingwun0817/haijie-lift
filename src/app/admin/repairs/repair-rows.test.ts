@@ -21,7 +21,7 @@ describe("報修列表的自走車", () => {
     });
   });
 
-  it("換過去還沒有車號時顯示「待查核」", () => {
-    expect(repairLiftLabel({ siteId: north.id, site: north }, { siteId: south.id, code: null, serialNumber: "SN-1" }, south).label).toBe("南廠 待查核");
+  it("換過去還沒有車號時顯示「進場檢查中」", () => {
+    expect(repairLiftLabel({ siteId: north.id, site: north }, { siteId: south.id, code: null, serialNumber: "SN-1" }, south).label).toBe("南廠 進場檢查中");
   });
 });
