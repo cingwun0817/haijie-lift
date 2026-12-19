@@ -13,7 +13,8 @@
     "test:all": "vitest run",
     "lint": "eslint",
     "line:rich-menu": "tsx --env-file-if-exists=.env scripts/line-rich-menu.ts",
-    "brand:icons": "tsx scripts/brand-icons.ts"
+    "brand:icons": "tsx scripts/brand-icons.ts",
+    "verify:pr": "tsx scripts/verify-pr.ts"
   },
   "dependencies": {
     "@ant-design/cssinjs": "^2.2.0",
