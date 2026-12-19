@@ -2,7 +2,7 @@
 
 ## 畫面改動的確認
 
-不開瀏覽器做介面驗收或端對端測試（太耗 token）。有畫面的改動，最多用 curl 對開發環境確認改到的頁面回應正常、沒有伺服器錯誤。
+不開瀏覽器做介面驗收或端對端測試（太耗 token）。有畫面的改動，在這張 issue 自己的 worktree 啟動開發環境，用 curl 確認改到的頁面回應正常、沒有伺服器錯誤。這些 curl 寫進 PR 的驗收表格（見下面「開 PR 時的測試結果」），驗收時照表重跑。
 
 ## 開 PR 時的測試結果
 
@@ -11,12 +11,13 @@
 1. 型別檢查有沒有錯誤。
 2. 單元測試的檔案數、測試數、失敗數，並附上每個測試檔的測試數。
 3. 這次新增的測試涵蓋哪些行為。每一項都要對得上實際的測試名稱，沒有測試的行為不能寫。
+4. **驗收表格**：issue 的每一條驗收條件（和 code review 修正的項目）寫成「指令＋預期結果」，格式見 `docs/agents/pr-verification.md`。開 PR 前用 `npm run verify:pr -- --body-file <PR 說明的草稿> --cwd <這個 worktree>` 自己跑一次，全部通過才開 PR。
 
 有測試失敗時，照實寫出失敗的測試和輸出，不能只寫總數。
 
 ## 整合測試
 
-整合測試（`npm run test:int`，接 MariaDB）不在開發中、開 PR 前或驗收時例行執行。只有 owner 允許或主動要求時才跑。沒跑的時候，PR 說明和驗收報告要寫明「整合測試這次沒跑」；只能靠整合測試驗證的驗收條件，寫成「未驗證」，不能寫通過。
+整合測試（`npm run test:int`，接 MariaDB）太耗 token，開發單一功能、開 PR 和驗收時都不跑，PR 說明也不寫整合測試。只有 owner 主動要求時才跑。只能靠整合測試驗證的驗收條件，在驗收表格裡改用開發資料庫的查詢驗得到的部分，其餘寫成「讀程式」（見 `docs/agents/pr-verification.md`）。
 
 ## 開發流程：實作與驗收
 
@@ -33,30 +34,27 @@
 
 只改文件的 PR（只動 `*.md` 或 `docs/`）不需要驗收，確認沒有衝突後直接合併（合併條件見下面「合併」）。
 
-有改程式碼的 PR，由另一個 Sonnet agent 在同一個 worktree 驗收：
+有改程式碼的 PR，用 `/verify-pr <PR 編號>` 驗收：它叫用 Sonnet 驗收子代理人 `pr-verifier`（`.claude/agents/pr-verifier.md`），在 PR 分支的 worktree 做這些事：
 
-1. rebase 到最新的 `origin/main`（`git fetch origin && git rebase origin/main`）。
-2. `npm run typecheck`。
-3. `npm run lint`（ESLint 加入後才有；還沒加入前略過這一步）。
-4. `npm test`（單元測試）。
-5. 整合測試照上面「整合測試」的規則，owner 沒允許就不跑。要跑時用這個 worktree 的 `.env` 裡的資料庫（`TEST_DATABASE_URL`，見 README「多 worktree 開發」），不要指到別的 worktree 的資料庫。
-6. 讀 issue（`gh issue view <number>`），逐條核對驗收條件，每一條都寫出「通過／未通過」和依據（測試名稱或程式位置）。
+1. rebase 到最新的 `origin/main`。
+2. 跑 `npm run verify:pr -- <PR 編號>`（`scripts/verify-pr.ts`）：先跑型別檢查、lint、單元測試，再照 PR 說明的驗收表格逐列執行、逐字比對預期結果，只印出短表。比對交給腳本，指令的輸出不進到模型，省 token。
+3. 讀驗收表格裡標「讀程式」的列指定的程式，判斷通過或未通過。
 
-回報結果時寫出型別檢查、lint、單元測試的數字（有跑整合測試時也寫）和每條驗收條件的結果。
+驗收的步驟、合併的判斷和回報格式，以 `.claude/agents/pr-verifier.md` 為準。
 
-驗收 agent 不改功能程式碼。rebase 之後如果有衝突，不自己解，回報給實作 agent 處理。
+驗收 agent 不改功能程式碼、測試和 PR 說明。rebase 之後如果有衝突，不自己解，回報給實作 agent 處理。
 
 ### 退回與合併
 
 - 驗收沒過：把未通過的項目和重現方式交回原本的實作 agent 修，修完重新驗收。
-- 驗收全部通過：回報結果，然後由驗收 agent 直接合併。
+- 驗收全部通過（腳本的結束碼是 0，「讀程式」的列也都通過）：由驗收 agent 直接合併，再回報結果。
 
 合併條件：
 
 1. 只合併目標分支是 `main` 的 PR。疊在其他 PR 上的，等它改指向 `main` 後再處理。
 2. 合併前，所有檢查都要在最新的 `main` 上重跑過，而且全部通過。
 3. PR 有 owner 沒同意過的資料庫結構變更（新的 migration）時，不合併，先問 owner。#16、#17（兩個 PR）、#18 的 migration 已經同意過了；#71（工種 ENUM 加 `public_works`）、#72（預約主表加每天一列，見 ADR-0002）和 #75（自走車出廠序號與車號）的 schema 也在 2026-12-17 同意過了。
-4. 用 merge commit 合併（`gh pr merge <number> --merge --delete-branch`），合併後刪除分支。
+4. 用 merge commit 合併（`gh pr merge <number> --merge`），再用 `git push origin --delete <分支>` 刪除遠端分支。不用 `--delete-branch`：分支簽出在 worktree 裡時，它會動到本機的分支。
 
 每合併一個 PR，其他還開著的 PR 都要重新 rebase、重新驗收。
 
