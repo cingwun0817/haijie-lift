@@ -15,6 +15,11 @@ type State = {
   nextId: { site: number; lift: number; user: number; reservation: number; repair: number; audit: number; admin: number };
 };
 
+/** 依建立時間由新到舊、再依 id 由大到小排序 */
+function byNewestFirst(a: ReservationHeader, b: ReservationHeader): number {
+  return b.createdAt.getTime() - a.createdAt.getTime() || b.id - a.id;
+}
+
 /** 依開始日、再依 id 排序 */
 function byStartThenId(a: ReservationHeader, b: ReservationHeader): number {
   return a.startDate < b.startDate ? -1 : a.startDate > b.startDate ? 1 : a.id - b.id;
@@ -322,7 +327,7 @@ export function createMemoryStore(): Store {
               (filter.userId === undefined || r.userId === filter.userId) &&
               (filter.siteId === undefined || r.siteId === filter.siteId),
           )
-          .sort(byStartThenId)
+          .sort(byNewestFirst)
           .map(reservationOf);
         return filter.limit === undefined ? rows : rows.slice(0, filter.limit);
       },

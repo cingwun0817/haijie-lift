@@ -2227,7 +2227,8 @@ export function createReservationRules(store: Store) {
 
     /**
      * 預約管理頁：依日期範圍（和預約的範圍有重疊就列出）、預約當時的廠區、自走車、使用者篩選，包含已取消的預約；
-     * 依開始日、再依 id 排序，最多 RESERVATION_LIST_PAGE_SIZE 筆，符合的預約比這更多時 truncated 為 true。
+     * 依建立時間由新到舊、再依 id 由大到小排序（已取消的也一樣），最多 RESERVATION_LIST_PAGE_SIZE 筆（留下最新建立的），
+     * 符合的預約比這更多時 truncated 為 true。
      * 格式不對的日期忽略。使用者、自走車、廠區顯示目前的名字。
      */
     async reservationList(query: ReservationListQuery = {}): Promise<{ rows: ReservationListItem[]; truncated: boolean }> {

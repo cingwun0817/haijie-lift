@@ -183,7 +183,7 @@ export interface Store {
      * 任何一天那台車已有別的有效預約日時丟出 UniqueViolationError("liftDate")，不做任何修改。
      */
     reassign(id: number, to: ReservationLift): Promise<Reservation | null>;
-    /** 依條件（見 ReservationFilter）列出預約，包含已取消的；依開始日、再依 id 排序 */
+    /** 依條件（見 ReservationFilter）列出預約，包含已取消的；依建立時間由新到舊、再依 id 由大到小排序 */
     list(filter?: ReservationFilter): Promise<Reservation[]>;
     /** from 到 to（含）之間的有效預約日，依日期、再依自走車 id 排序 */
     listActiveDays(range: DateRange): Promise<ReservationDay[]>;

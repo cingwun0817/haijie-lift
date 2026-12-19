@@ -649,24 +649,28 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         expect(await store.reservations.list()).toEqual([r]);
       });
 
-      it("依條件列出預約（含已取消），日期範圍有重疊就列出，依開始日再依 id 排序；可以限制筆數", async () => {
+      it("依條件列出預約（含已取消），日期範圍有重疊就列出，依建立時間由新到舊、再依 id 由大到小排序；限制筆數時照這個順序截斷", async () => {
         const south = (await store.sites.insert({ name: "南廠", status: "active" })).id;
-        const late = await store.reservations.insert(base(lift1, user1, "2026-12-16", "2026-12-18"));
+        const hoursLater = (h: number) => new Date(createdAt.getTime() + h * 3_600_000);
+        // 開始日最晚，但最新建立
+        const late = await store.reservations.insert({ ...base(lift1, user1, "2026-12-16", "2026-12-18"), createdAt: hoursLater(2) });
         const early = await store.reservations.insert(base(lift2, user2, "2026-12-12", "2026-12-14"));
+        // 和 early 同時建立，id 比較大
         const southDay = await store.reservations.insert({ ...base(lift2, user1, "2026-12-15"), siteId: south });
-        const cancelled = await store.reservations.insert(base(lift1, user2, "2026-12-15"));
+        const cancelled = await store.reservations.insert({ ...base(lift1, user2, "2026-12-15"), createdAt: hoursLater(1) });
         await store.reservations.cancelDays(cancelled.id, { from: "2026-12-15", to: "2026-12-15" }, { at, by: { type: "user", userId: user2 }, reason: "user_cancelled" });
         const ids = async (filter: Parameters<Store["reservations"]["list"]>[0]) => (await store.reservations.list(filter)).map((r) => r.id);
 
-        expect(await ids(undefined)).toEqual([early.id, southDay.id, cancelled.id, late.id]);
-        expect(await ids({ from: "2026-12-14", to: "2026-12-15" })).toEqual([early.id, southDay.id, cancelled.id]);
+        expect(await ids(undefined)).toEqual([late.id, cancelled.id, southDay.id, early.id]);
+        expect(await ids({ from: "2026-12-14", to: "2026-12-15" })).toEqual([cancelled.id, southDay.id, early.id]);
         expect(await ids({ from: "2026-12-17" })).toEqual([late.id]);
         expect(await ids({ to: "2026-12-13" })).toEqual([early.id]);
-        expect(await ids({ liftId: lift1 })).toEqual([cancelled.id, late.id]);
-        expect(await ids({ userId: user1 })).toEqual([southDay.id, late.id]);
+        expect(await ids({ liftId: lift1 })).toEqual([late.id, cancelled.id]);
+        expect(await ids({ userId: user1 })).toEqual([late.id, southDay.id]);
         expect(await ids({ siteId: south })).toEqual([southDay.id]);
-        expect(await ids({ siteId: site, userId: user2 })).toEqual([early.id, cancelled.id]);
-        expect(await ids({ limit: 2 })).toEqual([early.id, southDay.id]);
+        expect(await ids({ siteId: site, userId: user2 })).toEqual([cancelled.id, early.id]);
+        expect(await ids({ limit: 2 })).toEqual([late.id, cancelled.id]);
+        expect(await ids({ limit: 3 })).toEqual([late.id, cancelled.id, southDay.id]);
       });
 
       it("預約記下的廠區不隨自走車換廠區而改變", async () => {

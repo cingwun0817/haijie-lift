@@ -297,7 +297,8 @@ describe("migration 0012_reservation_days", () => {
     await migrate(db.pool);
 
     const store = createMariaDbStore(db.pool);
-    const list = await store.reservations.list();
+    // list() 依建立時間排，這裡依編號重排來對照搬移前的資料
+    const list = (await store.reservations.list()).sort((a, b) => a.id - b.id);
     expect(list.map((r) => [r.id, r.startDate, r.endDate, r.liftId, r.siteId, r.userId, r.status, r.note])).toEqual([
       [11, "2026-12-14", "2026-12-14", 1, 1, 1, "active", "早上到場"],
       [12, "2026-12-15", "2026-12-15", 1, 1, 1, "cancelled", ""],
@@ -351,7 +352,7 @@ describe("migration 0012_reservation_days", () => {
     await migrate(db.pool);
 
     const store = createMariaDbStore(db.pool);
-    expect((await store.reservations.list()).map((r) => [r.id, r.startDate, r.status])).toEqual([
+    expect((await store.reservations.list()).sort((a, b) => a.id - b.id).map((r) => [r.id, r.startDate, r.status])).toEqual([
       [11, "2026-12-14", "active"],
       [12, "2026-12-15", "cancelled"],
       [13, "2026-12-15", "cancelled"],

@@ -1115,7 +1115,8 @@ describe("預約規則模組（MariaDB）", () => {
 
       expect(result.ok).toBe(true);
       const store = createMariaDbStore(db.pool);
-      const list = await store.reservations.list({ userId: ming.id });
+      // list() 依建立時間排，這裡依開始日重排來看拆成的三段
+      const list = (await store.reservations.list({ userId: ming.id })).sort((x, y) => x.startDate.localeCompare(y.startDate));
       expect(list.map((x) => [x.startDate, x.endDate, x.liftId, x.siteId, x.splitFromId])).toEqual([
         ["2026-12-20", "2026-12-21", a, siteId, null],
         ["2026-12-22", "2026-12-23", b.value.id, south.id, r.value.id],
