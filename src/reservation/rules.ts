@@ -1608,12 +1608,13 @@ export function createReservationRules(store: Store) {
       const today = taipeiDate(ctx.now);
       const outcome = await store.transaction(async (tx): Promise<Reservation | RuleError> => {
         // 上鎖順序同取消：車 → 使用者 → 預約；提早結束只取消日子，不新增預約
-        const plannedLift = await tx.lifts.lock(before.liftId);
+        await tx.lifts.lock(before.liftId);
         await tx.users.lock(before.userId);
         const current = await tx.reservations.lock(reservationId);
         if (!current || !current.activeRange) return reservationNotActive();
         if (expectedLiftId !== undefined && current.liftId !== expectedLiftId) return reservationReassigned();
-        const lift = current.liftId === before.liftId ? plannedLift : await tx.lifts.lock(current.liftId);
+        // 預約已經被改派到別台車時，也鎖住現在那台車
+        if (current.liftId !== before.liftId) await tx.lifts.lock(current.liftId);
         const recheck = cannotEndEarly(ctx.now, current);
         if (recheck) return recheck;
         const released = { from: addDaysToDate(today, 1), to: current.activeRange.to };
