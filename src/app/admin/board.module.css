@@ -1,0 +1,67 @@
+/* 車況表的手機版（小於 768px）：只用 media query 切換，手機打開時不會先閃一下電腦版面。
+   選擇器多疊一層 .board，優先度才會高過 antd 元件自己的樣式。 */
+
+/* 左側凍結的「自走車」欄寬；表格的欄寬和總捲動寬度都從這個變數算 */
+.board {
+  --board-lift-width: 150px;
+}
+
+.siteRow {
+  white-space: nowrap;
+}
+
+@media (max-width: 767.98px) {
+  .board {
+    --board-lift-width: 104px;
+  }
+
+  /* 標題列：日期範圍完整顯示，放不下時按鈕換到下一列 */
+  .board.board .header {
+    padding-inline: 16px;
+  }
+  .board.board .header :global(.ant-card-head-wrapper) {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .board.board .header .title {
+    flex: 1 0 auto;
+    overflow: visible;
+    font-size: 14px;
+  }
+  .board.board .header .extra {
+    margin-inline-start: auto;
+  }
+
+  /* 翻頁按鈕只留圖示 */
+  .board.board .pageNav {
+    gap: 4px;
+  }
+  .board.board .pageNav button {
+    padding-inline: 8px;
+  }
+  .navText {
+    display: none;
+  }
+
+  /* 「自走車」欄：廠區和車號可以換行，不顯示出廠序號和名稱 */
+  .board.board .liftLabel {
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .board.board .liftMeta {
+    display: none;
+  }
+  .board.board .repairTag {
+    padding-inline: 3px;
+  }
+  .siteRow {
+    flex-wrap: wrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* 廠區名稱換行時，圖示會單獨佔一行，所以不顯示 */
+  .board.board .siteRow :global(.anticon) {
+    display: none;
+  }
+}
