@@ -117,25 +117,31 @@ describe("管理者補登", () => {
     expect(tooLong).toEqual({ ok: false, error: { code: "invalid_input", message: "備註最多 200 個字" } });
   });
 
-  it("仍然遵守一天一車一人：那天這個人已經有預約時擋下，訊息寫出他的名字", async () => {
+  it("這段日期這個人已經預約了別台車時，還可以替他再補登另一台", async () => {
     const ming = await person("王小明");
     const a01 = await lift(north, "A-01");
     const b01 = await lift(south, "B-01");
+    await reserveFor(systemAdmin, ming, a01, "2026-12-01", undefined, "2026-12-03");
+
+    const result = await rules.commands.adminReserve(systemAdmin, { userId: ming.id, liftId: b01.id, startDate: "2026-12-02", endDate: "2026-12-04" });
+
+    expect(result.ok && result.value).toEqual(expect.objectContaining({ liftId: b01.id, userId: ming.id, startDate: "2026-12-02", endDate: "2026-12-04" }));
+  });
+
+  it("那天這個人已經預約了同一台車時擋下，訊息寫出他的名字", async () => {
+    const ming = await person("王小明");
+    const a01 = await lift(north, "A-01");
     await reserveFor(systemAdmin, ming, a01, "2026-12-01");
 
-    const result = await rules.commands.adminReserve(systemAdmin, { userId: ming.id, liftId: b01.id, startDate: "2026-12-01", endDate: "2026-12-01" });
+    const result = await rules.commands.adminReserve(systemAdmin, { userId: ming.id, liftId: a01.id, startDate: "2026-12-01", endDate: "2026-12-02" });
 
     expect(result).toEqual({
       ok: false,
-      error: {
-        code: "user_has_reservation",
-        message: "王小明在 12/1（二）已經預約了自走車 北廠 A-01，一天只能預約一台",
-        blockedDates: ["2026-12-01"],
-      },
+      error: { code: "lift_taken", message: "王小明在 12/1（二）已經預約了自走車 北廠 A-01", blockedDates: ["2026-12-01"] },
     });
   });
 
-  it("仍然遵守一天一車一人：那天這台車已經被別人預約時擋下", async () => {
+  it("仍然遵守一台車一天只屬於一個人：那天這台車已經被別人預約時擋下", async () => {
     const ming = await person("王小明");
     const hua = await person("李小華");
     const a01 = await lift(north, "A-01");
@@ -368,6 +374,32 @@ describe("管理者改派預約", () => {
     });
     expect(await store.reservations.findById(r.id)).toEqual(r);
     expect((await rules.queries.listAuditLog({ action: "reservation.reassigned" }))).toEqual([]);
+  });
+
+  it("預約的人當天已經有別台車時，仍然可以把這筆改派到另一台", async () => {
+    const ming = await person("王小明");
+    const a01 = await lift(north, "A-01");
+    const a02 = await lift(north, "A-02");
+    const b01 = await lift(south, "B-01");
+    const r = await reserveFor(systemAdmin, ming, a01, "2026-12-16");
+    await reserveFor(systemAdmin, ming, a02, "2026-12-16");
+
+    const result = await rules.commands.reassignReservation(systemAdmin, r.id, b01.id);
+
+    expect(result.ok && result.value.reassigned).toEqual(expect.objectContaining({ id: r.id, liftId: b01.id, userId: ming.id }));
+    const day16 = await rules.queries.dayStatus("2026-12-16");
+    expect(day16.filter((d) => d.reservation?.userId === ming.id).map((d) => d.lift.code).sort()).toEqual(["A-02", "B-01"]);
+  });
+
+  it("改派到預約的人當天自己已經預約的另一台車時擋下", async () => {
+    const ming = await person("王小明");
+    const a01 = await lift(north, "A-01");
+    const a02 = await lift(north, "A-02");
+    const r = await reserveFor(systemAdmin, ming, a01, "2026-12-16");
+    await reserveFor(systemAdmin, ming, a02, "2026-12-16");
+
+    expect(await rules.commands.reassignReservation(systemAdmin, r.id, a02.id)).toMatchObject({ ok: false, error: { code: "lift_taken", blockedDates: ["2026-12-16"] } });
+    expect(await store.reservations.findById(r.id)).toEqual(r);
   });
 
   it("新的車在維修中、或就是原本那台時擋下", async () => {

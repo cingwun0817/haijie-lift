@@ -118,9 +118,9 @@ describe("補登失敗時的說明", () => {
     });
   });
 
-  it("使用者在那幾天已經預約了別台：也放在日期欄位並列出卡住的日期", () => {
+  it("使用者在那幾天已經預約了同一台：也放在日期欄位並列出卡住的日期", () => {
     expect(
-      reserveErrorView({ code: "user_has_reservation", message: "王小明在 12/20（日）已經預約了別台自走車，一天只能預約一台", blockedDates: ["2026-12-20"] }),
+      reserveErrorView({ code: "lift_taken", message: "王小明在 12/20（日）已經預約了自走車 北廠 3", blockedDates: ["2026-12-20"] }),
     ).toEqual(expect.objectContaining({ field: "dates", blockedDates: "12/20（日）" }));
   });
 

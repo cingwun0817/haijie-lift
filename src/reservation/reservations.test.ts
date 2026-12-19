@@ -317,7 +317,7 @@ describe("哪台車能預約", () => {
   });
 });
 
-describe("一天一車一人", () => {
+describe("一台車一天只屬於一個人", () => {
   it("同一台車同一天已被預約時拒絕，並說明被誰預約", async () => {
     const a01 = await lift("A-01");
     const ming = await user("王小明");
@@ -343,20 +343,30 @@ describe("一天一車一人", () => {
     expect((await rules.commands.reserve(as(hua), { liftId: a01.id, startDate: "2026-12-15", endDate: "2026-12-15" })).ok).toBe(true);
   });
 
-  it("同一位使用者同一天已預約別台車時拒絕，並說明原因", async () => {
+  it("同一位使用者同一天已預約別台車時，還可以再預約另一台", async () => {
     const a01 = await lift("A-01");
     const b01 = await lift("B-01");
     const ming = await user("王小明");
     await rules.commands.reserve(as(ming), { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-14" });
 
-    expect(await rules.commands.reserve(as(ming), { liftId: b01.id, startDate: "2026-12-14", endDate: "2026-12-14" })).toEqual({
-      ok: false,
-      error: {
-        code: "user_has_reservation",
-        message: "你在 12/14（一）已經預約了自走車 北廠 A-01，一天只能預約一台",
-        blockedDates: ["2026-12-14"],
-      },
-    });
+    const result = await rules.commands.reserve(as(ming), { liftId: b01.id, startDate: "2026-12-14", endDate: "2026-12-14" });
+
+    expect(result.ok && result.value).toEqual(expect.objectContaining({ liftId: b01.id, userId: ming.id }));
+    expect((await rules.queries.myReservations(ming.id, now)).map((r) => r.lift.id).sort()).toEqual([a01.id, b01.id].sort());
+  });
+
+  it("同一位使用者同一天可以預約不同廠區的自走車", async () => {
+    const a01 = await lift("A-01");
+    const south = await rules.commands.createSite(admin, { name: "南廠" });
+    if (!south.ok) throw new Error("setup failed");
+    const s01 = await rules.commands.createLift(admin, { siteId: south.value.id, serialNumber: testSerialNumber(), code: "S-01", name: "南一號", note: "" });
+    if (!s01.ok) throw new Error("setup failed");
+    const ming = await user("王小明");
+    await rules.commands.reserve(as(ming), { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-14" });
+
+    const result = await rules.commands.reserve(as(ming), { liftId: s01.value.id, startDate: "2026-12-14", endDate: "2026-12-14" });
+
+    expect(result.ok && result.value).toEqual(expect.objectContaining({ liftId: s01.value.id, siteId: south.value.id }));
   });
 
   it("重複預約自己已經約好的同一台車時，說明已經預約過了", async () => {
@@ -366,7 +376,7 @@ describe("一天一車一人", () => {
 
     expect(await rules.commands.reserve(as(ming), { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-14" })).toEqual({
       ok: false,
-      error: { code: "user_has_reservation", message: "你在 12/14（一）已經預約了自走車 北廠 A-01", blockedDates: ["2026-12-14"] },
+      error: { code: "lift_taken", message: "你在 12/14（一）已經預約了自走車 北廠 A-01", blockedDates: ["2026-12-14"] },
     });
   });
 
@@ -563,7 +573,7 @@ describe("一段日期：整段成立或整段失敗", () => {
     expect((await rules.queries.listAuditLog()).filter((e) => e.action === "reservation.created")).toHaveLength(1);
   });
 
-  it("同一個人在重疊的日期預約第二台車：後送出的整段不成立，回傳重疊的日期", async () => {
+  it("同一個人在重疊的日期預約第二台車：整段成立，兩台車那幾天都是他的", async () => {
     const a01 = await lift("A-01");
     const b01 = await lift("B-01");
     const ming = await user("王小明");
@@ -571,28 +581,33 @@ describe("一段日期：整段成立或整段失敗", () => {
 
     const result = await rules.commands.reserve(as(ming), { liftId: b01.id, startDate: "2026-12-16", endDate: "2026-12-20" });
 
-    expect(result).toEqual({
-      ok: false,
-      error: {
-        code: "user_has_reservation",
-        message: "你在 12/16（三）已經預約了自走車 北廠 A-01，一天只能預約一台",
-        blockedDates: ["2026-12-16"],
-      },
-    });
-    expect((await rules.queries.dayStatus("2026-12-17")).find((d) => d.lift.id === b01.id)?.state).toBe("available");
+    expect(result.ok && [result.value.startDate, result.value.endDate]).toEqual(["2026-12-16", "2026-12-20"]);
+    const day16 = await rules.queries.dayStatus("2026-12-16");
+    expect(day16.map((d) => [d.lift.code, d.state, d.reservation?.userId])).toEqual([
+      ["A-01", "reserved", ming.id],
+      ["B-01", "reserved", ming.id],
+    ]);
   });
 
-  it("車被別人預約的日子和自己已有預約的日子都卡住時，回傳全部卡住的日期", async () => {
+  it("車被別人預約的日子和自己已預約這台車的日子都卡住時，回傳全部卡住的日期；自己預約別台車的日子不算", async () => {
     const a01 = await lift("A-01");
     const b01 = await lift("B-01");
     const ming = await user("王小明");
     const hua = await user("李小華");
     await rules.commands.reserve(as(hua), { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-14" });
+    await rules.commands.reserve(as(ming), { liftId: a01.id, startDate: "2026-12-16", endDate: "2026-12-16" });
     await rules.commands.reserve(as(ming), { liftId: b01.id, startDate: "2026-12-17", endDate: "2026-12-17" });
 
     const result = await rules.commands.reserve(as(ming), { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-18" });
 
-    expect(!result.ok && result.error).toEqual(expect.objectContaining({ code: "lift_taken", blockedDates: ["2026-12-14", "2026-12-17"] }));
+    expect(result).toEqual({
+      ok: false,
+      error: {
+        code: "lift_taken",
+        message: "自走車 北廠 A-01 在 12/14（一）已被李小華預約，請改選別台或換日期；你在 12/16（三）已經預約了自走車 北廠 A-01",
+        blockedDates: ["2026-12-14", "2026-12-16"],
+      },
+    });
   });
 
   it("前一段結束的隔天可以接著預約下一段", async () => {

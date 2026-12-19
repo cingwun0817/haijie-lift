@@ -60,9 +60,9 @@ export type Admin = { id: number; username: string; passwordHash: string };
 
 /**
  * 違反的唯一性約束：廠區名稱（siteName）、同一廠區內的車號（code）、出廠序號（serialNumber）、LINE user ID、管理者帳號，
- * 以及有效預約日的「同一台自走車同一天」（liftDate）和「同一位使用者同一天」（userDate）。
+ * 以及有效預約日的「同一台自走車同一天」（liftDate）。同一位使用者同一天可以有多台車的預約（ADR-0003）。
  */
-export type UniqueField = "siteName" | "code" | "serialNumber" | "lineUserId" | "username" | "liftDate" | "userDate";
+export type UniqueField = "siteName" | "code" | "serialNumber" | "lineUserId" | "username" | "liftDate";
 
 /** 違反唯一性約束（例如車號重複）時，儲存實作丟出這個錯誤。 */
 export class UniqueViolationError extends Error {
@@ -147,8 +147,8 @@ export interface Store {
   reservations: {
     /**
      * 建立一筆有效預約，連同 startDate 到 endDate（含）的每一天，在同一個交易裡寫入（交易外呼叫時也是整筆成立或不成立）。
-     * 任何一天已有同一台自走車的有效預約日時丟出 UniqueViolationError("liftDate")；
-     * 任何一天已有同一位使用者的有效預約日時丟出 UniqueViolationError("userDate")。丟出錯誤時什麼都沒有寫入。
+     * 任何一天已有同一台自走車的有效預約日時丟出 UniqueViolationError("liftDate")，什麼都沒有寫入。
+     * 同一位使用者同一天已有別台車的預約不影響。
      */
     insert(reservation: NewReservation): Promise<Reservation>;
     /** 找不到時回傳 null；已取消的預約也找得到 */

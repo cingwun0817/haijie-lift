@@ -211,11 +211,6 @@ function liftUniqueField(message: string): UniqueField {
   return message.includes("uq_lifts_serial_number") ? "serialNumber" : "code";
 }
 
-/** 違反的是哪一個「一天一車一人」的唯一索引 */
-function dayUniqueField(message: string): UniqueField {
-  return message.includes("uq_reservation_days_user_date") ? "userDate" : "liftDate";
-}
-
 const REPAIR_COLUMNS =
   "id, lift_id, site_id, reporter_id, description, status, created_at, resolution, resolved_at, resolved_by_type, resolved_by_id";
 
@@ -484,7 +479,7 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
       );
       const id = res.insertId;
       const dates = datesOf({ from: input.startDate, to: input.endDate });
-      await rethrowUnique(dayUniqueField, () =>
+      await rethrowUnique("liftDate", () =>
         db.query(
           "INSERT INTO reservation_days (reservation_id, date, lift_id, site_id, user_id, status) VALUES ?",
           [dates.map((date) => [id, date, input.liftId, input.siteId, input.userId, "active"])],

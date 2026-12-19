@@ -698,22 +698,48 @@ describe("預約自走車", () => {
     expect(client.sent.some((s) => s.kind === "push")).toBe(false);
   });
 
-  it("自己在範圍裡已經有預約時，回覆卡住的日期，不請他選廠區、不出現選車卡片", async () => {
+  it("自己在範圍裡已經有預約時，照常請他選廠區，選好廠區後照常列出車，上面提醒已經預約的日期和車", async () => {
     const a01 = await createLift("A-01", "一號車");
     await createLift("A-02", "二號車");
     const u1 = await activeUser("U1", "王小明");
     await rules.commands.reserve({ actor: { type: "user", userId: u1.id }, now }, { liftId: a01.id, startDate: "2026-12-15", endDate: "2026-12-16" });
 
     await send(postback("U1", "action=reserve-end&start=2026-12-14", "2026-12-20"));
+    expect(quickReplies()).toEqual([expect.objectContaining({ type: "postback", label: "北廠（1 台可預約）" })]);
 
-    expect(lastReply()).toEqual([expect.objectContaining({ type: "text" })]);
-    expect(lastReplyText()).toContain("你在 12/15（二）–12/16（三）（北廠 A-01）已經有預約了");
-    expect(quickReplies()).toEqual([]);
+    await send(postback("U1", `action=site&site=${(await site()).id}&start=2026-12-14&end=2026-12-20`));
 
-    // 舊的廠區按鈕也一樣擋下，不出現選車卡片
-    await send(postback("U1", `action=site&site=${(await site()).id}&start=2026-12-16&end=2026-12-18`));
-    expect(lastReplyText()).toContain("你在 12/16（三）（北廠 A-01）已經有預約了");
-    expect(bubbles(lastReply())).toEqual([]);
+    expect(lastReply().map((m) => m.type)).toEqual(["text", "flex"]);
+    expect(messagesText(lastReply().slice(0, 1))).toBe("提醒：你在 12/15（二）–12/16（三）已經預約了 北廠 A-01。");
+    expect(rows(lastReply()).map((r) => r.texts[0])).toEqual(["北廠 A-02"]);
+  });
+
+  it("自己在範圍裡沒有預約時，選車卡片上面沒有提醒", async () => {
+    await createLift("A-01", "一號車");
+    await activeUser("U1", "王小明");
+
+    await pickSite("U1", "2026-12-14");
+
+    expect(lastReply().map((m) => m.type)).toEqual(["flex"]);
+  });
+
+  it("在聊天室可以在重疊的日期預約第二台車：兩筆都成立", async () => {
+    await createLift("A-01", "一號車");
+    await createLift("A-02", "二號車");
+    const u1 = await activeUser("U1", "王小明");
+    for (const [start, end] of [["2026-12-14", "2026-12-16"], ["2026-12-16", "2026-12-18"]]) {
+      await pickSite("U1", start, "北廠", end);
+      const [book] = rows(lastReply())[0].buttons;
+      await send(postback("U1", (book as { data: string }).data));
+      await send(postback("U1", skipNoteButton().data));
+      expect(lastReplyText()).toContain("預約成功");
+    }
+
+    const mine = await rules.queries.myReservations(u1.id, now);
+    expect(mine.map((m) => [m.lift.code, m.reservation.startDate, m.reservation.endDate])).toEqual([
+      ["A-01", "2026-12-14", "2026-12-16"],
+      ["A-02", "2026-12-16", "2026-12-18"],
+    ]);
   });
 
   it("結束日不在範圍裡時（早於開始日或超過 14 天），說明原因並重新給選結束日的日期選擇器", async () => {
@@ -875,9 +901,10 @@ describe("預約自走車", () => {
     expect(receipt.texts).toEqual(
       expect.arrayContaining(["預約成功", "日期", "12/14（一）", "廠區", "北廠", "自走車", "A-01（一號車）", "備註", "早上 7 點到場"]),
     );
-    // 收據附「我的預約」按鈕，和圖文選單的「我的預約」相同；還在取消期限內，下面再附「取消預約」
+    // 收據附「我的預約」按鈕，和圖文選單的「我的預約」相同，和「同一段日期再預約一台」；還在取消期限內，下面再附「取消預約」
     expect(receipt.buttons).toEqual([
       expect.objectContaining({ type: "postback", label: "我的預約", data: "action=my-reservations" }),
+      expect.objectContaining({ type: "postback", label: "同一段日期再預約一台" }),
       expect.objectContaining({ type: "postback", label: "取消預約" }),
     ]);
     await send(postback("U1", (receipt.buttons[0] as { data: string }).data));
@@ -1329,7 +1356,7 @@ describe("一段日期的我的預約、取消與提早結束", () => {
     await send(postback("U1", (rows(lastReply())[0].buttons[0] as { data: string }).data));
     await send(postback("U1", skipNoteButton().data));
 
-    expect(bubbles(lastReply())[0].buttons.map((b) => b.label)).toEqual(["我的預約", "結束"]);
+    expect(bubbles(lastReply())[0].buttons.map((b) => b.label)).toEqual(["我的預約", "同一段日期再預約一台", "結束"]);
   });
 
   it("舊按鈕：預約已經結束（最後一天過了）時回覆原因，不問確認", async () => {
@@ -1424,13 +1451,13 @@ describe("預約收據上的「取消預約」", () => {
 
     const buttons = await reserveByChat("U1", "2026-12-14");
 
-    expect(buttons.map((b) => b.label)).toEqual(["我的預約", "取消預約"]);
+    expect(buttons.map((b) => b.label)).toEqual(["我的預約", "同一段日期再預約一台", "取消預約"]);
     const mine = await reservationOf(u1.id, "2026-12-14");
-    const params = new URLSearchParams(buttons[1].data);
+    const params = new URLSearchParams(buttons[2].data);
     expect(params.get("action")).toBe("cancel");
     expect(params.get("reservation")).toBe(String(mine!.reservation.id));
     expect(params.get("lift")).toBe(String(a01.id));
-    expect(buttons[1].displayText).toBe("取消預約 北廠 A-01 · 12/14（一）");
+    expect(buttons[2].displayText).toBe("取消預約 北廠 A-01 · 12/14（一）");
   });
 
   it("預約當天的收據沒有「取消預約」按鈕", async () => {
@@ -1439,7 +1466,7 @@ describe("預約收據上的「取消預約」", () => {
 
     const buttons = await reserveByChat("U1", "2026-12-13");
 
-    expect(buttons.map((b) => b.label)).toEqual(["我的預約"]);
+    expect(buttons.map((b) => b.label)).toEqual(["我的預約", "同一段日期再預約一台"]);
   });
 
   it("按「取消預約」後先問「確定取消？」，還不取消；按「算了」也不會取消", async () => {
@@ -2080,5 +2107,86 @@ describe("車號與出廠序號", () => {
 
     expect(bubbles(lastReply())[0].texts).toContain("北廠 A-01");
     expect(JSON.stringify(lastReply())).not.toContain("A-99");
+  });
+});
+
+describe("收據上的「同一段日期再預約一台」", () => {
+  /** 在聊天室預約這個廠區第一台可以預約的車，回傳收據上的「同一段日期再預約一台」按鈕 */
+  async function reserveAndGetAnother(lineUserId: string, start: string, end: string, siteName = "北廠") {
+    await pickSite(lineUserId, start, siteName, end);
+    const book = rows(lastReply())[0].buttons[0] as { data: string };
+    await send(postback(lineUserId, book.data));
+    await send(postback(lineUserId, skipNoteButton().data));
+    const button = bubbles(lastReply())[0]?.buttons.find((b) => b.label === "同一段日期再預約一台") as { data: string; displayText?: string } | undefined;
+    if (!button) throw new Error("收據上沒有「同一段日期再預約一台」");
+    return button;
+  }
+
+  it("按下去沿用這筆預約的日期和廠區，直接列出選車卡片，上面提醒剛預約的車；選了就能再預約一台", async () => {
+    await createLift("A-01", "一號車");
+    await createLift("A-02", "二號車");
+    await createLift("S-01", "南廠一號", "南廠");
+    const u1 = await activeUser("U1", "王小明");
+    const another = await reserveAndGetAnother("U1", "2026-12-14", "2026-12-16");
+
+    expect(another.displayText).toBe("再預約一台 · 12/14（一）–12/16（三）");
+    await send(postback("U1", another.data));
+
+    expect(messagesText(lastReply().slice(0, 1))).toBe("提醒：你在 12/14（一）–12/16（三）已經預約了 北廠 A-01。");
+    expect(lastReplyText()).toContain("12/14（一）–12/16（三），共 3 天 北廠可以預約的自走車：1 台");
+    expect(rows(lastReply()).map((r) => r.texts[0])).toEqual(["北廠 A-02"]);
+
+    await send(postback("U1", (rows(lastReply())[0].buttons[0] as { data: string }).data));
+    await send(postback("U1", skipNoteButton().data));
+    expect(lastReplyText()).toContain("預約成功");
+    const mine = await rules.queries.myReservations(u1.id, now);
+    expect(mine.map((m) => [m.lift.code, m.reservation.startDate, m.reservation.endDate])).toEqual([
+      ["A-01", "2026-12-14", "2026-12-16"],
+      ["A-02", "2026-12-14", "2026-12-16"],
+    ]);
+  });
+
+  it("收據上一律有這個按鈕；這段日期這個廠區沒有空車時，回覆沒有空車並提示重新點「預約自走車」改選別的廠區", async () => {
+    await createLift("A-01", "一號車");
+    await createLift("S-01", "南廠一號", "南廠");
+    await activeUser("U1", "王小明");
+    const another = await reserveAndGetAnother("U1", "2026-12-14", "2026-12-15");
+
+    await send(postback("U1", another.data));
+
+    expect(lastReply()).toEqual([expect.objectContaining({ type: "text" })]);
+    expect(lastReplyText()).toBe("北廠在 12/14（一）–12/15（二）已經沒有空車了。\n要再預約一台，請重新點「預約自走車」改選別的廠區。");
+  });
+});
+
+describe("我的預約超過一次回覆放得下的筆數", () => {
+  it("分頁：每頁 48 筆，最後附「第幾筆、共幾筆」和「下一頁」；按「下一頁」看到其餘的，頁數超過時給最後一頁", async () => {
+    const lifts = [];
+    for (const code of ["A-01", "A-02", "A-03", "A-04"]) lifts.push(await createLift(code, `${code} 號車`));
+    const u1 = await activeUser("U1", "王小明");
+    const ctx = { actor: { type: "user" as const, userId: u1.id }, now };
+    for (const l of lifts) {
+      for (let d = 14; d <= 26; d++) {
+        const date = `2026-12-${d}`;
+        const r = await rules.commands.reserve(ctx, { liftId: l.id, startDate: date, endDate: date });
+        if (!r.ok) throw new Error(r.error.message);
+      }
+    }
+
+    await send(menu("U1", "my-reservations"));
+
+    expect(lastReply().map((m) => m.type)).toEqual(["flex", "flex", "flex", "flex", "text"]);
+    expect(bubbles(lastReply())).toHaveLength(48);
+    expect(lastReply().at(-1)).toEqual(expect.objectContaining({ text: "第 1–48 筆，共 52 筆。按下方的「下一頁」看後面的預約。" }));
+    const [next] = quickReplies();
+    expect(next).toEqual(expect.objectContaining({ type: "postback", label: "下一頁", data: "action=my-reservations&page=2" }));
+
+    await send(postback("U1", (next as { data: string }).data));
+
+    expect(bubbles(lastReply())).toHaveLength(4);
+    expect(lastReply().at(-1)).toEqual({ type: "text", text: "第 49–52 筆，共 52 筆。" });
+
+    await send(postback("U1", "action=my-reservations&page=9"));
+    expect(lastReply().at(-1)).toEqual({ type: "text", text: "第 49–52 筆，共 52 筆。" });
   });
 });

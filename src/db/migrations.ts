@@ -315,6 +315,17 @@ export const migrations: { id: string; statements: string[] }[] = [
         MODIFY cancel_reason ENUM('user_cancelled', 'manager_cancelled', 'ended_early', 'maintenance', 'retired', 'user_disabled', 'lift_moved') NULL`,
     ],
   },
+  {
+    id: "0014_user_reserves_multiple_lifts",
+    // 同一位使用者同一天可以預約多台自走車（ADR-0003，owner 2026-12-19 核准）：拿掉每天的列上「一人一天」的唯一索引，
+    // 「一台車一天只屬於一個人」（uq_reservation_days_lift_date）保留。不用搬移資料。
+    // 外鍵 fk_reservation_days_user 需要以 user_id 開頭的索引：先加上一般索引，再拿掉唯一索引。
+    // 每一步都寫成可以重跑。
+    statements: [
+      `ALTER TABLE reservation_days ADD KEY IF NOT EXISTS idx_reservation_days_user_date (user_id, date)`,
+      `ALTER TABLE reservation_days DROP INDEX IF EXISTS uq_reservation_days_user_date`,
+    ],
+  },
 ];
 
 /**

@@ -10,9 +10,9 @@ import {
   type Site,
 } from "@/reservation/types";
 import type { FlexBox, FlexBubble, FlexButton, FlexMessage, FlexText, LineMessage, PostbackAction } from "./client";
-import { bookAction, cancelAction, repairLiftAction } from "./adapter";
+import { bookAction, bookAnotherAction, cancelAction, repairLiftAction } from "./adapter";
 import { COLOR, jsonBytes, LINE_LIMITS, LIST_BUTTON_LABEL_MAX, listLiftLabel } from "./flex";
-import { replies } from "./replies";
+import { MY_RESERVATIONS_PAGE_SIZE, RESERVED_REMINDER_MAX, replies } from "./replies";
 
 // 訊息組裝（Flex JSON、快速回覆）的單元測試：結構、顏色、按鈕，以及 LINE 的大小和數量上限。
 
@@ -68,6 +68,7 @@ const RANGE = { from: DATE, to: "2026-12-16" };
 const LONGEST_RANGE = { from: DATE, to: "2026-12-27" };
 
 const action = (label: string, data = "action=x"): PostbackAction => ({ type: "postback", label, data, displayText: label });
+const another = action("同一段日期再預約一台", "action=site&site=1&start=2026-12-14&end=2026-12-14&again=1");
 
 function bubbleOf(message: LineMessage): FlexBubble {
   if (message.type !== "flex" || message.contents.type !== "bubble") throw new Error("不是一張泡泡");
@@ -271,10 +272,10 @@ describe("快速回覆", () => {
 });
 
 describe("收據（Flex）", () => {
-  it("預約收據列出日期、廠區、自走車、備註，附「我的預約」按鈕", () => {
+  it("預約收據列出日期、廠區、自走車、備註，附「我的預約」和「同一段日期再預約一台」按鈕", () => {
     const my = action("我的預約", "action=my-reservations");
 
-    const message = replies.reserved({ ...reservation(1, 1, 7, "王小明"), note: "早上 7 點到場" }, lift(1, "A-01", "一號車"), site(), my);
+    const message = replies.reserved({ ...reservation(1, 1, 7, "王小明"), note: "早上 7 點到場" }, lift(1, "A-01", "一號車"), site(), my, another);
 
     expect(message.altText).toBe("預約成功：12/14（一） 北廠 A-01");
     expect(texts(message.contents).map((t) => t.text)).toEqual([
@@ -288,20 +289,20 @@ describe("收據（Flex）", () => {
       "備註",
       "早上 7 點到場",
     ]);
-    expect(buttons(message.contents).map((b) => b.action)).toEqual([my]);
+    expect(buttons(message.contents).map((b) => b.action)).toEqual([my, another]);
   });
 
-  it("給了「取消預約」時，接在「我的預約」下面（上下排列）；沒給時只有「我的預約」", () => {
+  it("給了「取消預約」時，接在「同一段日期再預約一台」下面（上下排列）；沒給時只有前兩個", () => {
     const my = action("我的預約", "action=my-reservations");
     const cancel = action("取消預約", "action=cancel&reservation=1&lift=1&date=2026-12-14");
 
-    const withCancel = bubbleOf(replies.reserved(reservation(1, 1, 7, "王小明"), lift(1, "A-01"), site(), my, cancel));
-    const without = bubbleOf(replies.reserved(reservation(1, 1, 7, "王小明"), lift(1, "A-01"), site(), my));
+    const withCancel = bubbleOf(replies.reserved(reservation(1, 1, 7, "王小明"), lift(1, "A-01"), site(), my, another, cancel));
+    const without = bubbleOf(replies.reserved(reservation(1, 1, 7, "王小明"), lift(1, "A-01"), site(), my, another));
 
     expect(withCancel.footer).toEqual(expect.objectContaining({ layout: "vertical" }));
-    expect(withCancel.footer!.contents.map((c) => (c as FlexButton).action)).toEqual([my, cancel]);
-    expect((withCancel.footer!.contents[1] as FlexButton).color).toBe(COLOR.danger);
-    expect(buttons(without).map((b) => b.action)).toEqual([my]);
+    expect(withCancel.footer!.contents.map((c) => (c as FlexButton).action)).toEqual([my, another, cancel]);
+    expect((withCancel.footer!.contents[2] as FlexButton).color).toBe(COLOR.danger);
+    expect(buttons(without).map((b) => b.action)).toEqual([my, another]);
   });
 
   it.each([
@@ -317,15 +318,15 @@ describe("收據（Flex）", () => {
     );
 
     const longest = { ...reservation(999_999_999, l.id, 7, "王小明"), endDate: LONGEST_RANGE.to, activeRange: LONGEST_RANGE, note: ch.repeat(RESERVATION_NOTE_MAX_LENGTH) };
-    const message = replies.reserved(longest, l, longSite, action("我的預約", "action=my-reservations"), cancel);
+    const message = replies.reserved(longest, l, longSite, action("我的預約", "action=my-reservations"), bookAnotherAction(longest), cancel);
 
-    expect(buttons(message.contents).map((b) => b.action.label)).toEqual(["我的預約", "取消預約"]);
+    expect(buttons(message.contents).map((b) => b.action.label)).toEqual(["我的預約", "同一段日期再預約一台", "取消預約"]);
     expect(jsonBytes(message.contents)).toBeLessThanOrEqual(LINE_LIMITS.bubbleBytes);
     expectWithinLimits(message);
   });
 
   it("沒有備註的預約收據不列備註", () => {
-    const message = replies.reserved(reservation(1, 1, 7, "王小明"), lift(1, "A-01"), site(), action("我的預約"));
+    const message = replies.reserved(reservation(1, 1, 7, "王小明"), lift(1, "A-01"), site(), action("我的預約"), another);
 
     expect(texts(message.contents).map((t) => t.text)).not.toContain("備註");
   });
@@ -369,6 +370,20 @@ describe("我的預約（Flex 輪播）與取消確認", () => {
     }
   });
 
+  it("分頁時：輪播之後附一則「第幾筆、共幾筆」，還有下一頁時附「下一頁」快速回覆；總共不超過 5 則訊息", () => {
+    const next = action("下一頁", "action=my-reservations&page=2");
+    const page = Array.from({ length: MY_RESERVATIONS_PAGE_SIZE }, (_, i) => item(i + 1));
+
+    const first = replies.myReservations(page, cancel, { total: 50, from: 1, next });
+    const last = replies.myReservations([item(49), item(50)], cancel, { total: 50, from: 49, next: null });
+
+    expect(first).toHaveLength(LINE_LIMITS.messages);
+    expect((first[0] as FlexMessage).altText).toBe("我的預約：共 50 筆");
+    expect(first.at(-1)).toEqual(expect.objectContaining({ type: "text", text: "第 1–48 筆，共 50 筆。按下方的「下一頁」看後面的預約。" }));
+    expect(first.at(-1)?.quickReply?.items.map((i) => i.action)).toEqual([next]);
+    expect(last.at(-1)).toEqual({ type: "text", text: "第 49–50 筆，共 50 筆。" });
+  });
+
   it("「確定取消？」卡片列出日期和自走車，附「確認」和「算了」兩個按鈕", () => {
     const confirm = action("確認", "action=cancel-confirm&reservation=1");
     const keep = action("算了", "action=cancel-keep");
@@ -406,8 +421,8 @@ describe("替代文字（altText）", () => {
     const flexMessages: LineMessage[] = [
       replies.liftCards(RANGE, [avail(l)], () => action("預約")),
       replies.repairPickLift([day(l)], {}, () => action("報修")),
-      replies.reserved(reservation(1, 1, 7, "王小明"), l, site(), my),
-      replies.reserved({ ...reservation(1, 1, 7, "王小明"), endDate: RANGE.to, activeRange: RANGE }, l, site(), my),
+      replies.reserved(reservation(1, 1, 7, "王小明"), l, site(), my, another),
+      replies.reserved({ ...reservation(1, 1, 7, "王小明"), endDate: RANGE.to, activeRange: RANGE }, l, site(), my, another),
       replies.confirmEndEarly({ reservation: reservation(1, 1, 7, "王小明"), lift: l, site: site(), cancellable: false, endableEarly: true }, DATE, my, my),
       replies.repairReported(DATE, l, site(), "壞".repeat(500)),
       ...replies.myReservations(
@@ -509,5 +524,29 @@ describe("列表列的按鈕版面（手機 LINE 不截斷）", () => {
 
   it("報修按鈕的文字是「報修」，displayText 仍帶出是哪一台", () => {
     expect(repairLiftAction(1, "北廠 A-01")).toMatchObject({ label: "報修", displayText: "報修 北廠 A-01" });
+  });
+});
+
+describe("選車卡片上面的提醒", () => {
+  const held = (n: number, siteName = "北廠", code = "A-01") =>
+    Array.from({ length: n }, (_, i) => ({
+      item: { reservation: reservation(i + 1, 1, 7, "王小明"), lift: lift(1, code), site: site(siteName), cancellable: true, endableEarly: false },
+      dates: ["2026-12-14", "2026-12-15"],
+    }));
+
+  it(`最多列 ${RESERVED_REMINDER_MAX} 筆，其餘寫出總共幾筆`, () => {
+    expect(replies.alreadyReservedReminder(held(2))).toEqual({
+      type: "text",
+      text: "提醒：你在 12/14（一）–12/15（二）已經預約了 北廠 A-01、12/14（一）–12/15（二）已經預約了 北廠 A-01。",
+    });
+    const many = replies.alreadyReservedReminder(held(RESERVED_REMINDER_MAX + 3));
+    expect(many.type === "text" && many.text.split("已經預約了").length - 1).toBe(RESERVED_REMINDER_MAX);
+    expect(many.type === "text" && many.text.endsWith(`，等 ${RESERVED_REMINDER_MAX + 3} 筆預約。`)).toBe(true);
+  });
+
+  it("預約很多、廠區名稱和車號都是最長值時，文字仍然在 LINE 的 5000 字內", () => {
+    const message = replies.alreadyReservedReminder(held(200, "北".repeat(SITE_NAME_MAX_LENGTH), "🚧".repeat(64)));
+
+    expect(message.type === "text" && [...message.text].length).toBeLessThanOrEqual(5000);
   });
 });

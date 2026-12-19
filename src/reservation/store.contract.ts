@@ -408,13 +408,23 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         expect(dates(await store.reservations.listActiveDays({ from: "2026-12-14", to: "2026-12-18" }))).toEqual(["2026-12-16"]);
       });
 
-      it("範圍裡任何一天同一位使用者已有有效預約日時整筆不成立", async () => {
+      it("同一位使用者在重疊的日子可以預約別台自走車", async () => {
+        const a = await store.reservations.insert(base(lift1, user1, "2026-12-18"));
+        const b = await store.reservations.insert(base(lift2, user1, "2026-12-14", "2026-12-18"));
+
+        expect(await store.reservations.listActiveDays({ from: "2026-12-18", to: "2026-12-18" })).toEqual([
+          day(a, "2026-12-18"),
+          day(b, "2026-12-18"),
+        ]);
+      });
+
+      it("同一位使用者對同一台自走車已經預約的日子不能再預約一次", async () => {
         await store.reservations.insert(base(lift1, user1, "2026-12-18"));
 
-        await expect(store.reservations.insert(base(lift2, user1, "2026-12-14", "2026-12-18"))).rejects.toEqual(
-          new UniqueViolationError("userDate"),
+        await expect(store.reservations.insert(base(lift1, user1, "2026-12-17", "2026-12-18"))).rejects.toEqual(
+          new UniqueViolationError("liftDate"),
         );
-        expect(await store.reservations.list({ liftId: lift2 })).toEqual([]);
+        expect((await store.reservations.list({ userId: user1 })).length).toBe(1);
       });
 
       it("建立者可以是管理者", async () => {

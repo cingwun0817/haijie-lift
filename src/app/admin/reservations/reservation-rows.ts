@@ -84,11 +84,11 @@ export type ReserveErrorField = "dates" | "userId" | "liftId" | null;
 
 /**
  * 補登失敗時畫面怎麼顯示：原因放在哪個欄位，有卡住的日期時另外列出（連續的日子合成一段）。
- * 日期不對、超過 14 天、有一天卡住（車被別人預約、使用者那天已經有預約）都放在日期欄位。
+ * 日期不對、超過 14 天、有一天卡住（車被別人預約、使用者那天已經預約了這台）都放在日期欄位。
  */
 export function reserveErrorView(error: RuleError): { field: ReserveErrorField; message: string; blockedDates: string | null } {
   const field: ReserveErrorField =
-    error.code === "lift_taken" || error.code === "user_has_reservation" || error.code === "date_out_of_range" || error.code === "invalid_input"
+    error.code === "lift_taken" || error.code === "date_out_of_range" || error.code === "invalid_input"
       ? "dates"
       : error.code === "user_not_active" || error.code === "user_not_found"
         ? "userId"

@@ -167,7 +167,7 @@ export type RegistrationDraft = {
 export type UserDisableOutcome = { user: User; cancelled: { reservation: Reservation; days: DateRange }[] };
 
 /**
- * 每位使用者的預約天數，只計算有效的日子（取消和提早結束釋出的日子不算）。
+ * 每位使用者的預約天數，只計算有效的日子（取消和提早結束釋出的日子不算）；每台車各自算，同一天預約 3 台算 3 天。
  * thisMonth 是日期落在台灣時間本月（1 日到月底，含之後的日期）的天數；total 是全部的天數。
  */
 export type ReservationDayCount = { thisMonth: number; total: number };
@@ -211,8 +211,8 @@ export const DAY_CANCEL_REASON_LABEL: Record<DayCancelReason, string> = {
 };
 
 /**
- * 預約日：一筆預約裡的某一天（ADR-0002）。「一天一車一人」由有效的預約日把關：
- * 同一天的有效預約日中，一台自走車和一位使用者都只能出現一次。
+ * 預約日：一筆預約裡的某一天（ADR-0002）。「一台車一天只屬於一個人」由有效的預約日把關：
+ * 同一天的有效預約日中，一台自走車只能出現一次；一位使用者可以出現多次（多台車，ADR-0003）。
  */
 export type ReservationDay = {
   reservationId: number;
@@ -537,7 +537,6 @@ export type RuleErrorCode =
   | "date_out_of_range"
   | "lift_taken"
   | "reassign_same_lift"
-  | "user_has_reservation"
   | "reservation_not_found"
   | "reservation_not_active"
   | "reservation_reassigned"
@@ -552,7 +551,7 @@ export type RuleError = {
   code: RuleErrorCode;
   /** 給人看的原因 */
   message: string;
-  /** 預約一段日期時卡住的日期（依日期排序）；只有 lift_taken、user_has_reservation 會帶 */
+  /** 預約一段日期時卡住的日期（依日期排序）；只有 lift_taken 會帶 */
   blockedDates?: string[];
 };
 

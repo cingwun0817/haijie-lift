@@ -43,7 +43,7 @@ import { activateUserAction, changeUserRoleAction, disableUserAction, updateUser
 
 /**
  * 列表的一列：使用者，加上目前的操作者能不能處理他、能不能調整他的角色、是不是操作者本人，
- * 以及他的預約天數（本月和累計，照有效天數算）
+ * 以及他的預約天數（本月和累計，照有效天數算，每台車各自算）
  */
 export type UserRow = User & {
   canManage: boolean;
@@ -465,7 +465,7 @@ export function UsersTable({
     },
     {
       title: (
-        <Tooltip title="照有效天數算：被取消和提早結束釋出的日子不算；本月包含本月還沒到的日期">
+        <Tooltip title="每台車各自算天數：同一天預約 2 台算 2 天。照有效天數算：被取消和提早結束釋出的日子不算；本月包含本月還沒到的日期">
           <span>預約天數（本月／累計）</span>
         </Tooltip>
       ),

@@ -4,7 +4,7 @@
 
 ## Status
 
-Accepted（已採用，owner 2026-12-17 核准）
+Accepted（已採用，owner 2026-12-17 核准）。「一個人一天只能有一台車」的部分已經被 ADR-0003 取代。
 
 ## Context
 

@@ -241,7 +241,6 @@ export function createMemoryStore(): Store {
         const dates = datesOf(range);
         const taken = state.reservationDays.filter((d) => d.status === "active" && dates.includes(d.date));
         if (taken.some((d) => d.liftId === input.liftId)) throw new UniqueViolationError("liftDate");
-        if (taken.some((d) => d.userId === input.userId)) throw new UniqueViolationError("userDate");
         const header: ReservationHeader = structuredClone({
           id: state.nextId.reservation++,
           startDate: input.startDate,

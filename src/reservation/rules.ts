@@ -1393,7 +1393,7 @@ export function createReservationRules(store: Store) {
 
     /**
      * 管理者補登：替任何已啟用的使用者預約一段日期，開始日不限制（包括過去），不受 30 天上限限制；
-     * 每段一樣最多 RESERVATION_MAX_DAYS 天，仍然遵守「一天一車一人」與整段成立或失敗，
+     * 每段一樣最多 RESERVATION_MAX_DAYS 天，仍然遵守「一台車一天只屬於一個人」與整段成立或失敗（這個人那幾天已經有別台車的預約也可以），
      * 維修中、已除役的自走車也不能預約。不推播。
      */
     async adminReserve(ctx: CommandContext, input: AdminReserveInput): Promise<CommandResult<Reservation>> {
@@ -1456,7 +1456,7 @@ export function createReservationRules(store: Store) {
           return disabledMessage ? { code: "user_not_active", message: disabledMessage } : userNotActiveForManager(me);
         }
         // 記下預約當時的廠區（以鎖住後讀到的為準）：之後車子換廠區，這筆預約仍屬於原本的廠區。
-        // 範圍裡任何一天違反「一天一車一人」時，儲存丟出唯一性錯誤，整筆撤回
+        // 範圍裡任何一天這台車已被預約時，儲存丟出唯一性錯誤，整筆撤回
         const reservation = await tx.reservations.insert({
           startDate: range.from,
           endDate: range.to,
@@ -1485,11 +1485,7 @@ export function createReservationRules(store: Store) {
       const raced = await describeConflict(range, lift, userId, who);
       if (raced) return fail(raced);
       // 對方的預約在這段期間又被取消了：仍依違反的約束回報
-      return fail(
-        err.field === "userDate"
-          ? { code: "user_has_reservation", message: `${who}在這段日期已經預約了別台自走車，一天只能預約一台`, blockedDates: [] }
-          : { code: "lift_taken", message: `自走車 ${labelOf(lift, site)} 在這段日期已被預約，請改選別台或換日期`, blockedDates: [] },
-      );
+      return fail({ code: "lift_taken", message: `自走車 ${labelOf(lift, site)} 在這段日期已被預約，請改選別台或換日期`, blockedDates: [] });
     }
   }
 
@@ -1961,38 +1957,23 @@ export function createReservationRules(store: Store) {
   }
 
   /**
-   * 範圍裡有哪幾天訂不到：這台車那天已被別人預約，或這個人那天已經預約了（別台或就是這台）。
-   * 有卡住的日子時回傳說明原因的錯誤，blockedDates 是所有卡住的日子；車被別人預約時是 lift_taken，否則是 user_has_reservation。
+   * 範圍裡有哪幾天這台車訂不到：那天已被別人預約，或這個人那天已經預約了這台車。
+   * 有卡住的日子時回傳 lift_taken，blockedDates 是所有卡住的日子。同一個人那天預約了別台車不算卡住（ADR-0003）。
    * who 是訊息裡稱呼這個人的方式：使用者自己預約時是「你」，管理者補登時是他的名字。
    */
   async function describeConflict(range: DateRange, lift: Lift, userId: number, who = "你"): Promise<RuleError | null> {
-    const days = await store.reservations.listActiveDays(range);
-    const takenByOthers = days.filter((d) => d.liftId === lift.id && d.userId !== userId);
-    const mine = days.filter((d) => d.userId === userId);
-    if (takenByOthers.length === 0 && mine.length === 0) return null;
+    const days = (await store.reservations.listActiveDays(range)).filter((d) => d.liftId === lift.id);
+    if (days.length === 0) return null;
     const label = labelOf(lift, await store.sites.findById(lift.siteId));
-    const blockedDates = [...new Set([...takenByOthers, ...mine].map((d) => d.date))].sort();
+    const takenByOthers = days.filter((d) => d.userId !== userId);
+    const mine = days.filter((d) => d.userId === userId);
     const parts: string[] = [];
-    let taken: RuleError | null = null;
     if (takenByOthers.length > 0) {
       const holders = await Promise.all(ascendingIds(takenByOthers.map((d) => d.userId)).map((id) => store.users.findById(id)));
-      taken = liftTakenOn(label, takenByOthers.map((d) => d.date), holders);
-      parts.push(taken.message);
+      parts.push(liftTakenOn(label, takenByOthers.map((d) => d.date), holders).message);
     }
-    if (mine.length > 0) {
-      // 已經預約的那幾台，以預約當時的廠區稱呼
-      const heldLabels = await Promise.all(
-        [...new Map(mine.map((d) => [d.liftId, d])).values()].map(async (d) => {
-          const [held, site] = await Promise.all([store.lifts.findById(d.liftId), store.sites.findById(d.siteId)]);
-          return held ? labelOf(held, site) : null;
-        }),
-      );
-      const which = heldLabels.length === 1 && heldLabels[0] ? `自走車 ${heldLabels[0]}` : "別台自走車";
-      const sameLift = mine.every((d) => d.liftId === lift.id);
-      const prefix = `${who}在 ${formatDatesLabel(mine.map((d) => d.date))}已經預約了${which}`;
-      parts.push(sameLift ? prefix : `${prefix}，一天只能預約一台`);
-    }
-    return { code: taken ? "lift_taken" : "user_has_reservation", message: parts.join("；"), blockedDates };
+    if (mine.length > 0) parts.push(`${who}在 ${formatDatesLabel(mine.map((d) => d.date))}已經預約了自走車 ${label}`);
+    return { code: "lift_taken", message: parts.join("；"), blockedDates: [...new Set(days.map((d) => d.date))].sort() };
   }
 
   /** 預約附上預約人目前的名字、電話和工種 */
@@ -2182,7 +2163,7 @@ export function createReservationRules(store: Store) {
 
     /**
      * 每位使用者的預約天數（只列出有有效日子的人）：本月（台灣時間）和累計，照有效的天數算，
-     * 取消和提早結束釋出的日子不算。本月是日期落在台灣時間本月 1 日到月底的天數，包含本月還沒到的日期。
+     * 每台車各自算（同一天預約 3 台算 3 天，ADR-0003），取消和提早結束釋出的日子不算。本月是日期落在台灣時間本月 1 日到月底的天數，包含本月還沒到的日期。
      */
     async reservationDayCounts(now: Date): Promise<Record<number, ReservationDayCount>> {
       const month = taipeiDate(now).slice(0, 7);
