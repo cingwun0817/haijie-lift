@@ -594,8 +594,9 @@ describe("預約規則模組（MariaDB）", () => {
     if (!a.ok || !b.ok) throw new Error("setup failed");
 
     const results = await Promise.all([
-      rules.commands.moveLift(admin, a.value.id, { siteId: south.value.id }),
-      rules.commands.moveLift(admin, b.value.id, { siteId: south.value.id }),
+      // 換廠區時舊車號會清空；兩台都同時填新車號 A-01，才會在南廠搶同一個車號
+      rules.commands.moveLift(admin, a.value.id, { siteId: south.value.id, code: "A-01" }),
+      rules.commands.moveLift(admin, b.value.id, { siteId: south.value.id, code: "A-01" }),
     ]);
 
     expect(results.filter((r) => r.ok)).toHaveLength(1);
@@ -986,7 +987,7 @@ describe("預約規則模組（MariaDB）", () => {
       expect(exported.value).toHaveLength(AUDIT_LOG_PAGE_SIZE + 2);
       const csv = auditLogCsv(exported.value);
       expect(csv.startsWith("\uFEFF紀錄編號,時間,")).toBe(true);
-      expect(csv.split("\r\n")[1]).toMatch(/^\d+,2026-12-02 08:08:21,系統管理員,系統管理員,平台,解除維修中,北廠,A-01,A-01 號車,,,$/);
+      expect(csv.split("\r\n")[1]).toMatch(/^\d+,2026-12-02 08:08:21,系統管理員,系統管理員,平台,解除維修中,北廠,A-01,[^,]+,A-01 號車,,,$/);
 
       const [entry] = await rules.queries.listAuditLog({ action: "audit_log.exported" });
       expect(entry).toMatchObject({
