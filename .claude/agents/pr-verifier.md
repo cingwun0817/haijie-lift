@@ -50,6 +50,17 @@ git push origin --delete <分支>
 
 不用 `gh pr merge --delete-branch`：這個分支簽出在 worktree 裡，`--delete-branch` 會動到本機的分支。只刪遠端分支。
 
+合併後接著關掉這個 PR 的 worktree 和容器（CLAUDE.md「合併」第 5 點）。主 clone 是 `git worktree list` 的第一列：
+
+```sh
+docker compose down -v                # 在這個 PR 的 worktree 裡：只刪它自己的容器和 volume
+cd <主 clone>
+git worktree remove <worktree>
+git branch -D <分支>
+```
+
+`git worktree remove` 因為有未 commit 的改動而拒絕時，不要加 `--force`，停下來回報。
+
 有任何一項不成立就**不合併**，回報給叫你的人，由原本的實作 agent 修。
 
 ## 回報
@@ -58,4 +69,4 @@ git push origin --delete <分支>
 2. issue 的驗收條件和表格的對應：每條對到哪幾列；有缺漏或對不上的寫出來。
 3. 腳本印出的基本檢查表和驗收表格短表，照原樣貼上。
 4. 「要讀程式」的列：每列的結果和依據。
-5. 有沒有合併；沒合併的話，列出未通過的項目和重現方式（那一列的指令、預期、實際）。
+5. 有沒有合併；沒合併的話，列出未通過的項目和重現方式（那一列的指令、預期、實際）。合併了的話，寫出 worktree 和容器有沒有關掉。
