@@ -526,7 +526,7 @@ export function LiftsTable({
 }) {
   const sitesById = useMemo(() => new Map(sites.map((s) => [s.id, s])), [sites]);
   // 廠區、狀態、關鍵字三個篩選值和頁碼由頁面統一管理，表格和手機的卡片清單共用；篩選條件改變時回到第 1 頁
-  const [filter, setFilter] = useState<LiftFilter>({ siteId: "all", status: "all", keyword: "" });
+  const [filter, setFilter] = useState<LiftFilter>({ siteId: "all", statuses: [], keyword: "" });
   const [page, setPage] = useState(1);
   const changeFilter = (next: Partial<LiftFilter>) => {
     setFilter((f) => ({ ...f, ...next }));
@@ -614,8 +614,7 @@ export function LiftsTable({
       width: 120,
       // 受控的狀態篩選：跟手機的狀態下拉選單改的是同一個值，篩選本身在 filterLifts 做
       filters: STATUS_ORDER.map((s) => ({ text: STATUS[s].label, value: s })),
-      filterMultiple: false,
-      filteredValue: filter.status === "all" ? null : [filter.status],
+      filteredValue: filter.statuses.length === 0 ? null : filter.statuses,
       render: (status: LiftStatus) => (
         <Tag color={STATUS[status].color} variant="filled">
           {STATUS[status].label}
@@ -740,8 +739,7 @@ export function LiftsTable({
           // 換頁和表頭的狀態篩選都寫回頁面的狀態；篩選改變時 changeFilter 回到第 1 頁
           onChange={(pagination, filters, _sorter, extra) => {
             if (extra.action === "filter") {
-              const status = filters.status?.[0];
-              changeFilter({ status: (status as LiftStatus | undefined) ?? "all" });
+              changeFilter({ statuses: (filters.status ?? []) as LiftStatus[] });
             } else if (extra.action === "paginate") {
               setPage(pagination.current ?? 1);
             }

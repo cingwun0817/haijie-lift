@@ -42,21 +42,22 @@ describe("自走車列表的篩選", () => {
   const ids = (l: Lift[]) => l.map((x) => x.id);
 
   it("廠區、狀態都是「全部」、關鍵字空白時不篩選，依廠區的順序排列", () => {
-    expect(ids(filterLifts(all, sites, { siteId: "all", status: "all", keyword: "" }))).toEqual([3, 1, 2, 4]);
+    expect(ids(filterLifts(all, sites, { siteId: "all", statuses: [], keyword: "" }))).toEqual([3, 1, 2, 4]);
   });
 
   it("依廠區篩選", () => {
-    expect(ids(filterLifts(all, sites, { siteId: 1, status: "all", keyword: "" }))).toEqual([1, 2, 4]);
+    expect(ids(filterLifts(all, sites, { siteId: 1, statuses: [], keyword: "" }))).toEqual([1, 2, 4]);
   });
 
-  it("依狀態篩選", () => {
-    expect(ids(filterLifts(all, sites, { siteId: "all", status: "available", keyword: "" }))).toEqual([1, 2]);
-    expect(ids(filterLifts(all, sites, { siteId: "all", status: "retired", keyword: "" }))).toEqual([4]);
+  it("依狀態篩選，可以同時選好幾個狀態", () => {
+    expect(ids(filterLifts(all, sites, { siteId: "all", statuses: ["available"], keyword: "" }))).toEqual([1, 2]);
+    expect(ids(filterLifts(all, sites, { siteId: "all", statuses: ["retired"], keyword: "" }))).toEqual([4]);
+    expect(ids(filterLifts(all, sites, { siteId: "all", statuses: ["available", "maintenance"], keyword: "" }))).toEqual([3, 1, 2]);
   });
 
   it("廠區、狀態、關鍵字三者同時套用", () => {
-    expect(ids(filterLifts(all, sites, { siteId: 1, status: "available", keyword: "待查核" }))).toEqual([2]);
-    expect(ids(filterLifts(all, sites, { siteId: 2, status: "available", keyword: "" }))).toEqual([]);
+    expect(ids(filterLifts(all, sites, { siteId: 1, statuses: ["available"], keyword: "待查核" }))).toEqual([2]);
+    expect(ids(filterLifts(all, sites, { siteId: 2, statuses: ["available"], keyword: "" }))).toEqual([]);
   });
 });
 

@@ -19,8 +19,8 @@ export function liftOptionLabel(lift: Pick<Lift, "code" | "serialNumber">, siteN
   return `${liftLabel(siteName, lift.code)}（${lift.serialNumber}）`;
 }
 
-/** 列表的篩選條件：廠區、狀態都可以是「全部」 */
-export type LiftFilter = { siteId: number | "all"; status: LiftStatus | "all"; keyword: string };
+/** 列表的篩選條件：廠區可以是「全部」；狀態可以選好幾個，沒有選（空陣列）就是「全部」 */
+export type LiftFilter = { siteId: number | "all"; statuses: LiftStatus[]; keyword: string };
 
 /** 依廠區、狀態、關鍵字篩出自走車，依廠區的順序排列；表格和手機的卡片清單共用 */
 export function filterLifts(lifts: Lift[], sites: Pick<Site, "id" | "name">[], filter: LiftFilter): Lift[] {
@@ -28,7 +28,7 @@ export function filterLifts(lifts: Lift[], sites: Pick<Site, "id" | "name">[], f
   const order = new Map(sites.map((s, i) => [s.id, i]));
   return lifts
     .filter((l) => filter.siteId === "all" || l.siteId === filter.siteId)
-    .filter((l) => filter.status === "all" || l.status === filter.status)
+    .filter((l) => filter.statuses.length === 0 || filter.statuses.includes(l.status))
     .filter((l) => matchesLiftKeyword(l, names.get(l.siteId) ?? "", filter.keyword))
     .sort((a, b) => (order.get(a.siteId) ?? 0) - (order.get(b.siteId) ?? 0));
 }
