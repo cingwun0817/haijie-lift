@@ -324,7 +324,7 @@ export function SitesTable({ sites }: { sites: SiteRow[] }) {
               rowKey="id"
               columns={columns}
               dataSource={sites}
-              pagination={{ current: page, pageSize: LIST_PAGE_SIZE, hideOnSinglePage: true, onChange: setPage }}
+              pagination={{ current: page, pageSize: LIST_PAGE_SIZE, hideOnSinglePage: true, showSizeChanger: false, onChange: setPage }}
               scroll={{ x: 640 }}
               locale={{ emptyText: empty }}
             />

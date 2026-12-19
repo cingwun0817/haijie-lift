@@ -873,7 +873,7 @@ export function LiftsTable({
                 rowKey="id"
                 columns={columns}
                 dataSource={visible}
-                pagination={{ current: page, pageSize: LIST_PAGE_SIZE, hideOnSinglePage: true }}
+                pagination={{ current: page, pageSize: LIST_PAGE_SIZE, hideOnSinglePage: true, showSizeChanger: false }}
                 // 換頁和表頭的狀態篩選都寫回頁面的狀態；篩選改變時 changeFilter 回到第 1 頁
                 onChange={(pagination, filters, _sorter, extra) => {
                   if (extra.action === "filter") {

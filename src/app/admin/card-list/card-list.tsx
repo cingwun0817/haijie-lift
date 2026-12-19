@@ -46,6 +46,8 @@ export function CardList<T>({
           pageSize={LIST_PAGE_SIZE}
           total={items.length}
           hideOnSinglePage
+          // 每頁筆數固定；antd 超過 50 筆時預設會多出每頁筆數的選單
+          showSizeChanger={false}
           onChange={onPageChange}
         />
       </div>
