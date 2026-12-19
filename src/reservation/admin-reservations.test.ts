@@ -15,6 +15,8 @@ import { testSerialNumber } from "@/reservation/test-serial";
 const now = new Date("2026-12-15T10:00:00+08:00");
 const systemAdmin: CommandContext = { actor: { type: "admin", adminId: 1 }, now };
 const onPlatform = (u: User): CommandContext => ({ actor: { type: "user", userId: u.id }, channel: "platform", now });
+/** 系統管理員在 now 之後幾個小時操作（同一天） */
+const later = (hours: number): CommandContext => ({ ...systemAdmin, now: new Date(now.getTime() + hours * 3_600_000) });
 const inChat = (u: User): CommandContext => ({ actor: { type: "user", userId: u.id }, channel: "chat", now });
 
 let store: Store;
@@ -449,6 +451,8 @@ describe("管理者處理一段日期", () => {
   /** 某位使用者的預約，依開始日排序：[開始日, 結束日, 車號, 廠區, 有效範圍] */
   async function segments(u: User) {
     const { rows } = await rules.queries.reservationList({ userId: u.id });
+    // 列表依建立時間排，這裡依開始日重排，方便看出一段預約被拆成哪幾段
+    rows.sort((a, b) => a.reservation.startDate.localeCompare(b.reservation.startDate) || a.reservation.id - b.reservation.id);
     return rows.map((r) => [r.reservation.startDate, r.reservation.endDate, r.lift.code, r.site.name, r.reservation.activeRange]);
   }
 
@@ -728,14 +732,15 @@ describe("預約管理頁", () => {
 
   const ids = (rows: { reservation: Reservation }[]) => rows.map((r) => r.reservation.id);
 
-  it("沒有條件時列出全部預約（含已取消），依日期排序；附上自走車、廠區、預約人、建立和取消的人，以及備註", async () => {
+  it("沒有條件時列出全部預約（含已取消）；附上自走車、廠區、預約人、建立和取消的人，以及備註", async () => {
     const { m1, h1, m2, h2, a01 } = await setup();
 
     const { rows, truncated } = await rules.queries.reservationList();
 
     expect(truncated).toBe(false);
-    expect(ids(rows)).toEqual([m1.id, h1.id, m2.id, h2.id]);
-    expect(rows[0]).toEqual({
+    // 同時建立，預約編號大的排前面
+    expect(ids(rows)).toEqual([h2.id, m2.id, h1.id, m1.id]);
+    expect(rows[3]).toEqual({
       reservation: expect.objectContaining({ note: "早上到", status: "active" }),
       lift: a01,
       site: north,
@@ -743,17 +748,17 @@ describe("預約管理頁", () => {
       createdByName: "系統管理員",
       cancelledByName: null,
     });
-    expect(rows[1].createdByName).toBe("陳經理");
-    expect(rows[3]).toEqual(expect.objectContaining({ reservation: expect.objectContaining({ status: "cancelled" }), cancelledByName: "陳經理" }));
+    expect(rows[2].createdByName).toBe("陳經理");
+    expect(rows[0]).toEqual(expect.objectContaining({ reservation: expect.objectContaining({ status: "cancelled" }), cancelledByName: "陳經理" }));
   });
 
   it("依日期範圍（含頭尾）、廠區、自走車、使用者篩選；多個條件要全部符合", async () => {
     const { ming, hua, a01, b01, m1, h1, m2, h2 } = await setup();
 
-    expect(ids((await rules.queries.reservationList({ from: "2026-12-15", to: "2026-12-16" })).rows)).toEqual([h1.id, m2.id, h2.id]);
-    expect(ids((await rules.queries.reservationList({ siteId: north.id })).rows)).toEqual([m1.id, h2.id]);
-    expect(ids((await rules.queries.reservationList({ liftId: b01.id })).rows)).toEqual([h1.id, m2.id]);
-    expect(ids((await rules.queries.reservationList({ userId: ming.id })).rows)).toEqual([m1.id, m2.id]);
+    expect(ids((await rules.queries.reservationList({ from: "2026-12-15", to: "2026-12-16" })).rows)).toEqual([h2.id, m2.id, h1.id]);
+    expect(ids((await rules.queries.reservationList({ siteId: north.id })).rows)).toEqual([h2.id, m1.id]);
+    expect(ids((await rules.queries.reservationList({ liftId: b01.id })).rows)).toEqual([m2.id, h1.id]);
+    expect(ids((await rules.queries.reservationList({ userId: ming.id })).rows)).toEqual([m2.id, m1.id]);
     expect(ids((await rules.queries.reservationList({ userId: hua.id, liftId: a01.id })).rows)).toEqual([h2.id]);
   });
 
@@ -779,11 +784,11 @@ describe("預約管理頁", () => {
 
     const { rows } = await rules.queries.reservationList({ from: "2026-12-18", to: "2026-12-20" });
 
-    expect(ids(rows)).toEqual([ended.id, later.id]);
+    expect(ids(rows)).toEqual([later.id, ended.id]);
     expect(ids(rows)).not.toContain(outside.id);
     expect(rows.map((r) => [r.reservation.status, r.reservation.endedEarly, r.reservation.activeDays, r.reservation.activeRange])).toEqual([
-      ["active", true, 2, { from: "2026-12-14", to: "2026-12-15" }],
       ["active", false, 6, { from: "2026-12-17", to: "2026-12-22" }],
+      ["active", true, 2, { from: "2026-12-14", to: "2026-12-15" }],
     ]);
   });
 
@@ -797,9 +802,10 @@ describe("預約管理頁", () => {
     const ranges = async (siteId: number) =>
       (await rules.queries.reservationList({ siteId })).rows.map((row) => [row.site.name, row.lift.code, row.reservation.activeRange]);
     expect(await ranges(south.id)).toEqual([["南廠", "5", { from: "2026-12-22", to: "2026-12-23" }]]);
+    // 拆出來的後段是新的預約，排在留下來的前段前面
     expect(await ranges(north.id)).toEqual([
-      ["北廠", "3", { from: "2026-12-20", to: "2026-12-21" }],
       ["北廠", "3", { from: "2026-12-24", to: "2026-12-25" }],
+      ["北廠", "3", { from: "2026-12-20", to: "2026-12-21" }],
     ]);
   });
 
@@ -809,17 +815,65 @@ describe("預約管理頁", () => {
     expect((await rules.queries.reservationList({ from: "not-a-date" })).rows).toHaveLength(4);
   });
 
-  it("超過一次能列出的筆數時，只列出前面的部分並標示 truncated", async () => {
+  it("依建立時間由新到舊排：開始日較晚但較新建立的預約排在前面", async () => {
     const ming = await person("王小明");
     const a01 = await lift(north, "A-01");
+    const early = await reserveFor(systemAdmin, ming, a01, "2026-12-16");
+    const late = await reserveFor(systemAdmin, ming, a01, "2026-12-28");
+    const newer = await reserveFor(later(1), ming, a01, "2026-12-20");
+
+    expect(ids((await rules.queries.reservationList()).rows)).toEqual([newer.id, late.id, early.id]);
+  });
+
+  it("已取消的預約照建立時間排，不沉到最下面", async () => {
+    const ming = await person("王小明");
+    const a01 = await lift(north, "A-01");
+    const older = await reserveFor(systemAdmin, ming, a01, "2026-12-16");
+    const cancelled = await reserveFor(later(1), ming, a01, "2026-12-18");
+    const newest = await reserveFor(later(2), ming, a01, "2026-12-20");
+    expect((await rules.commands.adminCancelReservation(later(3), cancelled.id)).ok).toBe(true);
+
+    const { rows } = await rules.queries.reservationList();
+
+    expect(ids(rows)).toEqual([newest.id, cancelled.id, older.id]);
+    expect(rows[1].reservation.status).toBe("cancelled");
+  });
+
+  it("改派一段預約其中幾天之後，拆出來的段落排在最前面，留下來的那段維持原本的位置", async () => {
+    const ming = await person("王小明");
+    const hua = await person("李小華");
+    const a03 = await lift(north, "3");
+    const b05 = await lift(south, "5");
+    const r = await reserveFor(systemAdmin, ming, a03, "2026-12-20", undefined, "2026-12-25");
+    const other = await reserveFor(later(1), hua, b05, "2026-12-16");
+    expect((await rules.commands.reassignReservation(later(2), r.id, b05.id, { from: "2026-12-24", to: "2026-12-25" })).ok).toBe(true);
+
+    const { rows } = await rules.queries.reservationList();
+
+    expect(rows.map((row) => [row.reservation.id, row.lift.code, row.reservation.activeRange])).toEqual([
+      [expect.any(Number), "5", { from: "2026-12-24", to: "2026-12-25" }],
+      [other.id, "5", { from: "2026-12-16", to: "2026-12-16" }],
+      [r.id, "3", { from: "2026-12-20", to: "2026-12-23" }],
+    ]);
+  });
+
+  it("超過一次能列出的筆數時，留下最新建立的那些並標示 truncated", async () => {
+    const ming = await person("王小明");
+    const a01 = await lift(north, "A-01");
+    const inserted: number[] = [];
     for (let i = 0; i <= RESERVATION_LIST_PAGE_SIZE; i++) {
       const date = new Date(Date.UTC(2026, 0, 1) + i * 86_400_000).toISOString().slice(0, 10);
-      await store.reservations.insert({ startDate: date, endDate: date, liftId: a01.id, siteId: north.id, liftCode: "A-01", liftSerialNumber: a01.serialNumber, userId: ming.id, createdAt: now, createdBy: systemAdmin.actor });
+      // 開始日越晚的越晚建立：最新建立的那筆開始日最晚，依開始日排會被截掉
+      const createdAt = new Date(now.getTime() - (RESERVATION_LIST_PAGE_SIZE - i) * 60_000);
+      const r = await store.reservations.insert({ startDate: date, endDate: date, liftId: a01.id, siteId: north.id, liftCode: "A-01", liftSerialNumber: a01.serialNumber, userId: ming.id, createdAt, createdBy: systemAdmin.actor });
+      inserted.push(r.id);
     }
 
     const { rows, truncated } = await rules.queries.reservationList();
 
     expect(rows).toHaveLength(RESERVATION_LIST_PAGE_SIZE);
     expect(truncated).toBe(true);
+    expect(ids(rows)[0]).toBe(inserted[RESERVATION_LIST_PAGE_SIZE]);
+    expect(ids(rows)).not.toContain(inserted[0]);
   });
 });

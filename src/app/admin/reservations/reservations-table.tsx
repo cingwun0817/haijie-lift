@@ -269,7 +269,7 @@ export function ReservationsTable({
         <Alert
           type="info"
           showIcon
-          title={`符合條件的預約超過 ${limit} 筆，只列出日期最早的 ${limit} 筆；請縮小日期範圍或加上其他條件。`}
+          title={`符合條件的預約超過 ${limit} 筆，只列出最新建立的 ${limit} 筆；請縮小日期範圍或加上其他條件。`}
         />
       )}
 

@@ -270,7 +270,7 @@ export type Reservation = {
  * 預約管理頁的篩選條件；沒有給的條件不篩選，給了多個條件時要全部符合。已取消的預約也包含在內。
  * - from／to：日期範圍（台灣時間的 YYYY-MM-DD，含頭尾）；預約的日期範圍和它有重疊就列出。
  * - siteId：預約當時的廠區。
- * - limit：最多回傳幾筆（依開始日、再依 id 排序，從最前面開始）。
+ * - limit：最多回傳幾筆（依建立時間由新到舊、再依 id 由大到小排序，從最前面開始）。
  */
 export type ReservationFilter = {
   from?: string;

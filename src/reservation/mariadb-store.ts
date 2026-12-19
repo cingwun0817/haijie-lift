@@ -592,7 +592,7 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
         where.push("site_id = ?");
         params.push(filter.siteId);
       }
-      let sql = `SELECT ${RESERVATION_COLUMNS} FROM reservations${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY start_date, id`;
+      let sql = `SELECT ${RESERVATION_COLUMNS} FROM reservations${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC, id DESC`;
       if (filter.limit !== undefined) {
         sql += " LIMIT ?";
         params.push(filter.limit);
