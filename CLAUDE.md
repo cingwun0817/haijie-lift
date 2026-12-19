@@ -53,7 +53,7 @@
 
 1. 只合併目標分支是 `main` 的 PR。疊在其他 PR 上的，等它改指向 `main` 後再處理。
 2. 合併前，所有檢查都要在最新的 `main` 上重跑過，而且全部通過。
-3. PR 有 owner 沒同意過的資料庫結構變更（新的 migration）時，不合併，先問 owner。#16、#17（兩個 PR）、#18 的 migration 已經同意過了；#71（工種 ENUM 加 `public_works`）、#72（預約主表加每天一列，見 ADR-0002）和 #75（自走車出廠序號與車號）的 schema 也在 2026-12-17 同意過了。
+3. PR 有 owner 沒同意過的資料庫結構變更（新的 migration）時，不合併，先問 owner。#16、#17（兩個 PR）、#18 的 migration 已經同意過了；#71（工種 ENUM 加 `public_works`）、#72（預約主表加每天一列，見 ADR-0002）和 #75（自走車出廠序號與車號）的 schema 也在 2026-12-17 同意過了；#88（拿掉 `reservation_days` 一人一天的唯一索引，見 ADR-0003，PR #89）的 schema 在 2026-12-19 同意過了。
 4. 用 merge commit 合併（`gh pr merge <number> --merge`），再用 `git push origin --delete <分支>` 刪除遠端分支。不用 `--delete-branch`：分支簽出在 worktree 裡時，它會動到本機的分支。
 
 每合併一個 PR，其他還開著的 PR 都要重新 rebase、重新驗收。
