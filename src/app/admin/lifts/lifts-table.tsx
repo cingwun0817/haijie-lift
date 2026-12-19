@@ -34,7 +34,7 @@ import {
 } from "antd";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
 import { LIFT_STATUS_LABEL, liftLabel, type Lift, type LiftStatus, type Site } from "@/reservation/types";
 import { liftCodeText, matchesLiftKeyword } from "./lift-rows";
@@ -248,6 +248,8 @@ function LiftForm({
   const [form] = Form.useForm<LiftFormValues>();
   const [pending, startTransition] = useTransition();
   const isEdit = editing.mode === "edit";
+  // 目前存在資料庫裡的出廠序號：修正成功、但其他欄位存檔失敗時，重送不會再修正一次
+  const [savedSerial, setSavedSerial] = useState(isEdit ? editing.lift.serialNumber : "");
   const activeSites = sites.filter((s) => s.status === "active");
   const initialValues: LiftFormValues = isEdit
     ? {
@@ -274,10 +276,13 @@ function LiftForm({
         // 最高管理者改了出廠序號時先修正出廠序號，成功後再存其他欄位
         const serialNumber = (values.serialNumber ?? "").trim();
         result =
-          canCorrectSerial && serialNumber !== editing.lift.serialNumber
+          canCorrectSerial && serialNumber !== savedSerial
             ? await correctLiftSerialNumberAction(editing.lift.id, serialNumber)
             : { ok: true };
-        if (result.ok) result = await updateLiftAction(editing.lift.id, input);
+        if (result.ok) {
+          setSavedSerial(serialNumber);
+          result = await updateLiftAction(editing.lift.id, input);
+        }
       } else {
         result = await createLiftAction({ ...input, siteId: values.siteId ?? 0, serialNumber: values.serialNumber });
       }
@@ -392,21 +397,29 @@ function MoveForm({
   const [form] = Form.useForm<MoveValues>();
   const [pending, startTransition] = useTransition();
   const [step, setStep] = useState<
-    | { kind: "form" }
+    | { kind: "form"; values?: MoveValues; error?: { field: "siteId" | "code"; message: string } }
     | { kind: "confirm"; values: MoveValues; affected: CancelledReservationItem[] }
     | { kind: "done"; siteName: string; cancelled: CancelledReservationItem[]; notifyFailed: number }
   >({ kind: "form" });
   const targets = sites.filter((s) => s.status === "active" && s.id !== lift.siteId);
   const siteName = (id?: number) => sites.find((s) => s.id === id)?.name ?? "新的廠區";
+  // 從確認步驟回到表單時，表單是重新掛載的：掛載後才把被擋下的原因寫到欄位下方
+  const formError = step.kind === "form" ? step.error : undefined;
+  useEffect(() => {
+    if (formError) form.setFields([{ name: formError.field, errors: [formError.message] }]);
+  }, [form, formError]);
 
   const move = (values: MoveValues, confirmed: boolean) =>
     startTransition(async () => {
       if (!values.siteId) return;
       const result = await moveLiftAction(lift.id, { siteId: values.siteId, code: values.code ?? "", confirmed });
       if (!result.ok) {
-        // 換廠區被擋下的原因：車號重複顯示在車號下方，其他（廠區停用、已滿等）顯示在廠區下方
-        setStep({ kind: "form" });
-        form.setFields([{ name: result.error.code === "lift_code_taken" ? "code" : "siteId", errors: [result.error.message] }]);
+        // 換廠區被擋下的原因：車號重複顯示在車號下方，其他（廠區停用、已滿等）顯示在廠區下方；保留剛才填的內容
+        setStep({
+          kind: "form",
+          values,
+          error: { field: result.error.code === "lift_code_taken" ? "code" : "siteId", message: result.error.message },
+        });
         return;
       }
       if (result.status === "needs_confirmation") {
@@ -466,7 +479,14 @@ function MoveForm({
   }
 
   return (
-    <Form<MoveValues> form={form} layout="vertical" onFinish={(v) => move(v, false)} disabled={pending} style={{ marginTop: 20 }}>
+    <Form<MoveValues>
+      form={form}
+      layout="vertical"
+      initialValues={step.values}
+      onFinish={(v) => move(v, false)}
+      disabled={pending}
+      style={{ marginTop: 20 }}
+    >
       <Alert
         type="info"
         showIcon

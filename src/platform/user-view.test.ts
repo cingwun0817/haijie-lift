@@ -100,6 +100,21 @@ describe("使用者的唯讀平台", () => {
     ]);
   });
 
+  it("待查核（還沒有車號）的車標示待查核，不會被當成可預約", async () => {
+    const north = await site("北廠");
+    const a01 = await lift(north, "A-01");
+    const created = await rules.commands.createLift(admin, { siteId: north.id, serialNumber: testSerialNumber(), name: "新車", note: "" });
+    if (!created.ok) throw new Error(created.error.message);
+    const ming = await user("王小明");
+
+    const view = await loadUserPlatform(rules, await viewerOf(ming), { date: "2026-12-15" }, now);
+
+    expect(view.days.map((d) => ({ liftId: d.liftId, code: d.code, state: d.state }))).toEqual([
+      { liftId: a01.id, code: "A-01", state: "available" },
+      { liftId: created.value.id, code: null, state: "pending_check" },
+    ]);
+  });
+
   it("不認得的廠區當作全部", async () => {
     const north = await site("北廠");
     const south = await site("南廠");

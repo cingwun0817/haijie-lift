@@ -131,7 +131,7 @@ export function ReservationsTable({
             {r.liftLabel}
           </Typography.Text>
           <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
-            {r.liftName}
+            {r.liftSerialNumber}　{r.liftName}
           </Typography.Text>
         </Flex>
       ),
