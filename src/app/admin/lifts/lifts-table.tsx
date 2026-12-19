@@ -37,7 +37,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
 import { LIFT_STATUS_LABEL, liftLabel, type Lift, type LiftStatus, type Site } from "@/reservation/types";
-import { liftCodeText, matchesLiftKeyword } from "./lift-rows";
+import { filterLifts, liftActions, liftCodeText, type LiftFilter } from "./lift-rows";
 import {
   correctLiftSerialNumberAction,
   createLiftAction,
@@ -62,13 +62,6 @@ const STATUS_CHANGE: Record<LiftStatus, { verb: string; icon: ReactNode; danger?
   maintenance: { verb: "設為維修中", icon: <ToolOutlined />, cascades: true },
   available: { verb: "解除維修中", icon: <CheckCircleOutlined />, cascades: false },
   retired: { verb: "除役", icon: <StopOutlined />, danger: true, cascades: true },
-};
-
-/** 目前狀態可以改成哪些狀態；已除役是永久的 */
-const NEXT_STATUSES: Record<LiftStatus, LiftStatus[]> = {
-  available: ["maintenance", "retired"],
-  maintenance: ["available", "retired"],
-  retired: [],
 };
 
 /** 狀態變更對話框：先確認，完成後列出被取消的預約 */
@@ -532,8 +525,13 @@ export function LiftsTable({
   canCorrectSerial: boolean;
 }) {
   const sitesById = useMemo(() => new Map(sites.map((s) => [s.id, s])), [sites]);
-  const siteOrder = useMemo(() => new Map(sites.map((s, i) => [s.id, i])), [sites]);
-  const [siteFilter, setSiteFilter] = useState<number | "all">("all");
+  // 廠區、狀態、關鍵字三個篩選值和頁碼由頁面統一管理，表格和手機的卡片清單共用；篩選條件改變時回到第 1 頁
+  const [filter, setFilter] = useState<LiftFilter>({ siteId: "all", statuses: [], keyword: "" });
+  const [page, setPage] = useState(1);
+  const changeFilter = (next: Partial<LiftFilter>) => {
+    setFilter((f) => ({ ...f, ...next }));
+    setPage(1);
+  };
   const { message } = App.useApp();
   const router = useRouter();
   const [statusDialog, setStatusDialog] = useState<StatusDialog | null>(null);
@@ -559,7 +557,6 @@ export function LiftsTable({
   const [editing, setEditing] = useState<Editing>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [openCount, setOpenCount] = useState(0);
-  const [keyword, setKeyword] = useState("");
 
   const counts = useMemo(() => {
     const c: Record<LiftStatus, number> = { available: 0, maintenance: 0, retired: 0 };
@@ -567,13 +564,8 @@ export function LiftsTable({
     return c;
   }, [lifts]);
 
-  // 依廠區排列；可以篩選廠區，用廠區、車號、出廠序號、名稱或備註搜尋
-  const visible = useMemo(() => {
-    return lifts
-      .filter((l) => siteFilter === "all" || l.siteId === siteFilter)
-      .filter((l) => matchesLiftKeyword(l, sitesById.get(l.siteId)?.name ?? "", keyword))
-      .sort((a, b) => (siteOrder.get(a.siteId) ?? 0) - (siteOrder.get(b.siteId) ?? 0));
-  }, [lifts, keyword, siteFilter, sitesById, siteOrder]);
+  // 依廠區排列；可以篩選廠區、狀態，用廠區、車號、出廠序號、名稱或備註搜尋
+  const visible = useMemo(() => filterLifts(lifts, sites, filter), [lifts, sites, filter]);
 
   const openDialog = (next: NonNullable<Editing>) => {
     setEditing(next);
@@ -585,7 +577,7 @@ export function LiftsTable({
   const openCreate = () =>
     openDialog({
       mode: "create",
-      siteId: siteFilter !== "all" && sitesById.get(siteFilter)?.status === "active" ? siteFilter : undefined,
+      siteId: filter.siteId !== "all" && sitesById.get(filter.siteId)?.status === "active" ? filter.siteId : undefined,
     });
   const saved = () => {
     setDialogOpen(false);
@@ -620,8 +612,9 @@ export function LiftsTable({
       title: "狀態",
       dataIndex: "status",
       width: 120,
+      // 受控的狀態篩選：跟手機的狀態下拉選單改的是同一個值，篩選本身在 filterLifts 做
       filters: STATUS_ORDER.map((s) => ({ text: STATUS[s].label, value: s })),
-      onFilter: (value, lift) => lift.status === value,
+      filteredValue: filter.statuses.length === 0 ? null : filter.statuses,
       render: (status: LiftStatus) => (
         <Tag color={STATUS[status].color} variant="filled">
           {STATUS[status].label}
@@ -641,20 +634,25 @@ export function LiftsTable({
       fixed: "right",
       align: "right",
       render: (_, lift) => {
-        const items: MenuProps["items"] = NEXT_STATUSES[lift.status].map((to) => ({
-          key: to,
-          label: STATUS_CHANGE[to].verb,
-          icon: STATUS_CHANGE[to].icon,
-          danger: STATUS_CHANGE[to].danger,
-        }));
+        const actions = liftActions(lift);
+        const items: MenuProps["items"] = actions.flatMap((a) =>
+          a.kind === "status"
+            ? [{ key: a.to, label: STATUS_CHANGE[a.to].verb, icon: STATUS_CHANGE[a.to].icon, danger: STATUS_CHANGE[a.to].danger }]
+            : [],
+        );
         return (
           <Flex justify="flex-end" gap={4}>
-            <Button type="text" size="small" icon={<EditOutlined />} onClick={() => openDialog({ mode: "edit", lift })}>
-              編輯
-            </Button>
-            <Button type="text" size="small" icon={<SwapOutlined />} onClick={() => openDialog({ mode: "move", lift })}>
-              換廠區
-            </Button>
+            {actions.map((a) =>
+              a.kind === "edit" ? (
+                <Button key="edit" type="text" size="small" icon={<EditOutlined />} onClick={() => openDialog({ mode: "edit", lift })}>
+                  編輯
+                </Button>
+              ) : a.kind === "move" ? (
+                <Button key="move" type="text" size="small" icon={<SwapOutlined />} onClick={() => openDialog({ mode: "move", lift })}>
+                  換廠區
+                </Button>
+              ) : null,
+            )}
             {items.length > 0 && (
               <Dropdown
                 trigger={["click"]}
@@ -719,8 +717,8 @@ export function LiftsTable({
         <Flex wrap gap={12} style={{ padding: 16 }}>
           <Select<number | "all">
             aria-label="篩選廠區"
-            value={siteFilter}
-            onChange={setSiteFilter}
+            value={filter.siteId}
+            onChange={(siteId) => changeFilter({ siteId })}
             options={[{ value: "all", label: "全部廠區" }, ...siteOptions(sites)]}
             style={{ width: 180 }}
           />
@@ -728,8 +726,8 @@ export function LiftsTable({
             allowClear
             prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
             placeholder="搜尋廠區、車號、出廠序號、名稱或備註"
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
+            value={filter.keyword}
+            onChange={(e) => changeFilter({ keyword: e.target.value })}
             style={{ maxWidth: 320 }}
           />
         </Flex>
@@ -737,7 +735,15 @@ export function LiftsTable({
           rowKey="id"
           columns={columns}
           dataSource={visible}
-          pagination={{ pageSize: 20, hideOnSinglePage: true }}
+          pagination={{ current: page, pageSize: 20, hideOnSinglePage: true }}
+          // 換頁和表頭的狀態篩選都寫回頁面的狀態；篩選改變時 changeFilter 回到第 1 頁
+          onChange={(pagination, filters, _sorter, extra) => {
+            if (extra.action === "filter") {
+              changeFilter({ statuses: (filters.status ?? []) as LiftStatus[] });
+            } else if (extra.action === "paginate") {
+              setPage(pagination.current ?? 1);
+            }
+          }}
           scroll={{ x: 1180 }}
           locale={{
             emptyText: (
