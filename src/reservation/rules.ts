@@ -929,7 +929,8 @@ export function createReservationRules(store: Store) {
 
     /**
      * 管理者修改名稱、備註和車號（給待查核的車車號，或改成別的車號；同一廠區內不能重複）。
-     * 已經有車號的車不能清空車號（換廠區時才會清空）。之前的預約和操作紀錄仍然是當時的車號。
+     * 已經有車號的車不能清空車號（換廠區時才會清空）；今天起還有有效預約的車不能改車號。
+     * 之前的預約和操作紀錄仍然是當時的車號。
      */
     async updateLift(ctx: CommandContext, liftId: number, raw: UpdateLiftInput): Promise<CommandResult<Lift>> {
       const op = await authorize(ctx, "platform.manage");
@@ -947,6 +948,13 @@ export function createReservationRules(store: Store) {
           const nextCode = code ? code.code : before.code;
           const site = await tx.sites.findById(before.siteId);
           if (nextCode === null && before.code !== null) return invalid("車號不能清空；換廠區時才會清空車號");
+          if (nextCode !== before.code) {
+            // 今天起還有有效預約時不能改車號：預約記下的是當時的車號，改了以後收據、推播和現場的車號會對不上，
+            // 舊車號也可能馬上給同廠區另一台車用。已經鎖住這台車，不會再有新的預約進來
+            const today = taipeiDate(ctx.now);
+            const upcoming = (await tx.reservations.listActiveDays({ from: today, to: LAST_DATE })).some((d) => d.liftId === liftId);
+            if (upcoming) return invalid(`${labelOf(before, site)} 今天起還有預約，不能改車號；等這些預約結束或取消後再改`);
+          }
           if (nextCode !== null && nextCode !== before.code) {
             const taken = await tx.lifts.findByCode(before.siteId, nextCode);
             if (taken && taken.id !== liftId) return liftCodeTaken(site ?? { id: before.siteId, name: "", status: "active" }, nextCode);

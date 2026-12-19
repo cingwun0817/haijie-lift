@@ -4,17 +4,18 @@ import { CheckOutlined, EnvironmentOutlined, ToolOutlined } from "@ant-design/ic
 import { App, Button, Card, Empty, Flex, Form, Input, Modal, Select, Table, Tag, Typography, type TableColumnsType } from "antd";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState, useTransition } from "react";
-import { liftLabel, REPAIR_STATUS_LABEL, REPAIR_TEXT_MAX_LENGTH, type RepairStatus } from "@/reservation/types";
+import { REPAIR_STATUS_LABEL, REPAIR_TEXT_MAX_LENGTH, type RepairStatus } from "@/reservation/types";
 import { resolveRepairAction } from "./actions";
 
 /** 列表的一列：只放畫面用得到的欄位，時間已經轉成台灣時間的文字 */
 export type RepairRow = {
   id: number;
-  /** 車號；待查核時是 null */
-  liftCode: string | null;
+  /** 這台車現在的廠區＋車號（見 repairLiftLabel） */
+  label: string;
+  /** 車子換過廠區時，報修當時的廠區；沒換過時是 null */
+  reportedAtSite: string | null;
+  serialNumber: string;
   liftName: string;
-  /** 報修當時的廠區 */
-  siteName: string;
   reporterName: string;
   description: string;
   status: RepairStatus;
@@ -109,11 +110,16 @@ export function RepairsTable({
       render: (_, r) => (
         <Flex vertical style={{ lineHeight: 1.3, minWidth: 0 }}>
           <Typography.Text strong ellipsis>
-            {liftLabel(r.siteName, r.liftCode)}
+            {r.label}
           </Typography.Text>
           <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
-            {r.liftName}
+            {r.serialNumber}　{r.liftName}
           </Typography.Text>
+          {r.reportedAtSite && (
+            <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
+              報修時在{r.reportedAtSite}
+            </Typography.Text>
+          )}
         </Flex>
       ),
     },
@@ -213,7 +219,7 @@ export function RepairsTable({
       </Card>
 
       <Modal
-        title={resolving ? `處理報修：${liftLabel(resolving.siteName, resolving.liftCode)}` : ""}
+        title={resolving ? `處理報修：${resolving.label}` : ""}
         open={resolving !== null}
         onCancel={() => setResolving(null)}
         footer={null}

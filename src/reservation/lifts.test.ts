@@ -240,6 +240,29 @@ describe("出廠序號與車號", () => {
     });
   });
 
+  it("今天起還有有效預約的車不能改車號，預約、收據和推播的車號才會一致；預約都過去了就可以改", async () => {
+    const created = await lift({ serialNumber: "SN-0001", code: "A-01" });
+    const registered = await rules.commands.registerUser(admin, { lineUserId: "U-ming", name: "王小明", phone: "0912345678", trade: "partition" });
+    if (!registered.ok) throw new Error(registered.error.message);
+    await rules.commands.activateUser(admin, registered.value.id);
+    const reserved = await rules.commands.adminReserve(admin, { userId: registered.value.id, liftId: created.id, startDate: "2026-12-13", endDate: "2026-12-15" });
+    if (!reserved.ok) throw new Error(reserved.error.message);
+    const before = await rules.queries.listAuditLog();
+
+    expect(await rules.commands.updateLift(admin, created.id, { name: "車", note: "", code: "A-99" })).toEqual({
+      ok: false,
+      error: { code: "invalid_input", message: "北廠 A-01 今天起還有預約，不能改車號；等這些預約結束或取消後再改" },
+    });
+    expect((await rules.queries.findLift(created.id))?.code).toBe("A-01");
+    expect(await rules.queries.listAuditLog()).toEqual(before);
+    // 車號不變時，名稱和備註照樣可以改
+    expect((await rules.commands.updateLift(admin, created.id, { name: "新名稱", note: "", code: "A-01" })).ok).toBe(true);
+
+    // 預約的日子都過去以後（12/16 起）就可以改
+    const later: CommandContext = { ...admin, now: new Date("2026-12-16T09:00:00+08:00") };
+    expect(await rules.commands.updateLift(later, created.id, { name: "新名稱", note: "", code: "A-99" })).toMatchObject({ ok: true, value: { code: "A-99" } });
+  });
+
   it("管理者不能修改出廠序號", async () => {
     const created = await lift({ serialNumber: "SN-0001", code: "A-01" });
     const manager = await onPlatform("manager");
