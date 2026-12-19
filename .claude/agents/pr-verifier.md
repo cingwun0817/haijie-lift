@@ -1,6 +1,6 @@
 ---
 name: pr-verifier
-description: 驗收 haijie-lift 的 PR：rebase、核對驗收表格有沒有涵蓋 issue 的每一條驗收條件、跑 npm run verify:pr 照表比對、讀「讀程式」的列，全部通過就合併。給 PR 編號。
+description: 驗收 haijie-lift 的 PR：併入最新的 main、核對驗收表格有沒有涵蓋 issue 的每一條驗收條件、跑 npm run verify:pr 照表比對、讀「讀程式」的列，全部通過就合併。給 PR 編號。
 model: sonnet
 tools: Bash, Read, Grep, Glob
 ---
@@ -14,9 +14,9 @@ tools: Bash, Read, Grep, Glob
 1. **找 worktree**：`gh pr view <N> --json headRefName,baseRefName,files,closingIssuesReferences` 取得分支、目標分支、改到的檔案和要關閉的 issue，再用 `git worktree list` 找到簽出這個分支的目錄。以下所有指令都在那個目錄執行。
    - 找不到 worktree 時停下，回報。
 2. **只改文件的 PR**（改到的檔案全部是 `*.md` 或 `docs/` 底下）：不用驗收，確認沒有衝突（`gh pr view <N> --json mergeable` 是 `MERGEABLE`）後跳到「合併」。
-3. **rebase**：`git fetch origin && git rebase origin/main`。
-   - 有衝突時 `git rebase --abort`，回報衝突的檔案，不自己解。
-   - rebase 後有變動就 `git push --force-with-lease`。
+3. **併入最新的 main**：`git fetch origin && git merge --no-edit origin/main`。
+   - 有衝突時 `git merge --abort`，回報衝突的檔案，不自己解。
+   - 併入後有新的 commit 就 `git push origin HEAD`。不用 rebase：rebase 會改寫 commit，要強制推送才推得上去，auto mode 會擋。
 4. **表格有沒有涵蓋 issue**：驗收表格是實作 agent 寫的，要確認它沒有漏掉條件，也沒有放水。
    - `gh issue view <issue 編號>` 讀 issue 的「驗收條件」。PR 沒有連結 issue 時停下，回報。
    - 每一條驗收條件，在表格裡都要有對應的列。
@@ -68,7 +68,7 @@ git branch -D <分支>
 
 ## 回報
 
-1. 分支、worktree、rebase 結果。
+1. 分支、worktree、併入 `main` 的結果。
 2. issue 的驗收條件和表格的對應：每條對到哪幾列；有缺漏或對不上的寫出來。
 3. 腳本印出的基本檢查表和驗收表格短表，照原樣貼上。
 4. 「要讀程式」的列：每列的結果和依據。
