@@ -1,13 +1,41 @@
-// 平台上自走車的顯示和搜尋：同時列出車號和出廠序號，任一個都能搜尋；沒有車號的顯示「待查核」。純函式，不讀資料庫。
+// 平台上自走車的顯示和搜尋：同時列出車號和出廠序號，任一個都能搜尋；沒有車號的顯示「進場檢查中」。純函式，不讀資料庫。
 
-import { liftCodeLabel, liftLabel, type Lift, type LiftStatus, type Site } from "@/reservation/types";
+import {
+  LIFT_DISPLAY_STATUS_LABEL,
+  liftCodeLabel,
+  liftLabel,
+  type Lift,
+  type LiftDisplayStatus,
+  type LiftStatus,
+  type Site,
+} from "@/reservation/types";
 
-/** 列表上的車號；待查核（還沒有車號）時是「待查核」 */
+/** 畫面上顯示的狀態，優先順序是已除役、維修中、進場檢查中（沒有車號）、可預約 */
+export function liftDisplayStatus(lift: Pick<Lift, "status" | "code">): LiftDisplayStatus {
+  if (lift.status === "available" && lift.code === null) return "pending_check";
+  return lift.status;
+}
+
+/** 顯示狀態的排列順序：統計卡片、狀態篩選和狀態說明都依這個順序 */
+export const LIFT_DISPLAY_STATUS_ORDER: readonly LiftDisplayStatus[] = ["available", "pending_check", "maintenance", "retired"];
+
+const LIFT_DISPLAY_STATUS_TEXT: Record<LiftDisplayStatus, string> = {
+  available: "已有車號，可以被預約。",
+  pending_check: "剛進廠區或剛換廠區，還沒有車號，不能被預約；填上車號後自動變成可預約。",
+  maintenance: "由管理者設定，不能被預約或使用；解除後才能再被預約。",
+  retired: "永久不再使用，不能被預約；過去的預約紀錄會保留。",
+};
+
+/** 狀態欄 ⓘ 的說明，每個狀態一行；桌機的表頭和手機的狀態篩選共用 */
+export const LIFT_DISPLAY_STATUS_HELP: readonly { status: LiftDisplayStatus; label: string; text: string }[] =
+  LIFT_DISPLAY_STATUS_ORDER.map((status) => ({ status, label: LIFT_DISPLAY_STATUS_LABEL[status], text: LIFT_DISPLAY_STATUS_TEXT[status] }));
+
+/** 列表上的車號；進場檢查中（還沒有車號）時是「進場檢查中」 */
 export function liftCodeText(lift: Pick<Lift, "code">): string {
   return liftCodeLabel(lift.code);
 }
 
-/** 列表的搜尋：廠區、車號（或「待查核」）、出廠序號、名稱、備註，任一個包含關鍵字就符合（不分大小寫）；關鍵字空白時都符合 */
+/** 列表的搜尋：廠區、車號（或「進場檢查中」）、出廠序號、名稱、備註，任一個包含關鍵字就符合（不分大小寫）；關鍵字空白時都符合 */
 export function matchesLiftKeyword(lift: Pick<Lift, "code" | "serialNumber" | "name" | "note">, siteName: string, keyword: string): boolean {
   const k = keyword.trim().toLowerCase();
   if (!k) return true;
@@ -19,16 +47,16 @@ export function liftOptionLabel(lift: Pick<Lift, "code" | "serialNumber">, siteN
   return `${liftLabel(siteName, lift.code)}（${lift.serialNumber}）`;
 }
 
-/** 列表的篩選條件：廠區可以是「全部」；狀態可以選好幾個，沒有選（空陣列）就是「全部」 */
-export type LiftFilter = { siteId: number | "all"; statuses: LiftStatus[]; keyword: string };
+/** 列表的篩選條件：廠區可以是「全部」；顯示狀態可以選好幾個，沒有選（空陣列）就是「全部」 */
+export type LiftFilter = { siteId: number | "all"; statuses: LiftDisplayStatus[]; keyword: string };
 
-/** 依廠區、狀態、關鍵字篩出自走車，依廠區的順序排列；表格和手機的卡片清單共用 */
+/** 依廠區、顯示狀態、關鍵字篩出自走車，依廠區的順序排列；表格和手機的卡片清單共用 */
 export function filterLifts(lifts: Lift[], sites: Pick<Site, "id" | "name">[], filter: LiftFilter): Lift[] {
   const names = new Map(sites.map((s) => [s.id, s.name]));
   const order = new Map(sites.map((s, i) => [s.id, i]));
   return lifts
     .filter((l) => filter.siteId === "all" || l.siteId === filter.siteId)
-    .filter((l) => filter.statuses.length === 0 || filter.statuses.includes(l.status))
+    .filter((l) => filter.statuses.length === 0 || filter.statuses.includes(liftDisplayStatus(l)))
     .filter((l) => matchesLiftKeyword(l, names.get(l.siteId) ?? "", filter.keyword))
     .sort((a, b) => (order.get(a.siteId) ?? 0) - (order.get(b.siteId) ?? 0));
 }

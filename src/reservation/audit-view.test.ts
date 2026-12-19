@@ -45,13 +45,13 @@ describe("操作紀錄的顯示", () => {
     });
   });
 
-  it("自走車的紀錄顯示當時的廠區和車號；沒有車號時顯示「待查核」，車號欄空著", () => {
+  it("自走車的紀錄顯示當時的廠區和車號；沒有車號時顯示「進場檢查中」，車號欄空著", () => {
     expect(
       describe1({ action: "lift.created", target: { type: "lift", id: 7 }, summary: { siteId: 1, siteName: "北廠", serialNumber: "SN-7", code: null, name: "一號車" } }),
-    ).toMatchObject({ targetLabel: "自走車 北廠 待查核", siteName: "北廠", liftCode: "", liftSerialNumber: "SN-7" });
+    ).toMatchObject({ targetLabel: "自走車 北廠 進場檢查中", siteName: "北廠", liftCode: "", liftSerialNumber: "SN-7" });
     expect(
       describe1({ action: "lift.updated", target: { type: "lift", id: 7 }, summary: { siteId: 1, code: "B-09", serialNumber: "SN-7", before: { code: null }, after: { code: "B-09" } } }),
-    ).toMatchObject({ targetLabel: "自走車 北廠 B-09", liftCode: "B-09", detail: "車號：待查核 → B-09" });
+    ).toMatchObject({ targetLabel: "自走車 北廠 B-09", liftCode: "B-09", detail: "車號：進場檢查中 → B-09" });
     expect(
       describe1({
         action: "lift.updated",
@@ -73,9 +73,9 @@ describe("操作紀錄的顯示", () => {
       },
     });
     expect(moved).toMatchObject({
-      targetLabel: "自走車 南區廠 待查核",
+      targetLabel: "自走車 南區廠 進場檢查中",
       liftSerialNumber: "SN-7",
-      detail: "廠區：北廠 → 南區廠；車號：A-01 → 待查核；連帶取消 2 筆預約",
+      detail: "廠區：北廠 → 南區廠；車號：A-01 → 進場檢查中；連帶取消 2 筆預約",
     });
     const cancelled = describe1({
       action: "reservation.cancelled",

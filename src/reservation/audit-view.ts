@@ -45,7 +45,7 @@ export type AuditEntryView = {
   detail: string;
   /**
    * 下載 CSV 的分欄，沒有時是空字串：
-   * 廠區（當時的廠區，顯示目前的名字）、車號（當時的；待查核時空著）、出廠序號（當時的）、自走車名稱（目前的）、
+   * 廠區（當時的廠區，顯示目前的名字）、車號（當時的；進場檢查中時空著）、出廠序號（當時的）、自走車名稱（目前的）、
    * 預約日期範圍（跟預約有關的紀錄才有，例如 2026-12-20 – 2026-12-25；只有一天時只寫那一天）、對象使用者（被預約、被改派、被停用等的人，目前的名字）。
    */
   siteName: string;
@@ -162,7 +162,7 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
   const siteName = (id: number | null, fallback = "") =>
     (id !== null ? lookups.sites.get(id)?.name : undefined) ?? fallback;
   const currentLift = (id: number | null) => (id !== null ? lookups.lifts.get(id) : undefined);
-  /** 紀錄當時的車號：摘要裡有這個欄位（null 是待查核）就用它，舊紀錄沒有時用這台車現在的 */
+  /** 紀錄當時的車號：摘要裡有這個欄位（null 是進場檢查中）就用它，舊紀錄沒有時用這台車現在的 */
   const codeAtTheTime = (side: Record<string, unknown>, key: string, liftId: number | null): string | null => {
     if (key in side) return typeof side[key] === "string" ? (side[key] as string) : null;
     return currentLift(liftId)?.code ?? null;

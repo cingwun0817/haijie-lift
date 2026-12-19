@@ -1,15 +1,24 @@
-// 自走車列表的顯示和搜尋：車號、出廠序號都列出，任一個都能搜尋；沒有車號的顯示「待查核」（#75）。
+// 自走車列表的顯示和搜尋：車號、出廠序號都列出，任一個都能搜尋；沒有車號的顯示「進場檢查中」（#75、#122）。
 import { describe, expect, it } from "vitest";
 import type { Lift } from "@/reservation/types";
-import { filterLifts, liftActions, liftCodeText, liftMenuEntries, liftOptionLabel, matchesLiftKeyword } from "./lift-rows";
+import {
+  LIFT_DISPLAY_STATUS_HELP,
+  filterLifts,
+  liftActions,
+  liftCodeText,
+  liftDisplayStatus,
+  liftMenuEntries,
+  liftOptionLabel,
+  matchesLiftKeyword,
+} from "./lift-rows";
 
 const a01: Lift = { id: 1, siteId: 1, serialNumber: "SN-2026-0001", code: "A-01", name: "一號車", note: "停在 B1", status: "available" };
 const pending: Lift = { id: 2, siteId: 1, serialNumber: "SN-2026-0002", code: null, name: "新車", note: "", status: "available" };
 
 describe("自走車列表", () => {
-  it("沒有車號的車顯示「待查核」代替車號", () => {
+  it("沒有車號的車顯示「進場檢查中」代替車號", () => {
     expect(liftCodeText(a01)).toBe("A-01");
-    expect(liftCodeText(pending)).toBe("待查核");
+    expect(liftCodeText(pending)).toBe("進場檢查中");
   });
 
   it("可以用車號或出廠序號搜尋（不分大小寫、部分符合即可），也可以用廠區、名稱、備註", () => {
@@ -22,15 +31,44 @@ describe("自走車列表", () => {
     expect(matchesLiftKeyword(pending, "北廠", "0002")).toBe(true);
   });
 
-  it("搜尋「待查核」找得到沒有車號的車；空白的關鍵字不篩選", () => {
-    expect(matchesLiftKeyword(pending, "北廠", "待查核")).toBe(true);
-    expect(matchesLiftKeyword(a01, "北廠", "待查核")).toBe(false);
+  it("搜尋「進場檢查中」找得到沒有車號的車；空白的關鍵字不篩選", () => {
+    expect(matchesLiftKeyword(pending, "北廠", "進場檢查中")).toBe(true);
+    expect(matchesLiftKeyword(a01, "北廠", "進場檢查中")).toBe(false);
     expect(matchesLiftKeyword(a01, "北廠", "  ")).toBe(true);
   });
 
   it("下拉選單的選項同時寫出廠區、車號和出廠序號，選單的搜尋用車號或出廠序號都找得到", () => {
     expect(liftOptionLabel(a01, "北廠")).toBe("北廠 A-01（SN-2026-0001）");
-    expect(liftOptionLabel(pending, "北廠")).toBe("北廠 待查核（SN-2026-0002）");
+    expect(liftOptionLabel(pending, "北廠")).toBe("北廠 進場檢查中（SN-2026-0002）");
+  });
+});
+
+describe("自走車的顯示狀態", () => {
+  it("有車號、可預約 → 可預約", () => {
+    expect(liftDisplayStatus({ status: "available", code: "A-01" })).toBe("available");
+  });
+
+  it("沒有車號、可預約 → 進場檢查中", () => {
+    expect(liftDisplayStatus({ status: "available", code: null })).toBe("pending_check");
+  });
+
+  it("維修中優先於進場檢查中：沒有車號、維修中 → 維修中", () => {
+    expect(liftDisplayStatus({ status: "maintenance", code: null })).toBe("maintenance");
+    expect(liftDisplayStatus({ status: "maintenance", code: "A-01" })).toBe("maintenance");
+  });
+
+  it("已除役最優先：不論有沒有車號 → 已除役", () => {
+    expect(liftDisplayStatus({ status: "retired", code: null })).toBe("retired");
+    expect(liftDisplayStatus({ status: "retired", code: "A-01" })).toBe("retired");
+  });
+
+  it("四個顯示狀態的說明依序各一行", () => {
+    expect(LIFT_DISPLAY_STATUS_HELP.map((h) => `${h.label}：${h.text}`)).toEqual([
+      "可預約：已有車號，可以被預約。",
+      "進場檢查中：剛進廠區或剛換廠區，還沒有車號，不能被預約；填上車號後自動變成可預約。",
+      "維修中：由管理者設定，不能被預約或使用；解除後才能再被預約。",
+      "已除役：永久不再使用，不能被預約；過去的預約紀錄會保留。",
+    ]);
   });
 });
 
@@ -50,13 +88,23 @@ describe("自走車列表的篩選", () => {
   });
 
   it("依狀態篩選，可以同時選好幾個狀態", () => {
-    expect(ids(filterLifts(all, sites, { siteId: "all", statuses: ["available"], keyword: "" }))).toEqual([1, 2]);
+    expect(ids(filterLifts(all, sites, { siteId: "all", statuses: ["available", "pending_check"], keyword: "" }))).toEqual([1, 2]);
     expect(ids(filterLifts(all, sites, { siteId: "all", statuses: ["retired"], keyword: "" }))).toEqual([4]);
-    expect(ids(filterLifts(all, sites, { siteId: "all", statuses: ["available", "maintenance"], keyword: "" }))).toEqual([3, 1, 2]);
+    expect(ids(filterLifts(all, sites, { siteId: "all", statuses: ["available", "maintenance"], keyword: "" }))).toEqual([3, 1]);
+  });
+
+  it("選「可預約」時不列出沒有車號的車；選「進場檢查中」只列出沒有車號、狀態是可預約的車", () => {
+    const pendingInMaintenance: Lift = { ...pending, id: 5, status: "maintenance" };
+    const pendingRetired: Lift = { ...pending, id: 6, status: "retired" };
+    const withPending = [...all, pendingInMaintenance, pendingRetired];
+    expect(ids(filterLifts(withPending, sites, { siteId: "all", statuses: ["available"], keyword: "" }))).toEqual([1]);
+    expect(ids(filterLifts(withPending, sites, { siteId: "all", statuses: ["pending_check"], keyword: "" }))).toEqual([2]);
+    expect(ids(filterLifts(withPending, sites, { siteId: "all", statuses: ["maintenance"], keyword: "" }))).toEqual([3, 5]);
   });
 
   it("廠區、狀態、關鍵字三者同時套用", () => {
-    expect(ids(filterLifts(all, sites, { siteId: 1, statuses: ["available"], keyword: "待查核" }))).toEqual([2]);
+    expect(ids(filterLifts(all, sites, { siteId: 1, statuses: ["pending_check"], keyword: "進場檢查中" }))).toEqual([2]);
+    expect(ids(filterLifts(all, sites, { siteId: 1, statuses: [], keyword: "進場檢查中" }))).toEqual([2]);
     expect(ids(filterLifts(all, sites, { siteId: 2, statuses: ["available"], keyword: "" }))).toEqual([]);
   });
 });
