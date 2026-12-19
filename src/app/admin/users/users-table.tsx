@@ -98,6 +98,14 @@ function LineBinding({ lineUserId }: { lineUserId: string }) {
   );
 }
 
+function withId(ids: ReadonlySet<number>, id: number): ReadonlySet<number> {
+  return new Set(ids).add(id);
+}
+
+function withoutId(ids: ReadonlySet<number>, id: number): ReadonlySet<number> {
+  return new Set([...ids].filter((i) => i !== id));
+}
+
 function StatusTag({ status }: { status: UserStatus }) {
   return (
     <Tag color={USER_STATUS[status].color} variant="filled">
@@ -388,8 +396,9 @@ export function UsersTable({
   const [editOpen, setEditOpen] = useState(false);
   const [keyword, setKeyword] = useState("");
   const [filtering, startFiltering] = useTransition();
-  const [activatingId, setActivatingId] = useState<number | null>(null);
-  const [disablingId, setDisablingId] = useState<number | null>(null);
+  // 啟用、停用處理中的人；可能同時處理好幾位，各自記錄，一位完成時不會清掉別人的
+  const [activatingIds, setActivatingIds] = useState<ReadonlySet<number>>(new Set());
+  const [disablingIds, setDisablingIds] = useState<ReadonlySet<number>>(new Set());
   // 表格和手機的卡片清單共用同一個頁碼；狀態篩選改變時（包含按上一頁回來）回到第 1 頁
   const [page, setPage] = useState(1);
   const [pageStatus, setPageStatus] = useState(status);
@@ -421,7 +430,7 @@ export function UsersTable({
     startFiltering(() => router.push(next === "all" ? pathname : `${pathname}?status=${next}`));
 
   const activate = async (user: User) => {
-    setActivatingId(user.id);
+    setActivatingIds((ids) => withId(ids, user.id));
     try {
       const result = await activateUserAction(user.id);
       if (!result.ok) {
@@ -433,12 +442,12 @@ export function UsersTable({
       }
       router.refresh();
     } finally {
-      setActivatingId(null);
+      setActivatingIds((ids) => withoutId(ids, user.id));
     }
   };
 
   const disable = async (user: User) => {
-    setDisablingId(user.id);
+    setDisablingIds((ids) => withId(ids, user.id));
     try {
       const result = await disableUserAction(user.id);
       if (!result.ok) {
@@ -465,7 +474,7 @@ export function UsersTable({
       }
       router.refresh();
     } finally {
-      setDisablingId(null);
+      setDisablingIds((ids) => withoutId(ids, user.id));
     }
   };
 
@@ -490,6 +499,9 @@ export function UsersTable({
     modal.confirm(confirm);
   };
 
+  // 連線中斷或伺服器出錯時，手機的確認對話框已經關閉，要另外提示
+  const requestFailed = (what: string) => message.error({ content: `${what}時發生錯誤，請重新整理確認狀態後再試`, duration: 6 });
+
   // 手機「⋯」選單的操作：啟用、停用先跳出畫面中央的確認對話框，內容跟電腦版的小確認框相同
   const selectFromMenu = (user: UserRow, key: string) => {
     const { activateConfirm, disableConfirm } = userRowActions(user);
@@ -503,7 +515,7 @@ export function UsersTable({
         okText: activateConfirm.okText,
         cancelText: "取消",
         // 不回傳 promise：對話框馬上關閉，處理中的狀態顯示在「⋯」按鈕上
-        onOk: () => void activate(user),
+        onOk: () => void activate(user).catch(() => requestFailed(`啟用 ${user.name}`)),
       });
     } else if (key === "disable" && disableConfirm) {
       modal.confirm({
@@ -513,7 +525,7 @@ export function UsersTable({
         okText: disableConfirm.okText,
         okButtonProps: { danger: disableConfirm.danger },
         cancelText: "取消",
-        onOk: () => void disable(user),
+        onOk: () => void disable(user).catch(() => requestFailed(`停用 ${user.name}`)),
       });
     }
   };
@@ -619,8 +631,8 @@ export function UsersTable({
         ) : (
           <RowActions
             user={user}
-            activating={activatingId === user.id}
-            disabling={disablingId === user.id}
+            activating={activatingIds.has(user.id)}
+            disabling={disablingIds.has(user.id)}
             onActivate={() => activate(user)}
             onDisable={() => disable(user)}
             onEdit={() => openEdit(user)}
@@ -676,7 +688,7 @@ export function UsersTable({
                     key={user.id}
                     user={user}
                     roleCell={roleCell(user)}
-                    busy={activatingId === user.id || disablingId === user.id}
+                    busy={activatingIds.has(user.id) || disablingIds.has(user.id)}
                     onSelect={(key) => selectFromMenu(user, key)}
                   />
                 )}
