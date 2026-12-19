@@ -15,6 +15,8 @@
 
 有測試失敗時，照實寫出失敗的測試和輸出，不能只寫總數。
 
+PR 說明裡要寫英文的 `Closes #<issue 編號>`（一張 issue 一行），合併 PR 時 GitHub 才會自動關閉 issue，驗收 agent 也靠它找到對應的 issue。中文的「關閉 #88」不會連動。
+
 ## 整合測試
 
 整合測試（`npm run test:int`，接 MariaDB）太耗 token，開發單一功能、開 PR 和驗收時都不跑，PR 說明也不寫整合測試。只有 owner 主動要求時才跑。只能靠整合測試驗證的驗收條件，在驗收表格裡改用開發資料庫的查詢驗得到的部分，其餘寫成「讀程式」（見 `docs/agents/pr-verification.md`）。
