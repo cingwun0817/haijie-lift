@@ -6,6 +6,7 @@ import {
   EditOutlined,
   EnvironmentOutlined,
   ExclamationCircleFilled,
+  MoreOutlined,
   PlusOutlined,
   SearchOutlined,
   StopOutlined,
@@ -24,6 +25,7 @@ import {
   Form,
   Input,
   Modal,
+  Pagination,
   Row,
   Select,
   Table,
@@ -37,7 +39,17 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
 import { LIFT_STATUS_LABEL, liftLabel, type Lift, type LiftStatus, type Site } from "@/reservation/types";
-import { filterLifts, liftActions, liftCodeText, type LiftFilter } from "./lift-rows";
+import {
+  filterLifts,
+  liftActions,
+  liftCodeText,
+  liftMenuEntries,
+  liftsOnPage,
+  LIFTS_PAGE_SIZE,
+  type LiftAction,
+  type LiftFilter,
+} from "./lift-rows";
+import styles from "./lifts.module.css";
 import {
   correctLiftSerialNumberAction,
   createLiftAction,
@@ -512,6 +524,71 @@ function MoveForm({
   );
 }
 
+/** 「⋯」選單的項目：從 liftMenuEntries 產生，攤平列出；key 是操作的種類（狀態變更是 status:<狀態>） */
+function cardMenuItems(lift: Lift): MenuProps["items"] {
+  return liftMenuEntries(lift).map((e) =>
+    e.kind === "divider"
+      ? { type: "divider" as const, key: "divider" }
+      : e.kind === "edit"
+        ? { key: "edit", label: "編輯", icon: <EditOutlined /> }
+        : e.kind === "move"
+          ? { key: "move", label: "換廠區", icon: <SwapOutlined /> }
+          : { key: `status:${e.to}`, label: STATUS_CHANGE[e.to].verb, icon: STATUS_CHANGE[e.to].icon, danger: STATUS_CHANGE[e.to].danger },
+  );
+}
+
+/** 把「⋯」選單的 key 還原成操作項目 */
+function actionOfKey(key: string): LiftAction {
+  if (key === "edit" || key === "move") return { kind: key };
+  return { kind: "status", to: key.slice("status:".length) as LiftStatus };
+}
+
+/**
+ * 手機的自走車卡片：第一行廠區＋車號（待查核用警示色）和狀態標籤，第二行名稱或描述，第三行出廠序號，有備註才顯示（最多兩行）。
+ * 點卡片進入詳細頁；右上角的「⋯」打開操作選單，不會進入詳細頁。
+ */
+function LiftCard({ lift, siteName, onAction }: { lift: Lift; siteName: string; onAction: (action: LiftAction) => void }) {
+  const pendingCode = lift.code === null;
+  return (
+    <div className={styles.card}>
+      <div className={styles.cardHead}>
+        {/* 連結用 ::after 撐滿整張卡片，點卡片任何地方都進入詳細頁 */}
+        <Link href={`/admin/lifts/${lift.id}`} className={styles.cardLink} title="查看這台車的詳細資料與操作紀錄">
+          {siteName}{" "}
+          <Typography.Text
+            type={pendingCode ? "warning" : undefined}
+            style={{ fontSize: "inherit", fontWeight: "inherit", color: pendingCode ? undefined : "inherit" }}
+          >
+            {liftCodeText(lift)}
+          </Typography.Text>
+        </Link>
+        <Tag color={STATUS[lift.status].color} variant="filled">
+          {STATUS[lift.status].label}
+        </Tag>
+        {/* 「⋯」疊在連結上面，點它只打開選單 */}
+        <Dropdown
+          trigger={["click"]}
+          placement="bottomRight"
+          menu={{ items: cardMenuItems(lift), onClick: ({ key }) => onAction(actionOfKey(key)) }}
+        >
+          <Button
+            type="text"
+            size="small"
+            className={styles.more}
+            icon={<MoreOutlined />}
+            aria-label={`${liftLabel(siteName, lift.code)} 的操作`}
+          />
+        </Dropdown>
+      </div>
+      <Typography.Text ellipsis>{lift.name}</Typography.Text>
+      <Typography.Text type="secondary" className={styles.serial} ellipsis>
+        {lift.serialNumber}
+      </Typography.Text>
+      {lift.note && <div className={styles.note}>{lift.note}</div>}
+    </div>
+  );
+}
+
 export function LiftsTable({
   lifts,
   sites,
@@ -583,6 +660,22 @@ export function LiftsTable({
     setDialogOpen(false);
     router.refresh();
   };
+  // 手機卡片「⋯」選單的操作，打開跟桌面版共用的對話框
+  const runAction = (lift: Lift, action: LiftAction) => {
+    if (action.kind === "edit") openDialog({ mode: "edit", lift });
+    else if (action.kind === "move") openDialog({ mode: "move", lift });
+    else openStatus(lift, action.to);
+  };
+  // 沒有車、或篩選後找不到車時的提示；表格和卡片清單共用
+  const empty = (
+    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={lifts.length === 0 ? "還沒有自走車" : "找不到符合的自走車"}>
+      {lifts.length === 0 && hasActiveSite && (
+        <Button type="primary" icon={<PlusOutlined />} onClick={() => openCreate()}>
+          新增第一台自走車
+        </Button>
+      )}
+    </Empty>
+  );
 
   const columns: TableColumnsType<Lift> = [
     {
@@ -714,52 +807,101 @@ export function LiftsTable({
       </Row>
 
       <Card variant="borderless" styles={{ body: { padding: 0 } }}>
-        <Flex wrap gap={12} style={{ padding: 16 }}>
-          <Select<number | "all">
-            aria-label="篩選廠區"
-            value={filter.siteId}
-            onChange={(siteId) => changeFilter({ siteId })}
-            options={[{ value: "all", label: "全部廠區" }, ...siteOptions(sites)]}
-            style={{ width: 180 }}
+        {/* 手機（小於 768px）：篩選列和卡片清單 */}
+        <div className={styles.mobileOnly} data-lift-view="cards">
+          <div className={styles.mobileFilters}>
+            <div className={styles.mobileFilterRow}>
+              <Select<number | "all">
+                aria-label="篩選廠區"
+                value={filter.siteId}
+                onChange={(siteId) => changeFilter({ siteId })}
+                options={[{ value: "all", label: "全部廠區" }, ...siteOptions(sites)]}
+              />
+              {/* 跟桌面版表頭的狀態篩選共用 filter.statuses；沒有選就是全部狀態 */}
+              <Select<LiftStatus[]>
+                aria-label="篩選狀態"
+                mode="multiple"
+                allowClear
+                maxTagCount="responsive"
+                placeholder="全部狀態"
+                value={filter.statuses}
+                onChange={(statuses) => changeFilter({ statuses })}
+                options={STATUS_ORDER.map((s) => ({ value: s, label: STATUS[s].label }))}
+              />
+            </div>
+            <Input
+              allowClear
+              prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
+              placeholder="搜尋廠區、車號、出廠序號、名稱或備註"
+              value={filter.keyword}
+              onChange={(e) => changeFilter({ keyword: e.target.value })}
+            />
+          </div>
+          {visible.length === 0 ? (
+            <div style={{ padding: "16px 16px 32px" }}>{empty}</div>
+          ) : (
+            <>
+              <div className={styles.cardList}>
+                {liftsOnPage(visible, page).map((lift) => (
+                  <LiftCard
+                    key={lift.id}
+                    lift={lift}
+                    siteName={sitesById.get(lift.siteId)?.name ?? ""}
+                    onAction={(action) => runAction(lift, action)}
+                  />
+                ))}
+              </div>
+              {/* 簡潔版頁碼，跟表格共用同一個頁碼 */}
+              <div className={styles.pager}>
+                <Pagination
+                  simple
+                  current={page}
+                  pageSize={LIFTS_PAGE_SIZE}
+                  total={visible.length}
+                  hideOnSinglePage
+                  onChange={setPage}
+                />
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* 桌面（大於等於 768px）：表格 */}
+        <div className={styles.desktopOnly} data-lift-view="table">
+          <Flex wrap gap={12} style={{ padding: 16 }}>
+            <Select<number | "all">
+              aria-label="篩選廠區"
+              value={filter.siteId}
+              onChange={(siteId) => changeFilter({ siteId })}
+              options={[{ value: "all", label: "全部廠區" }, ...siteOptions(sites)]}
+              style={{ width: 180 }}
+            />
+            <Input
+              allowClear
+              prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
+              placeholder="搜尋廠區、車號、出廠序號、名稱或備註"
+              value={filter.keyword}
+              onChange={(e) => changeFilter({ keyword: e.target.value })}
+              style={{ maxWidth: 320 }}
+            />
+          </Flex>
+          <Table<Lift>
+            rowKey="id"
+            columns={columns}
+            dataSource={visible}
+            pagination={{ current: page, pageSize: LIFTS_PAGE_SIZE, hideOnSinglePage: true }}
+            // 換頁和表頭的狀態篩選都寫回頁面的狀態；篩選改變時 changeFilter 回到第 1 頁
+            onChange={(pagination, filters, _sorter, extra) => {
+              if (extra.action === "filter") {
+                changeFilter({ statuses: (filters.status ?? []) as LiftStatus[] });
+              } else if (extra.action === "paginate") {
+                setPage(pagination.current ?? 1);
+              }
+            }}
+            scroll={{ x: 1180 }}
+            locale={{ emptyText: empty }}
           />
-          <Input
-            allowClear
-            prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
-            placeholder="搜尋廠區、車號、出廠序號、名稱或備註"
-            value={filter.keyword}
-            onChange={(e) => changeFilter({ keyword: e.target.value })}
-            style={{ maxWidth: 320 }}
-          />
-        </Flex>
-        <Table<Lift>
-          rowKey="id"
-          columns={columns}
-          dataSource={visible}
-          pagination={{ current: page, pageSize: 20, hideOnSinglePage: true }}
-          // 換頁和表頭的狀態篩選都寫回頁面的狀態；篩選改變時 changeFilter 回到第 1 頁
-          onChange={(pagination, filters, _sorter, extra) => {
-            if (extra.action === "filter") {
-              changeFilter({ statuses: (filters.status ?? []) as LiftStatus[] });
-            } else if (extra.action === "paginate") {
-              setPage(pagination.current ?? 1);
-            }
-          }}
-          scroll={{ x: 1180 }}
-          locale={{
-            emptyText: (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={lifts.length === 0 ? "還沒有自走車" : "找不到符合的自走車"}
-              >
-                {lifts.length === 0 && hasActiveSite && (
-                  <Button type="primary" icon={<PlusOutlined />} onClick={() => openCreate()}>
-                    新增第一台自走車
-                  </Button>
-                )}
-              </Empty>
-            ),
-          }}
-        />
+        </div>
       </Card>
 
       <Modal
