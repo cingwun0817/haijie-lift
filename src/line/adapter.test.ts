@@ -2158,3 +2158,35 @@ describe("收據上的「同一段日期再預約一台」", () => {
     expect(lastReplyText()).toBe("北廠在 12/14（一）–12/15（二）已經沒有空車了。\n要再預約一台，請重新點「預約自走車」改選別的廠區。");
   });
 });
+
+describe("我的預約超過一次回覆放得下的筆數", () => {
+  it("分頁：每頁 48 筆，最後附「第幾筆、共幾筆」和「下一頁」；按「下一頁」看到其餘的，頁數超過時給最後一頁", async () => {
+    const lifts = [];
+    for (const code of ["A-01", "A-02", "A-03", "A-04"]) lifts.push(await createLift(code, `${code} 號車`));
+    const u1 = await activeUser("U1", "王小明");
+    const ctx = { actor: { type: "user" as const, userId: u1.id }, now };
+    for (const l of lifts) {
+      for (let d = 14; d <= 26; d++) {
+        const date = `2026-12-${d}`;
+        const r = await rules.commands.reserve(ctx, { liftId: l.id, startDate: date, endDate: date });
+        if (!r.ok) throw new Error(r.error.message);
+      }
+    }
+
+    await send(menu("U1", "my-reservations"));
+
+    expect(lastReply().map((m) => m.type)).toEqual(["flex", "flex", "flex", "flex", "text"]);
+    expect(bubbles(lastReply())).toHaveLength(48);
+    expect(lastReply().at(-1)).toEqual(expect.objectContaining({ text: "第 1–48 筆，共 52 筆。按下方的「下一頁」看後面的預約。" }));
+    const [next] = quickReplies();
+    expect(next).toEqual(expect.objectContaining({ type: "postback", label: "下一頁", data: "action=my-reservations&page=2" }));
+
+    await send(postback("U1", (next as { data: string }).data));
+
+    expect(bubbles(lastReply())).toHaveLength(4);
+    expect(lastReply().at(-1)).toEqual({ type: "text", text: "第 49–52 筆，共 52 筆。" });
+
+    await send(postback("U1", "action=my-reservations&page=9"));
+    expect(lastReply().at(-1)).toEqual({ type: "text", text: "第 49–52 筆，共 52 筆。" });
+  });
+});

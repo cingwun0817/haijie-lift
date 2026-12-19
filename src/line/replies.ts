@@ -36,6 +36,12 @@ import { button, card, COLOR, field, flex, FULL_WIDTH_BUTTON_LABEL_MAX, LINE_LIM
 
 const text = (t: string): TextMessage => ({ type: "text", text: t });
 
+/** 選車卡片上面的提醒最多列出幾筆已經有的預約 */
+export const RESERVED_REMINDER_MAX = 5;
+
+/** 我的預約一次回覆最多幾筆：留一則訊息給「第幾筆、下一頁」，其餘每則一組輪播 */
+export const MY_RESERVATIONS_PAGE_SIZE = (LINE_LIMITS.messages - 1) * LINE_LIMITS.carouselBubbles;
+
 /** 一段日期的說明：只有一天時是那一天，例如「12/20（六）」；否則附上天數，例如「12/20（六）–12/25（四），共 6 天」 */
 export function formatPeriodLabel(range: DateRange): string {
   return range.from === range.to ? formatDateLabel(range.from) : `${formatRangeLabel(range)}，共 ${dayCount(range)} 天`;
@@ -241,11 +247,18 @@ export const replies = {
 
   /** 選好結束日後：說明原因，再給一次選結束日的日期選擇器 */
   endDateOutOfRange: (reason: string, range: DateRange, data: string) => datePicker(`${reason}，請重新選擇結束日。`, range, data),
-  /** 選車卡片上面的提醒：自己在選的日期裡已經有預約（仍然可以再預約別台），寫出已經預約的日期和車 */
-  alreadyReservedReminder: (held: { item: MyReservation; dates: string[] }[]) =>
-    text(
-      `提醒：你在 ${held.map(({ item, dates }) => `${formatDatesLabel(dates)}已經預約了 ${liftLabel(item.site.name, item.lift.code)}`).join("、")}。`,
-    ),
+  /**
+   * 選車卡片上面的提醒：自己在選的日期裡已經有預約（仍然可以再預約別台），寫出已經預約的日期和車。
+   * 最多列 RESERVED_REMINDER_MAX 筆，其餘寫「等 N 筆」，讓文字留在 LINE 的長度上限內
+   */
+  alreadyReservedReminder: (held: { item: MyReservation; dates: string[] }[]) => {
+    const listed = held
+      .slice(0, RESERVED_REMINDER_MAX)
+      .map(({ item, dates }) => `${formatDatesLabel(dates)}已經預約了 ${liftLabel(item.site.name, item.lift.code)}`)
+      .join("、");
+    const rest = held.length > RESERVED_REMINDER_MAX ? `，等 ${held.length} 筆預約` : "";
+    return text(`提醒：你在 ${listed}${rest}。`);
+  },
 
   /** 選好結束日後：快速回覆選廠區，附上整段都可以預約的台數 */
   pickSite: (
@@ -350,9 +363,25 @@ export const replies = {
   reserveFailed: (reason: string) => text(`預約失敗：${reason}`),
 
   noReservations: () => text("你目前沒有預約。\n點下方選單的「預約自走車」開始預約。"),
-  /** 我的預約：輪播，一段預約一張；期限前的附「取消」，已經開始、不是最後一天的附「結束」 */
-  myReservations: (items: MyReservation[], manage: (item: MyReservation) => PostbackAction | undefined): LineMessage[] =>
-    carousels(`我的預約：共 ${items.length} 筆`, items.map((item) => myReservationCard(item, manage))),
+  /**
+   * 我的預約：輪播，一段預約一張；期限前的附「取消」，已經開始、不是最後一天的附「結束」。
+   * 一次回覆放不下全部時，呼叫端只給這一頁的 items，並給 page：全部的筆數、這一頁從第幾筆開始，
+   * 還有下一頁時再給「下一頁」按鈕（放在最後一則文字的快速回覆）
+   */
+  myReservations: (
+    items: MyReservation[],
+    manage: (item: MyReservation) => PostbackAction | undefined,
+    page?: { total: number; from: number; next: PostbackAction | null },
+  ): LineMessage[] => {
+    const total = page?.total ?? items.length;
+    const cards = carousels(`我的預約：共 ${total} 筆`, items.map((item) => myReservationCard(item, manage)));
+    if (!page) return cards;
+    const shown = `第 ${page.from}–${page.from + items.length - 1} 筆，共 ${total} 筆。`;
+    return [
+      ...cards,
+      page.next ? textWithQuickReply(`${shown}按下方的「下一頁」看後面的預約。`, [page.next]) : text(shown),
+    ];
+  },
   /** 按下「取消」後先確認；按「確認」才整段取消，按「算了」保留 */
   confirmCancel: (item: MyReservation, confirm: PostbackAction, keep: PostbackAction): FlexMessage => {
     const { reservation, lift, site } = item;

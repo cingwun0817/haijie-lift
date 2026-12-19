@@ -12,7 +12,7 @@ import {
 import type { FlexBox, FlexBubble, FlexButton, FlexMessage, FlexText, LineMessage, PostbackAction } from "./client";
 import { bookAction, bookAnotherAction, cancelAction, repairLiftAction } from "./adapter";
 import { COLOR, jsonBytes, LINE_LIMITS, LIST_BUTTON_LABEL_MAX, listLiftLabel } from "./flex";
-import { replies } from "./replies";
+import { MY_RESERVATIONS_PAGE_SIZE, RESERVED_REMINDER_MAX, replies } from "./replies";
 
 // 訊息組裝（Flex JSON、快速回覆）的單元測試：結構、顏色、按鈕，以及 LINE 的大小和數量上限。
 
@@ -370,6 +370,20 @@ describe("我的預約（Flex 輪播）與取消確認", () => {
     }
   });
 
+  it("分頁時：輪播之後附一則「第幾筆、共幾筆」，還有下一頁時附「下一頁」快速回覆；總共不超過 5 則訊息", () => {
+    const next = action("下一頁", "action=my-reservations&page=2");
+    const page = Array.from({ length: MY_RESERVATIONS_PAGE_SIZE }, (_, i) => item(i + 1));
+
+    const first = replies.myReservations(page, cancel, { total: 50, from: 1, next });
+    const last = replies.myReservations([item(49), item(50)], cancel, { total: 50, from: 49, next: null });
+
+    expect(first).toHaveLength(LINE_LIMITS.messages);
+    expect((first[0] as FlexMessage).altText).toBe("我的預約：共 50 筆");
+    expect(first.at(-1)).toEqual(expect.objectContaining({ type: "text", text: "第 1–48 筆，共 50 筆。按下方的「下一頁」看後面的預約。" }));
+    expect(first.at(-1)?.quickReply?.items.map((i) => i.action)).toEqual([next]);
+    expect(last.at(-1)).toEqual({ type: "text", text: "第 49–50 筆，共 50 筆。" });
+  });
+
   it("「確定取消？」卡片列出日期和自走車，附「確認」和「算了」兩個按鈕", () => {
     const confirm = action("確認", "action=cancel-confirm&reservation=1");
     const keep = action("算了", "action=cancel-keep");
@@ -510,5 +524,29 @@ describe("列表列的按鈕版面（手機 LINE 不截斷）", () => {
 
   it("報修按鈕的文字是「報修」，displayText 仍帶出是哪一台", () => {
     expect(repairLiftAction(1, "北廠 A-01")).toMatchObject({ label: "報修", displayText: "報修 北廠 A-01" });
+  });
+});
+
+describe("選車卡片上面的提醒", () => {
+  const held = (n: number, siteName = "北廠", code = "A-01") =>
+    Array.from({ length: n }, (_, i) => ({
+      item: { reservation: reservation(i + 1, 1, 7, "王小明"), lift: lift(1, code), site: site(siteName), cancellable: true, endableEarly: false },
+      dates: ["2026-12-14", "2026-12-15"],
+    }));
+
+  it(`最多列 ${RESERVED_REMINDER_MAX} 筆，其餘寫出總共幾筆`, () => {
+    expect(replies.alreadyReservedReminder(held(2))).toEqual({
+      type: "text",
+      text: "提醒：你在 12/14（一）–12/15（二）已經預約了 北廠 A-01、12/14（一）–12/15（二）已經預約了 北廠 A-01。",
+    });
+    const many = replies.alreadyReservedReminder(held(RESERVED_REMINDER_MAX + 3));
+    expect(many.type === "text" && many.text.split("已經預約了").length - 1).toBe(RESERVED_REMINDER_MAX);
+    expect(many.type === "text" && many.text.endsWith(`，等 ${RESERVED_REMINDER_MAX + 3} 筆預約。`)).toBe(true);
+  });
+
+  it("預約很多、廠區名稱和車號都是最長值時，文字仍然在 LINE 的 5000 字內", () => {
+    const message = replies.alreadyReservedReminder(held(200, "北".repeat(SITE_NAME_MAX_LENGTH), "🚧".repeat(64)));
+
+    expect(message.type === "text" && [...message.text].length).toBeLessThanOrEqual(5000);
   });
 });

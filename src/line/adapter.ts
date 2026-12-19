@@ -18,7 +18,7 @@ import type { MessageEvent, PostbackEvent, WebhookBody, WebhookEvent } from "./e
 import { listLiftLabel } from "./flex";
 import { createMemoryRepairDrafts, type RepairDrafts } from "./repair-drafts";
 import { createMemoryReservationNoteDrafts, type ReservationBooking, type ReservationNoteDrafts } from "./reservation-note-drafts";
-import { replies, type ManageOp } from "./replies";
+import { MY_RESERVATIONS_PAGE_SIZE, replies, type ManageOp } from "./replies";
 import { verifySignature } from "./signature";
 
 export type LineAdapterDeps = {
@@ -176,6 +176,16 @@ export function bookAnotherAction(r: Pick<Reservation, "siteId" | "startDate" | 
     label: "同一段日期再預約一台",
     data: new URLSearchParams({ action: SITE_ACTION, site: String(r.siteId), start: range.from, end: range.to, again: "1" }).toString(),
     displayText: `再預約一台 · ${formatRangeLabel(range)}`,
+  };
+}
+
+/** 我的預約的「下一頁」 */
+function myReservationsPageAction(page: number): PostbackAction {
+  return {
+    type: "postback",
+    label: "下一頁",
+    data: new URLSearchParams({ action: MENU_ACTIONS.myReservations, page: String(page) }).toString(),
+    displayText: "我的預約：下一頁",
   };
 }
 
@@ -584,10 +594,23 @@ export function createLineAdapter({
     return undefined;
   }
 
-  async function onMyReservations(user: User): Promise<LineMessage[]> {
+  /**
+   * 我的預約。一次回覆放不下全部時分頁（每頁 MY_RESERVATIONS_PAGE_SIZE 筆），params 的 page 是第幾頁（從 1 起）；
+   * 按舊的「下一頁」時預約可能變少了，超過最後一頁就給最後一頁
+   */
+  async function onMyReservations(user: User, params: URLSearchParams): Promise<LineMessage[]> {
     const items = await myItems(user.id);
     if (items.length === 0) return [replies.noReservations()];
-    return replies.myReservations(items, (item) => manageAction(item.reservation, liftLabel(item.site.name, item.lift.code)));
+    const manage = (item: MyReservation) => manageAction(item.reservation, liftLabel(item.site.name, item.lift.code));
+    if (items.length <= MY_RESERVATIONS_PAGE_SIZE) return replies.myReservations(items, manage);
+    const pages = Math.ceil(items.length / MY_RESERVATIONS_PAGE_SIZE);
+    const page = Math.min(Math.max(Math.trunc(Number(params.get("page"))) || 1, 1), pages);
+    const start = (page - 1) * MY_RESERVATIONS_PAGE_SIZE;
+    return replies.myReservations(items.slice(start, start + MY_RESERVATIONS_PAGE_SIZE), manage, {
+      total: items.length,
+      from: start + 1,
+      next: page < pages ? myReservationsPageAction(page + 1) : null,
+    });
   }
 
   /** 這位使用者「我的預約」裡的這一筆；不在裡面（已取消、已結束、不是他的）時是 undefined */
@@ -734,7 +757,7 @@ export function createLineAdapter({
       case BOOK_WITHOUT_NOTE_ACTION:
         return onBookWithoutNote(user, params);
       case MENU_ACTIONS.myReservations:
-        return onMyReservations(user);
+        return onMyReservations(user, params);
       case CANCEL_ACTION:
         return onCancelAsk(user, params);
       case CANCEL_CONFIRM_ACTION:
