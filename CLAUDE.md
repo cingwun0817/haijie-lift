@@ -49,13 +49,13 @@ PR 說明裡要寫英文的 `Closes #<issue 編號>`（一張 issue 一行），
 
 有改程式碼的 PR，用 `/verify-pr <PR 編號>` 驗收：它叫用 Sonnet 驗收子代理人 `pr-verifier`（`.claude/agents/pr-verifier.md`），在 PR 分支的 worktree 做這些事：
 
-1. rebase 到最新的 `origin/main`。
+1. 用 `git merge origin/main` 把最新的 `main` 併入 PR 分支。不用 rebase：rebase 會改寫 commit，要強制推送才推得上去，auto mode 會擋。
 2. 跑 `npm run verify:pr -- <PR 編號>`（`scripts/verify-pr.ts`）：先跑型別檢查、lint、單元測試，再照 PR 說明的驗收表格逐列執行、逐字比對預期結果，只印出短表。比對交給腳本，指令的輸出不進到模型，省 token。
 3. 讀驗收表格裡標「讀程式」的列指定的程式，判斷通過或未通過。
 
 驗收的步驟、合併的判斷和回報格式，以 `.claude/agents/pr-verifier.md` 為準。
 
-驗收 agent 不改功能程式碼、測試和 PR 說明。rebase 之後如果有衝突，不自己解，回報給實作 agent 處理。
+驗收 agent 不改功能程式碼、測試和 PR 說明。併入 `main` 時如果有衝突，不自己解，回報給實作 agent 處理。
 
 ### 退回與合併
 
@@ -71,7 +71,7 @@ PR 說明裡要寫英文的 `Closes #<issue 編號>`（一張 issue 一行），
 5. 合併後接著關掉這個 PR 的 worktree 和容器：在 worktree 裡 `docker compose down -v`（只刪這個 worktree 自己的容器和 volume），再到主 clone 執行 `git worktree remove <worktree>` 和 `git branch -D <分支>`。worktree 有未 commit 的改動時 `git worktree remove` 會拒絕，這時不要加 `--force`，回報給使用者。主 clone 本身不關。
    - **先確認 worktree 有自己的容器專案**：`.env` 裡要有 `COMPOSE_PROJECT_NAME`，而且不是 `haijie-lift-dev`。沒跑過 `scripts/worktree-setup.sh` 的 worktree 沒有這個設定，`docker compose` 會用 `docker-compose.yml` 預設的 `haijie-lift-dev`，也就是主 clone 的容器，這時 `down -v` 會刪掉主 clone 的開發資料庫。沒有自己的專案名稱時，跳過 `docker compose down -v`，只移除 worktree。
 
-每合併一個 PR，其他還開著的 PR 都要重新 rebase、重新驗收。
+每合併一個 PR，其他還開著的 PR 都要重新併入 `main`、重新驗收。
 
 ## Agent skills
 
