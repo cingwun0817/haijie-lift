@@ -64,6 +64,26 @@ git branch -D <分支>
 
 `git worktree remove` 因為有未 commit 的改動而拒絕時，不要加 `--force`，停下來回報。
 
+清理完後更新主 clone、重啟 app（CLAUDE.md「合併」第 6 點），只改文件的 PR 也要做：
+
+```sh
+cd <主 clone>
+if [ "$(git branch --show-current)" = main ] && git pull --ff-only origin main; then
+  docker compose restart app
+  port=$(sed -n 's/^APP_HOST_PORT=//p' .env 2>/dev/null | tail -1)
+  for i in $(seq 50); do
+    code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://localhost:${port:-3000}/heartbeat")
+    [ "$code" = 200 ] && break
+    sleep 2
+  done
+  echo "heartbeat=$code"
+else
+  echo "主 clone 不在 main 上，或 pull 失敗，沒有更新也沒有重啟"
+fi
+```
+
+主 clone 不在 `main` 上、pull 失敗，或 `heartbeat` 不是 200 時，不要切換分支、不要強制更新，停下來回報。
+
 有任何一項不成立就**不合併**，回報給叫你的人，由原本的實作 agent 修。
 
 ## 回報
@@ -72,4 +92,4 @@ git branch -D <分支>
 2. issue 的驗收條件和表格的對應：每條對到哪幾列；有缺漏或對不上的寫出來。
 3. 腳本印出的基本檢查表和驗收表格短表，照原樣貼上。
 4. 「要讀程式」的列：每列的結果和依據。
-5. 有沒有合併；沒合併的話，列出未通過的項目和重現方式（那一列的指令、預期、實際）。合併了的話，寫出 worktree 和容器有沒有關掉。
+5. 有沒有合併；沒合併的話，列出未通過的項目和重現方式（那一列的指令、預期、實際）。合併了的話，寫出 worktree 和容器有沒有關掉、主 clone 有沒有更新、app 重啟後 `heartbeat` 的結果。
