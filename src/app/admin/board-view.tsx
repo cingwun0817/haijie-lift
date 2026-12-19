@@ -32,6 +32,7 @@ import { useState, useTransition } from "react";
 import { formatDateLabel, formatMonthDay, formatRangeLabel, weekdayOf } from "@/lib/taipei-time";
 import { LIFT_PENDING_CHECK_LABEL, LIFT_STATUS_LABEL, liftLabel, type LiftDayState } from "@/reservation/types";
 import { ManageReservation, ReserveForm, type UserOption } from "./reservations/reservation-dialogs";
+import styles from "./board.module.css";
 
 /** 有待處理報修的車，在車況表上的標示 */
 const REPAIR_REPORTED_LABEL = "已有人報修";
@@ -225,22 +226,23 @@ function AvailableLifts({ date, today, lifts }: { date: string; today: string; l
   );
 }
 
-/** 車況表「上一段／下一段」：每次翻 14 天；第一段不能再往前，最後一段不能再往後 */
+/** 車況表「上一段／下一段」：每次翻 14 天；第一段不能再往前，最後一段不能再往後。手機上只顯示圖示，所以要有 aria-label */
 function PageNav({ page, lastPage }: { page: number; lastPage: number }) {
   const { go, pending } = useFilterNavigation();
   const to = (next: number) => go("page", next === 0 ? null : String(next));
   return (
-    <Flex gap={8}>
-      <Button icon={<LeftOutlined />} disabled={page <= 0 || pending} onClick={() => to(page - 1)}>
-        上一段
+    <Flex gap={8} className={styles.pageNav}>
+      <Button aria-label="上一段" icon={<LeftOutlined />} disabled={page <= 0 || pending} onClick={() => to(page - 1)}>
+        <span className={styles.navText}>上一段</span>
       </Button>
       {page > 0 && (
         <Button disabled={pending} onClick={() => to(0)}>
           今天
         </Button>
       )}
-      <Button disabled={page >= lastPage || pending} onClick={() => to(page + 1)}>
-        下一段 <RightOutlined />
+      <Button aria-label="下一段" disabled={page >= lastPage || pending} onClick={() => to(page + 1)}>
+        <span className={styles.navText}>下一段 </span>
+        <RightOutlined />
       </Button>
     </Flex>
   );
@@ -307,11 +309,11 @@ export function BoardView({
       title: "自走車",
       key: "lift",
       fixed: "left",
-      width: 150,
+      width: "var(--board-lift-width)",
       onCell: (row) => (row.kind === "site" ? { style: groupStyle } : {}),
       render: (_, row) =>
         row.kind === "site" ? (
-          <Flex align="center" gap={6} style={{ whiteSpace: "nowrap" }}>
+          <Flex align="center" gap={6} className={styles.siteRow}>
             <EnvironmentOutlined style={{ color: token.colorPrimary }} />
             <Typography.Text strong>{row.siteName}</Typography.Text>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -320,16 +322,22 @@ export function BoardView({
           </Flex>
         ) : (
           <Flex vertical style={{ lineHeight: 1.3, minWidth: 0 }}>
-            <Typography.Text strong ellipsis>
+            <Typography.Text strong ellipsis className={styles.liftLabel}>
               {liftLabel(row.lift.siteName, row.lift.code)}
             </Typography.Text>
-            <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
+            <Typography.Text type="secondary" ellipsis className={styles.liftMeta} style={{ fontSize: 12 }}>
               {row.lift.serialNumber}　{row.lift.name}
             </Typography.Text>
             {row.openRepairs > 0 && (
               <Link href={`/admin/repairs?site=${row.lift.siteId}`} style={{ width: "fit-content" }}>
                 <Tooltip title={`待處理報修 ${row.openRepairs} 件`}>
-                  <Tag icon={<WarningOutlined />} color="red" variant="filled" style={{ marginInlineEnd: 0, marginTop: 2, fontSize: 11 }}>
+                  <Tag
+                    icon={<WarningOutlined />}
+                    color="red"
+                    variant="filled"
+                    className={styles.repairTag}
+                    style={{ marginInlineEnd: 0, marginTop: 2, fontSize: 11 }}
+                  >
                     {REPAIR_REPORTED_LABEL}
                   </Tag>
                 </Tooltip>
@@ -396,6 +404,8 @@ export function BoardView({
 
       <Card
         variant="borderless"
+        className={styles.board}
+        classNames={{ header: styles.header, title: styles.title, extra: styles.extra }}
         title={
           <Flex align="center" gap={8}>
             <CalendarOutlined style={{ color: token.colorPrimary }} />
@@ -439,7 +449,7 @@ export function BoardView({
           pagination={false}
           size="middle"
           bordered={false}
-          scroll={{ x: 150 + 96 * board.dates.length }}
+          scroll={{ x: `calc(var(--board-lift-width) + ${96 * board.dates.length}px)` }}
           locale={{
             emptyText: (
               <Empty
