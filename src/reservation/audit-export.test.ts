@@ -30,7 +30,7 @@ async function site(name: string, when?: Date): Promise<Site> {
 }
 
 async function lift(s: Site, code: string, when?: Date): Promise<Lift> {
-  return ok(await rules.commands.createLift(admin(when), { siteId: s.id, code, name: `${code} 號車`, note: "" }));
+  return ok(await rules.commands.createLift(admin(when), { siteId: s.id, serialNumber: `SN-${s.name}-${code}`, code, name: `${code} 號車`, note: "" }));
 }
 
 async function user(name: string, when: Date = now, role: Role = "user"): Promise<User> {
@@ -47,10 +47,10 @@ async function exportCsv(ctx: CommandContext, query: AuditLogQuery = {}): Promis
 /** 去掉 BOM、拆成每一列；欄位裡沒有逗號或換行時可以直接用 */
 const lines = (csv: string) => csv.replace(/^﻿/, "").split("\r\n");
 
-const HEADER = "紀錄編號,時間,操作者,操作者角色,操作管道,動作,廠區,自走車編號,自走車名稱,預約日期範圍,對象使用者,內容說明";
+const HEADER = "紀錄編號,時間,操作者,操作者角色,操作管道,動作,廠區,車號,出廠序號,自走車名稱,預約日期範圍,對象使用者,內容說明";
 
 describe("操作紀錄下載 CSV", () => {
-  it("以 BOM 開頭，欄位依 spec 5.8 的順序；時間為台灣時間到秒；人名、車名用現在的名字；每列以 CRLF 結尾", async () => {
+  it("以 BOM 開頭，欄位依 spec 5.8 的順序（車號和出廠序號各一欄，都是當時的）；時間為台灣時間到秒；人名、車名用現在的名字；每列以 CRLF 結尾", async () => {
     const north = await site("北廠", at("2026-12-01T08:00:00"));
     const south = await site("南廠", at("2026-12-01T08:00:01"));
     const a01 = await lift(north, "A-01", at("2026-12-01T09:00:00"));
@@ -59,7 +59,7 @@ describe("操作紀錄下載 CSV", () => {
     const boss = await user("陳主任", at("2026-12-01T10:00:01"), "manager");
     const r = ok(await rules.commands.reserve(chat(ming, at("2026-12-10T08:00:00")), { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-14", note: "早上用" }));
     ok(await rules.commands.reassignReservation(platform(boss, at("2026-12-10T09:30:05")), r.id, a03.id));
-    ok(await rules.commands.moveLift(admin(at("2026-12-11T08:00:00")), a01.id, south.id));
+    ok(await rules.commands.moveLift(admin(at("2026-12-11T08:00:00")), a01.id, { siteId: south.id }));
     ok(await rules.commands.disableUser(platform(boss, at("2026-12-12T08:00:00")), ming.id));
     // 改名之後，舊紀錄顯示新名字
     ok(await rules.commands.updateUser(admin(at("2026-12-13T08:00:00")), ming.id, { name: "王大明", note: "" }));
@@ -71,13 +71,15 @@ describe("操作紀錄下載 CSV", () => {
     expect(csv.endsWith("\r\n")).toBe(true);
     expect(lines(csv)).toEqual([
       HEADER,
-      expect.stringMatching(/^\d+,2026-12-13 08:00:01,系統管理員,系統管理員,平台,修改自走車,北廠,A-03,三號車,,,名稱：A-03 號車 → 三號車$/),
-      expect.stringMatching(/^\d+,2026-12-13 08:00:00,系統管理員,系統管理員,平台,修改使用者資料,,,,,王大明,名字：王小明 → 王大明$/),
-      expect.stringMatching(/^\d+,2026-12-12 08:00:00,陳主任,管理者,平台,停用使用者,,,,,王大明,連帶取消 1 筆預約$/),
-      expect.stringMatching(/^\d+,2026-12-12 08:00:00,陳主任,管理者,平台,取消預約,北廠,A-03,三號車,2026-12-14,王大明,原因：使用者被停用$/),
-      expect.stringMatching(/^\d+,2026-12-11 08:00:00,系統管理員,系統管理員,平台,換廠區,南廠,A-01,A-01 號車,,,廠區：北廠 → 南廠$/),
-      expect.stringMatching(/^\d+,2026-12-10 09:30:05,陳主任,管理者,平台,改派預約,北廠,A-03,三號車,2026-12-14,王大明,自走車：北廠 A-01 → 北廠 A-03$/),
-      expect.stringMatching(/^\d+,2026-12-10 08:00:00,王大明,使用者,聊天室,預約,北廠,A-01,A-01 號車,2026-12-14,王大明,備註：早上用$/),
+      expect.stringMatching(/^\d+,2026-12-13 08:00:01,系統管理員,系統管理員,平台,修改自走車,北廠,A-03,SN-北廠-A-03,三號車,,,名稱：A-03 號車 → 三號車$/),
+      expect.stringMatching(/^\d+,2026-12-13 08:00:00,系統管理員,系統管理員,平台,修改使用者資料,,,,,,王大明,名字：王小明 → 王大明$/),
+      expect.stringMatching(/^\d+,2026-12-12 08:00:00,陳主任,管理者,平台,停用使用者,,,,,,王大明,連帶取消 1 筆預約$/),
+      expect.stringMatching(/^\d+,2026-12-12 08:00:00,陳主任,管理者,平台,取消預約,北廠,A-03,SN-北廠-A-03,三號車,2026-12-14,王大明,原因：使用者被停用$/),
+      // 換廠區後車號清空（待查核）：車號欄空著
+      expect.stringMatching(/^\d+,2026-12-11 08:00:00,系統管理員,系統管理員,平台,換廠區,南廠,,SN-北廠-A-01,A-01 號車,,,廠區：北廠 → 南廠；車號：A-01 → 待查核$/),
+      expect.stringMatching(/^\d+,2026-12-10 09:30:05,陳主任,管理者,平台,改派預約,北廠,A-03,SN-北廠-A-03,三號車,2026-12-14,王大明,自走車：北廠 A-01 → 北廠 A-03$/),
+      // 預約的車之後換了廠區、清空了車號：仍然是預約當時的廠區和車號
+      expect.stringMatching(/^\d+,2026-12-10 08:00:00,王大明,使用者,聊天室,預約,北廠,A-01,SN-北廠-A-01,A-01 號車,2026-12-14,王大明,備註：早上用$/),
       "",
     ]);
     // 第一欄是紀錄編號，依時間由新到舊
@@ -85,7 +87,7 @@ describe("操作紀錄下載 CSV", () => {
     expect(ids).toEqual([...ids].sort((a, b) => b - a));
   });
 
-  it("一段預約：第 10 欄是預約日期範圍；提早結束、取消其中幾天、改派其中幾天的內容說明寫出處理的是哪幾天", async () => {
+  it("一段預約：第 11 欄是預約日期範圍；提早結束、取消其中幾天、改派其中幾天的內容說明寫出處理的是哪幾天", async () => {
     const north = await site("北廠", at("2026-12-01T08:00:00"));
     const south = await site("南廠", at("2026-12-01T08:00:01"));
     const a03 = await lift(north, "3", at("2026-12-01T09:00:00"));
@@ -101,7 +103,7 @@ describe("操作紀錄下載 CSV", () => {
     const csv = lines(await exportCsv(admin(), { from: "2026-12-10" })).slice(1, -1);
     const cols = (row: string) => row.split(",");
 
-    expect(csv.map((row) => [cols(row)[5], cols(row)[9], cols(row)[11]])).toEqual([
+    expect(csv.map((row) => [cols(row)[5], cols(row)[10], cols(row)[12]])).toEqual([
       ["提早結束", "2026-12-14 – 2026-12-17", "提早結束：2026-12-16 起釋出"],
       ["預約", "2026-12-14 – 2026-12-17", ""],
       ["取消預約", "2026-12-20 – 2026-12-21", "取消 2026-12-21"],
@@ -117,7 +119,7 @@ describe("操作紀錄下載 CSV", () => {
     const csv = await exportCsv(admin());
 
     expect(csv).not.toMatch(/0912345678|0987654321|電話/);
-    expect(lines(csv)).toContainEqual(expect.stringMatching(/,加入,,,,,王小明,工種：隔間組裝$/));
+    expect(lines(csv)).toContainEqual(expect.stringMatching(/,加入,,,,,,王小明,工種：隔間組裝$/));
   });
 
   it("工種是工務的加入和改成工務的修改，內容說明都寫「工務」", async () => {
@@ -127,7 +129,7 @@ describe("操作紀錄下載 CSV", () => {
 
     const csv = lines(await exportCsv(admin()));
 
-    expect(csv).toContainEqual(expect.stringMatching(/,加入,,,,,李小華,工種：工務$/));
+    expect(csv).toContainEqual(expect.stringMatching(/,加入,,,,,,李小華,工種：工務$/));
     expect(csv).toContainEqual(expect.stringMatching(/,王小明,工種：隔間組裝 → 工務$/));
   });
 
@@ -140,7 +142,7 @@ describe("操作紀錄下載 CSV", () => {
     const csv = await exportCsv(admin(), { action: "repair.reported" });
 
     expect(csv.replace(/^﻿/, "")).toMatch(
-      /^紀錄編號,.*\r\n\d+,2026-12-15 14:03:22,"王,小明",使用者,聊天室,報修,北廠,A-01,A-01 號車,,,"故障描述：輪子""卡住"",\n無法移動"\r\n$/,
+      /^紀錄編號,.*\r\n\d+,2026-12-15 14:03:22,"王,小明",使用者,聊天室,報修,北廠,A-01,SN-北廠-A-01,A-01 號車,,,"故障描述：輪子""卡住"",\n無法移動"\r\n$/,
     );
   });
 
@@ -153,7 +155,7 @@ describe("操作紀錄下載 CSV", () => {
 
     const csv = await exportCsv(admin(), { action: "reservation.created" });
 
-    expect(lines(csv)[1]).toMatch(/^\d+,2026-12-15 14:03:22,"'=HYPERLINK\(""http:\/\/x""\)",使用者,聊天室,預約,北廠,A-01,'\+1,2026-12-16,"'=HYPERLINK\(""http:\/\/x""\)",備註：@SUM\(1\+1\)$/);
+    expect(lines(csv)[1]).toMatch(/^\d+,2026-12-15 14:03:22,"'=HYPERLINK\(""http:\/\/x""\)",使用者,聊天室,預約,北廠,A-01,SN-北廠-A-01,'\+1,2026-12-16,"'=HYPERLINK\(""http:\/\/x""\)",備註：@SUM\(1\+1\)$/);
   });
 
   it("依畫面上的篩選條件輸出符合的全部紀錄，不受每頁筆數限制", async () => {

@@ -12,7 +12,7 @@ import {
   userCanEndEarly,
   type ReservationRules,
 } from "@/reservation/rules";
-import { isTrade, liftLabel, TRADE_LABEL, TRADES, type DateRange, type LiftDay, type Notification, type Reservation, type RuleError, type RegistrationDraft, type Site, type Trade, type User } from "@/reservation/types";
+import { isTrade, liftLabel, TRADE_LABEL, TRADES, type DateRange, type LiftDay, type MyReservation, type Notification, type Reservation, type RuleError, type RegistrationDraft, type Site, type Trade, type User } from "@/reservation/types";
 import type { LineClient, LineMessage, PostbackAction } from "./client";
 import type { MessageEvent, PostbackEvent, WebhookBody, WebhookEvent } from "./events";
 import { listLiftLabel } from "./flex";
@@ -228,6 +228,11 @@ const REPAIR_CANCEL: PostbackAction = {
 };
 
 /** 依廠區分組；保留車況的順序（依廠區名稱、再依編號） */
+/** 報修選車只列有車號的車（待查核的車還沒有車號，聊天室裡沒辦法稱呼） */
+function repairable(days: LiftDay[]): LiftDay[] {
+  return days.filter((d) => d.lift.code !== null);
+}
+
 function groupBySite(days: LiftDay[]): { site: Site; days: LiftDay[] }[] {
   const groups = new Map<number, { site: Site; days: LiftDay[] }>();
   for (const day of days) {
@@ -243,7 +248,7 @@ function notificationMessages(notification: Notification, platformUrl: string | 
     case "user.activated":
       return [replies.activated(platformUrl)];
     case "reservation.cancelled_by_lift":
-      return [replies.cancelledByLift(notification.lift, notification.liftStatus, notification.dates)];
+      return [replies.cancelledByLift(notification.lift, notification.cause, notification.dates)];
     case "reservation.cancelled_by_manager":
       return [replies.cancelledByManager(notification.range, notification.lift)];
     case "reservation.reassigned":
@@ -367,7 +372,7 @@ export function createLineAdapter({
 
   /** 「報修」：先選廠區（只列出有未除役自走車的廠區） */
   async function onRepair(): Promise<LineMessage[]> {
-    const groups = groupBySite(await rules.queries.dayStatus(taipeiDate(now())));
+    const groups = groupBySite(repairable(await rules.queries.dayStatus(taipeiDate(now()))));
     if (groups.length === 0) return [replies.noLiftsToRepair()];
     return [replies.repairPickSite(groups.map(({ site, days }) => ({ site, lifts: days.length })), repairSiteAction)];
   }
@@ -376,7 +381,7 @@ export function createLineAdapter({
   async function onRepairSite(params: URLSearchParams): Promise<LineMessage[]> {
     const siteId = idParam(params, "site");
     const [days, openRepairs] = await Promise.all([
-      siteId === null ? Promise.resolve([]) : rules.queries.dayStatus(taipeiDate(now()), { siteId }),
+      siteId === null ? Promise.resolve([]) : rules.queries.dayStatus(taipeiDate(now()), { siteId }).then(repairable),
       rules.queries.openRepairCounts(),
     ]);
     if (days.length === 0) return [replies.noLiftsToRepairAtSite()];
@@ -422,7 +427,7 @@ export function createLineAdapter({
     if (badRange) {
       return [replies.endDateOutOfRange(badRange.message, endDateWindow(range.from), endPickerData(range.from))];
     }
-    const held = (await rules.queries.myReservations(user.id, now())).flatMap((item) => {
+    const held = (await myItems(user.id)).flatMap((item) => {
       const overlap = item.reservation.activeRange && overlapOf(item.reservation.activeRange, range);
       return overlap ? [{ item, dates: datesOf(overlap) }] : [];
     });
@@ -553,21 +558,28 @@ export function createLineAdapter({
   }
 
   async function onMyReservations(user: User): Promise<LineMessage[]> {
-    const items = await rules.queries.myReservations(user.id, now());
+    const items = await myItems(user.id);
     if (items.length === 0) return [replies.noReservations()];
     return replies.myReservations(items, (item) => manageAction(item.reservation, liftLabel(item.site.name, item.lift.code)));
   }
 
   /** 這位使用者「我的預約」裡的這一筆；不在裡面（已取消、已結束、不是他的）時是 undefined */
   async function findMine(user: User, reservationId: number | null) {
-    const items = reservationId === null ? [] : await rules.queries.myReservations(user.id, now());
+    const items = reservationId === null ? [] : await myItems(user.id);
     return items.find((i) => i.reservation.id === reservationId);
   }
 
   /** 預約現在的車和預約當時的廠區；找不到任何一個時是 null */
-  async function liftAndSite(r: Pick<Reservation, "liftId" | "siteId">) {
+  /** 預約的車和預約當時的廠區；車號用預約記下的（之後這台車換了車號，舊的預約仍然是原本的車號） */
+  async function liftAndSite(r: Pick<Reservation, "liftId" | "siteId" | "liftCode">) {
     const [lift, site] = await Promise.all([rules.queries.findLift(r.liftId), rules.queries.findSite(r.siteId)]);
-    return lift && site ? { lift, site } : null;
+    return lift && site ? { lift: { ...lift, code: r.liftCode }, site } : null;
+  }
+
+  /** 我的預約：車號用預約記下的（見 liftAndSite） */
+  async function myItems(userId: number): Promise<MyReservation[]> {
+    const items = await rules.queries.myReservations(userId, now());
+    return items.map((item) => ({ ...item, lift: { ...item.lift, code: item.reservation.liftCode } }));
   }
 
   /**

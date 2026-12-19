@@ -2,11 +2,13 @@ import { formatDateLabel, formatDatesLabel, formatRangeLabel } from "@/lib/taipe
 import { dayCount } from "@/reservation/reservation-days";
 import {
   LIFT_STATUS_LABEL,
+  liftCodeLabel,
   liftLabel,
   type DateRange,
   type Lift,
   DAY_CANCEL_REASONS,
   type DayCancelReason,
+  type LiftCancelCause,
   type LiftDay,
   type MyReservation,
   type RangeAvailableLift,
@@ -174,12 +176,20 @@ const CANCELLED_BECAUSE: Record<DayCancelReason, string> = {
   maintenance: "這筆預約因為自走車維修中已被取消",
   retired: "這筆預約因為自走車除役已被取消",
   user_disabled: "這筆預約已被取消",
+  lift_moved: "這筆預約因為自走車換到別的廠區已被取消",
+};
+
+/** 推播：自走車連帶取消預約的原因 */
+const LIFT_CANCEL_REASON: Record<LiftCancelCause, string> = {
+  maintenance: "進廠維修",
+  retired: "已除役",
+  moved: "換到別的廠區",
 };
 
 type NotifiedLift = Pick<Lift, "code" | "name"> & { siteName: string };
 
-/** 自走車的完整稱呼：「廠區＋編號（名稱）」 */
-const fullLiftLabel = (siteName: string, code: string, name: string) => `${liftLabel(siteName, code)}（${name}）`;
+/** 自走車的完整稱呼：「廠區＋車號（名稱）」；聊天室裡不顯示出廠序號 */
+const fullLiftLabel = (siteName: string, code: string | null, name: string) => `${liftLabel(siteName, code)}（${name}）`;
 
 export const replies = {
   askName: () => text("歡迎加入自走車預約！\n請回覆你的名字，讓管理者知道你是誰。"),
@@ -315,7 +325,7 @@ export const replies = {
     const rows = [
       field("日期", period),
       field("廠區", site.name),
-      field("自走車", `${lift.code}（${lift.name}）`),
+      field("自走車", `${liftCodeLabel(lift.code)}（${lift.name}）`),
     ];
     if (reservation.note) rows.push(field("備註", reservation.note));
     return flex(
@@ -419,9 +429,9 @@ export const replies = {
   /** 舊按鈕：這筆預約的日子都過了 */
   reservationEnded: (reservation: Reservation) => text(`這筆預約已經結束了（${reservationPeriod(reservation)}）。`),
 
-  /** 推播：預約的自走車被設成維修中或已除役，這些日子（今天起）的預約已被取消；連續的日子合成一段 */
-  cancelledByLift: (lift: NotifiedLift, status: "maintenance" | "retired", dates: string[]): FlexMessage => {
-    const reason = status === "maintenance" ? "進廠維修" : "已除役";
+  /** 推播：預約的自走車被設成維修中、已除役或換廠區，這些日子（今天起）的預約已被取消；lift 是原本的廠區和車號 */
+  cancelledByLift: (lift: NotifiedLift, cause: LiftCancelCause, dates: string[]): FlexMessage => {
+    const reason = LIFT_CANCEL_REASON[cause];
     const label = liftLabel(lift.siteName, lift.code);
     const days = datesWithCount(dates);
     return flex(
@@ -543,7 +553,7 @@ export const replies = {
         body: [
           field("日期", formatDateLabel(date)),
           field("廠區", site.name),
-          field("自走車", `${lift.code}（${lift.name}）`),
+          field("自走車", `${liftCodeLabel(lift.code)}（${lift.name}）`),
           field("故障描述", description),
         ],
       }),

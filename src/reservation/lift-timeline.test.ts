@@ -3,6 +3,7 @@ import { createMemoryStore } from "./memory-store";
 import { createReservationRules, type ReservationRules } from "./rules";
 import type { Store } from "./store";
 import type { CommandContext, Lift, Site, User } from "./types";
+import { testSerialNumber } from "@/reservation/test-serial";
 
 // 台灣時間 2026-12-15（二）下午 2 點
 const now = new Date("2026-12-15T14:00:00+08:00");
@@ -28,7 +29,7 @@ async function site(name: string, when?: Date): Promise<Site> {
 }
 
 async function lift(s: Site, code: string, when?: Date): Promise<Lift> {
-  return ok(await rules.commands.createLift(admin(when), { siteId: s.id, code, name: `${code} 號車`, note: "" }));
+  return ok(await rules.commands.createLift(admin(when), { siteId: s.id, serialNumber: testSerialNumber(), code, name: `${code} 號車`, note: "" }));
 }
 
 async function user(name: string, when: Date = now): Promise<User> {
@@ -59,7 +60,7 @@ describe("自走車詳細頁的時間軸", () => {
     ok(await rules.commands.resolveRepair(admin(at("2026-12-05T09:00:00")), repair.id, { resolution: "已上油" }));
     ok(await rules.commands.setLiftStatus(admin(at("2026-12-06T08:00:00")), a01.id, "maintenance"));
     ok(await rules.commands.setLiftStatus(admin(at("2026-12-06T09:00:00")), a01.id, "available"));
-    ok(await rules.commands.moveLift(admin(at("2026-12-07T08:00:00")), a01.id, south.id));
+    ok(await rules.commands.moveLift(admin(at("2026-12-07T08:00:00")), a01.id, { siteId: south.id, code: "S-01" }));
     ok(await rules.commands.setLiftStatus(admin(at("2026-12-08T08:00:00")), a01.id, "retired"));
     // 別台車的紀錄不出現
     ok(await rules.commands.reportRepair(chat(ming, at("2026-12-09T08:00:00")), { liftId: a02.id, description: "異音" }));
@@ -67,10 +68,11 @@ describe("自走車詳細頁的時間軸", () => {
     const timeline = await rules.queries.liftTimeline(a01.id, { now });
 
     expect(labels(timeline.rows)).toEqual([
-      "除役｜自走車 南廠 A-01",
-      "換廠區｜自走車 南廠 A-01",
-      "解除維修中｜自走車 南廠 A-01",
-      "設定維修中｜自走車 南廠 A-01",
+      // 自走車的紀錄顯示當時的廠區和車號：換廠區以前是北廠 A-01，之後是南廠 S-01
+      "除役｜自走車 南廠 S-01",
+      "換廠區｜自走車 南廠 S-01",
+      "解除維修中｜自走車 北廠 A-01",
+      "設定維修中｜自走車 北廠 A-01",
       "取消預約｜預約 2026-12-11 北廠 A-01（李小華）",
       "處理報修｜報修 北廠 A-01",
       "報修｜報修 北廠 A-01",
@@ -79,7 +81,7 @@ describe("自走車詳細頁的時間軸", () => {
       "預約｜預約 2026-12-10 北廠 A-01（王小明）",
       "取消預約｜預約 2026-12-03 北廠 A-01（王小明）",
       "預約｜預約 2026-12-03 北廠 A-01（王小明）",
-      "新增自走車｜自走車 南廠 A-01",
+      "新增自走車｜自走車 北廠 A-01",
     ]);
     expect(timeline.earlier).toBeNull();
   });

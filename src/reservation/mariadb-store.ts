@@ -37,7 +37,15 @@ import type {
 type Db = Pool | PoolConnection;
 
 type SiteRow = RowDataPacket & { id: number; name: string; status: SiteStatus };
-type LiftRow = RowDataPacket & { id: number; site_id: number; code: string; name: string; note: string; status: LiftStatus };
+type LiftRow = RowDataPacket & {
+  id: number;
+  site_id: number;
+  serial_number: string;
+  code: string | null;
+  name: string;
+  note: string;
+  status: LiftStatus;
+};
 type UserRow = RowDataPacket & {
   id: number;
   line_user_id: string;
@@ -61,6 +69,8 @@ type ReservationRow = RowDataPacket & {
   end_date: string;
   lift_id: number;
   site_id: number;
+  lift_code: string;
+  lift_serial_number: string;
   user_id: number;
   created_at: Date;
   created_by_type: Actor["type"];
@@ -108,12 +118,12 @@ type AuditRow = RowDataPacket & {
 };
 
 const SITE_COLUMNS = "id, name, status";
-const LIFT_COLUMNS = "id, site_id, code, name, note, status";
+const LIFT_COLUMNS = "id, site_id, serial_number, code, name, note, status";
 const USER_COLUMNS = "id, line_user_id, name, phone, trade, status, role, note, created_at";
 // DATE 欄位以字串讀回，不經過 JavaScript 的 Date（會受時區影響）
 const RESERVATION_COLUMNS =
   "id, DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date, DATE_FORMAT(end_date, '%Y-%m-%d') AS end_date, " +
-  "lift_id, site_id, user_id, created_at, created_by_type, created_by_id, note, split_from_id";
+  "lift_id, site_id, lift_code, lift_serial_number, user_id, created_at, created_by_type, created_by_id, note, split_from_id";
 const DAY_COLUMNS =
   "reservation_id, DATE_FORMAT(date, '%Y-%m-%d') AS date, lift_id, site_id, user_id, status, cancel_reason, " +
   "cancelled_at, cancelled_by_type, cancelled_by_id";
@@ -141,7 +151,15 @@ function toSite(r: SiteRow): Site {
 }
 
 function toLift(r: LiftRow): Lift {
-  return { id: r.id, siteId: r.site_id, code: r.code, name: r.name, note: r.note, status: r.status };
+  return {
+    id: r.id,
+    siteId: r.site_id,
+    serialNumber: r.serial_number,
+    code: r.code,
+    name: r.name,
+    note: r.note,
+    status: r.status,
+  };
 }
 
 function toAdmin(r: AdminRow): Admin {
@@ -163,6 +181,8 @@ function toReservationHeader(r: ReservationRow): ReservationHeader {
     endDate: r.end_date,
     liftId: r.lift_id,
     siteId: r.site_id,
+    liftCode: r.lift_code,
+    liftSerialNumber: r.lift_serial_number,
     userId: r.user_id,
     createdAt: r.created_at,
     createdBy: toActor(r.created_by_type, r.created_by_id),
@@ -184,6 +204,11 @@ function toReservationDay(r: ReservationDayRow): ReservationDay {
     cancelledBy:
       r.cancelled_by_type && r.cancelled_by_id !== null ? toActor(r.cancelled_by_type, r.cancelled_by_id) : null,
   };
+}
+
+/** 違反的是自走車的哪一個唯一索引：出廠序號，或同一廠區內的車號 */
+function liftUniqueField(message: string): UniqueField {
+  return message.includes("uq_lifts_serial_number") ? "serialNumber" : "code";
 }
 
 /** 違反的是哪一個「一天一車一人」的唯一索引 */
@@ -243,6 +268,8 @@ async function rethrowUnique<T>(field: UniqueField | ((message: string) => Uniqu
 /** LiftPatch 的鍵對應的資料表欄位；只有這些欄位能更新 */
 const LIFT_PATCH_COLUMNS: Record<keyof LiftPatch, string> = {
   siteId: "site_id",
+  serialNumber: "serial_number",
+  code: "code",
   name: "name",
   note: "note",
   status: "status",
@@ -292,9 +319,10 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
 
   const lifts: Store["lifts"] = {
     async insert(input) {
-      const [res] = await rethrowUnique("code", () =>
-        db.query<ResultSetHeader>("INSERT INTO lifts (site_id, code, name, note, status) VALUES (?, ?, ?, ?, ?)", [
+      const [res] = await rethrowUnique(liftUniqueField, () =>
+        db.query<ResultSetHeader>("INSERT INTO lifts (site_id, serial_number, code, name, note, status) VALUES (?, ?, ?, ?, ?, ?)", [
           input.siteId,
+          input.serialNumber,
           input.code,
           input.name,
           input.note,
@@ -310,7 +338,7 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
       if (entries.length > 0) {
         // 欄位名稱來自 LIFT_PATCH_COLUMNS 的固定對照，不是使用者輸入
         const sets = entries.map(([column]) => `${column} = ?`).join(", ");
-        await rethrowUnique("code", () =>
+        await rethrowUnique(liftUniqueField, () =>
           db.query(`UPDATE lifts SET ${sets} WHERE id = ?`, [...entries.map(([, v]) => v), id]),
         );
       }
@@ -332,8 +360,13 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
       ]);
       return rows[0] ? toLift(rows[0]) : null;
     },
+    async findBySerialNumber(serialNumber) {
+      const [rows] = await db.query<LiftRow[]>(`SELECT ${LIFT_COLUMNS} FROM lifts WHERE serial_number = ?`, [serialNumber]);
+      return rows[0] ? toLift(rows[0]) : null;
+    },
     async list() {
-      const [rows] = await db.query<LiftRow[]>(`SELECT ${LIFT_COLUMNS} FROM lifts ORDER BY code, id`);
+      // 沒有車號（待查核）的排在最後
+      const [rows] = await db.query<LiftRow[]>(`SELECT ${LIFT_COLUMNS} FROM lifts ORDER BY code IS NULL, code, id`);
       return rows.map(toLift);
     },
   };
@@ -432,13 +465,16 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
     async insert(input) {
       if (!inTransaction) return transaction((tx) => tx.reservations.insert(input));
       const [res] = await db.query<ResultSetHeader>(
-        `INSERT INTO reservations (start_date, end_date, lift_id, site_id, user_id, created_at, created_by_type, created_by_id, note)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO reservations
+          (start_date, end_date, lift_id, site_id, lift_code, lift_serial_number, user_id, created_at, created_by_type, created_by_id, note)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           input.startDate,
           input.endDate,
           input.liftId,
           input.siteId,
+          input.liftCode,
+          input.liftSerialNumber,
           input.userId,
           input.createdAt,
           input.createdBy.type,
@@ -488,13 +524,15 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
       if (moving.length === 0) return null;
       const [res] = await db.query<ResultSetHeader>(
         `INSERT INTO reservations
-          (start_date, end_date, lift_id, site_id, user_id, created_at, created_by_type, created_by_id, note, split_from_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (start_date, end_date, lift_id, site_id, lift_code, lift_serial_number, user_id, created_at, created_by_type, created_by_id, note, split_from_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           moving[0].date,
           moving[moving.length - 1].date,
           to.liftId,
           to.siteId,
+          to.liftCode,
+          to.liftSerialNumber,
           header.user_id,
           meta.createdAt,
           meta.createdBy.type,
@@ -525,7 +563,13 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
       await rethrowUnique("liftDate", () =>
         db.query("UPDATE reservation_days SET lift_id = ?, site_id = ? WHERE reservation_id = ?", [to.liftId, to.siteId, id]),
       );
-      await db.query("UPDATE reservations SET lift_id = ?, site_id = ? WHERE id = ?", [to.liftId, to.siteId, id]);
+      await db.query("UPDATE reservations SET lift_id = ?, site_id = ?, lift_code = ?, lift_serial_number = ? WHERE id = ?", [
+        to.liftId,
+        to.siteId,
+        to.liftCode,
+        to.liftSerialNumber,
+        id,
+      ]);
       const [after] = await hydrate(await headerRows(id, true), true);
       return after;
     },

@@ -3,6 +3,7 @@ import { createMemoryStore } from "./memory-store";
 import { AUDIT_LOG_PAGE_SIZE, createReservationRules, type ReservationRules } from "./rules";
 import type { Store } from "./store";
 import type { CommandContext, Lift, Site, User } from "./types";
+import { testSerialNumber } from "@/reservation/test-serial";
 
 // 台灣時間 2026-12-13（日）早上 9 點
 const now = new Date("2026-12-13T09:00:00+08:00");
@@ -28,7 +29,7 @@ async function site(name: string, at?: Date): Promise<Site> {
 }
 
 async function lift(s: Site, code: string, at?: Date): Promise<Lift> {
-  return ok(await rules.commands.createLift(admin(at), { siteId: s.id, code, name: `${code} 號車`, note: "" }));
+  return ok(await rules.commands.createLift(admin(at), { siteId: s.id, serialNumber: testSerialNumber(), code, name: `${code} 號車`, note: "" }));
 }
 
 async function user(name: string, at: Date = now): Promise<User> {

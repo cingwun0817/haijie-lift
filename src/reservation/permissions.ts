@@ -25,7 +25,9 @@ export type Permission =
   /** 平台：廠區清單維護 */
   | "sites.manage"
   /** 平台：調整其他人的角色 */
-  | "roles.assign";
+  | "roles.assign"
+  /** 平台：修正自走車的出廠序號 */
+  | "lifts.correct_serial";
 
 const RANK: Record<ActorRole, number> = { user: 0, manager: 1, super_manager: 2, system_admin: 2 };
 
@@ -55,6 +57,7 @@ export function can(op: Operator, permission: Permission): boolean {
       return rank >= RANK.manager;
     case "sites.manage":
     case "roles.assign":
+    case "lifts.correct_serial":
       return rank >= RANK.super_manager;
   }
 }

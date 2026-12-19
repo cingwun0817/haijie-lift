@@ -3,6 +3,7 @@ import { createMemoryStore } from "./memory-store";
 import { createReservationRules, type ReservationRules } from "./rules";
 import type { Store } from "./store";
 import type { CommandContext, Role, User } from "./types";
+import { testSerialNumber } from "@/reservation/test-serial";
 
 const now = new Date("2026-12-14T10:00:00+08:00");
 const systemAdmin: CommandContext = { actor: { type: "admin", adminId: 1 }, now };
@@ -187,7 +188,7 @@ describe("管理者只能處理角色為使用者的人", () => {
   it("管理者可以管理自走車", async () => {
     const manager = await person("組長", "manager");
 
-    const created = await rules.commands.createLift(onPlatform(manager), { siteId, code: "A-01", name: "a", note: "" });
+    const created = await rules.commands.createLift(onPlatform(manager), { siteId, serialNumber: testSerialNumber(), code: "A-01", name: "a", note: "" });
 
     expect(created.ok).toBe(true);
     expect((await rules.queries.listAuditLog())[0]).toMatchObject({ actorRole: "manager", channel: "platform" });
@@ -197,7 +198,7 @@ describe("管理者只能處理角色為使用者的人", () => {
     const ming = await person("小明");
     const other = await pending("新人");
 
-    expect(await rules.commands.createLift(onPlatform(ming), { siteId, code: "A-01", name: "a", note: "" })).toEqual({
+    expect(await rules.commands.createLift(onPlatform(ming), { siteId, serialNumber: testSerialNumber(), code: "A-01", name: "a", note: "" })).toEqual({
       ok: false,
       error: { code: "forbidden", message: "只有管理者可以執行這個動作" },
     });
@@ -229,7 +230,7 @@ describe("聊天室裡一律套用使用者規則", () => {
 
   it("管理者在聊天室預約，操作紀錄記下他的角色和聊天室", async () => {
     const manager = await person("組長", "manager");
-    const lift = await rules.commands.createLift(systemAdmin, { siteId, code: "A-01", name: "a", note: "" });
+    const lift = await rules.commands.createLift(systemAdmin, { siteId, serialNumber: testSerialNumber(), code: "A-01", name: "a", note: "" });
     if (!lift.ok) throw new Error();
 
     const reserved = await rules.commands.reserve(inChat(manager), { liftId: lift.value.id, startDate: "2026-12-15", endDate: "2026-12-15" });

@@ -6,6 +6,12 @@ import { UniqueViolationError, type Store } from "./store";
  * makeStore 每次都要回傳一份乾淨的儲存。
  */
 export function describeStoreContract(name: string, makeStore: () => Promise<Store>) {
+  /** 每台車不同的出廠序號 */
+  let serials = 0;
+  const sn = () => `SN-${++serials}`;
+  /** 預約記下的自走車：測試裡車號和出廠序號由 id 推得，只用來確認原樣存取 */
+  const onLift = (liftId: number, siteId: number) => ({ liftId, siteId, liftCode: `L${liftId}`, liftSerialNumber: `SN-L${liftId}` });
+
   describe(`儲存介面：${name}`, () => {
     let store: Store;
 
@@ -67,11 +73,12 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
       });
 
       it("新增後可以用 id 和廠區＋編號找到", async () => {
-        const lift = await store.lifts.insert({ siteId: north, code: "A-01", name: "一號車", note: "n", status: "available" });
+        const lift = await store.lifts.insert({ siteId: north, serialNumber: sn(), code: "A-01", name: "一號車", note: "n", status: "available" });
 
         expect(await store.lifts.findById(lift.id)).toEqual({
           id: lift.id,
           siteId: north,
+          serialNumber: lift.serialNumber,
           code: "A-01",
           name: "一號車",
           note: "n",
@@ -84,32 +91,32 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
       });
 
       it("列表依編號、再依 id 排序", async () => {
-        const b02 = await store.lifts.insert({ siteId: north, code: "B-02", name: "b", note: "", status: "available" });
-        const southA01 = await store.lifts.insert({ siteId: south, code: "A-01", name: "a", note: "", status: "available" });
-        const a01 = await store.lifts.insert({ siteId: north, code: "A-01", name: "a", note: "", status: "maintenance" });
+        const b02 = await store.lifts.insert({ siteId: north, serialNumber: sn(), code: "B-02", name: "b", note: "", status: "available" });
+        const southA01 = await store.lifts.insert({ siteId: south, serialNumber: sn(), code: "A-01", name: "a", note: "", status: "available" });
+        const a01 = await store.lifts.insert({ siteId: north, serialNumber: sn(), code: "A-01", name: "a", note: "", status: "maintenance" });
 
         expect((await store.lifts.list()).map((l) => l.id)).toEqual([southA01.id, a01.id, b02.id]);
       });
 
       it("同一廠區內編號重複時丟出唯一性錯誤；不同廠區可以有相同的編號", async () => {
-        await store.lifts.insert({ siteId: north, code: "A-01", name: "a", note: "", status: "available" });
+        await store.lifts.insert({ siteId: north, serialNumber: sn(), code: "A-01", name: "a", note: "", status: "available" });
 
         await expect(
-          store.lifts.insert({ siteId: north, code: "A-01", name: "b", note: "", status: "available" }),
+          store.lifts.insert({ siteId: north, serialNumber: sn(), code: "A-01", name: "b", note: "", status: "available" }),
         ).rejects.toEqual(new UniqueViolationError("code"));
-        await store.lifts.insert({ siteId: south, code: "A-01", name: "c", note: "", status: "available" });
+        await store.lifts.insert({ siteId: south, serialNumber: sn(), code: "A-01", name: "c", note: "", status: "available" });
         expect(await store.lifts.list()).toHaveLength(2);
       });
 
       it("編號區分大小寫", async () => {
-        await store.lifts.insert({ siteId: north, code: "a-01", name: "a", note: "", status: "available" });
-        await store.lifts.insert({ siteId: north, code: "A-01", name: "a", note: "", status: "available" });
+        await store.lifts.insert({ siteId: north, serialNumber: sn(), code: "a-01", name: "a", note: "", status: "available" });
+        await store.lifts.insert({ siteId: north, serialNumber: sn(), code: "A-01", name: "a", note: "", status: "available" });
 
         expect(await store.lifts.list()).toHaveLength(2);
       });
 
       it("更新只改指定欄位；找不到時回傳 null", async () => {
-        const lift = await store.lifts.insert({ siteId: north, code: "A-01", name: "a", note: "x", status: "available" });
+        const lift = await store.lifts.insert({ siteId: north, serialNumber: sn(), code: "A-01", name: "a", note: "x", status: "available" });
 
         expect(await store.lifts.update(lift.id, { note: "y" })).toEqual({ ...lift, note: "y" });
         expect(await store.lifts.findById(lift.id)).toEqual({ ...lift, note: "y" });
@@ -117,7 +124,7 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
       });
 
       it("在交易中鎖住並讀取一台自走車；找不到時回傳 null", async () => {
-        const lift = await store.lifts.insert({ siteId: north, code: "A-01", name: "a", note: "", status: "maintenance" });
+        const lift = await store.lifts.insert({ siteId: north, serialNumber: sn(), code: "A-01", name: "a", note: "", status: "maintenance" });
 
         const locked = await store.transaction(async (tx) => [await tx.lifts.lock(lift.id), await tx.lifts.lock(lift.id + 1000)]);
 
@@ -125,13 +132,52 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
       });
 
       it("可以換廠區；新廠區已有同編號的車時丟出唯一性錯誤，不做任何修改", async () => {
-        const lift = await store.lifts.insert({ siteId: north, code: "A-01", name: "a", note: "", status: "available" });
-        const b01 = await store.lifts.insert({ siteId: north, code: "B-01", name: "b", note: "", status: "available" });
-        await store.lifts.insert({ siteId: south, code: "B-01", name: "c", note: "", status: "available" });
+        const lift = await store.lifts.insert({ siteId: north, serialNumber: sn(), code: "A-01", name: "a", note: "", status: "available" });
+        const b01 = await store.lifts.insert({ siteId: north, serialNumber: sn(), code: "B-01", name: "b", note: "", status: "available" });
+        await store.lifts.insert({ siteId: south, serialNumber: sn(), code: "B-01", name: "c", note: "", status: "available" });
 
         expect(await store.lifts.update(lift.id, { siteId: south })).toEqual({ ...lift, siteId: south });
         await expect(store.lifts.update(b01.id, { siteId: south })).rejects.toEqual(new UniqueViolationError("code"));
         expect(await store.lifts.findById(b01.id)).toEqual(b01);
+      });
+
+      it("出廠序號和任何一台車重複時丟出唯一性錯誤，已除役的車也算；可以用出廠序號找到車", async () => {
+        const retired = await store.lifts.insert({ siteId: north, serialNumber: "SN-001", code: "A-01", name: "a", note: "", status: "retired" });
+
+        await expect(
+          store.lifts.insert({ siteId: south, serialNumber: "SN-001", code: "B-01", name: "b", note: "", status: "available" }),
+        ).rejects.toEqual(new UniqueViolationError("serialNumber"));
+        expect(await store.lifts.findBySerialNumber("SN-001")).toEqual(retired);
+        expect(await store.lifts.findBySerialNumber("sn-001")).toBeNull();
+        expect(await store.lifts.list()).toHaveLength(1);
+      });
+
+      it("修改出廠序號成別台車的出廠序號時丟出唯一性錯誤，不做任何修改", async () => {
+        const a = await store.lifts.insert({ siteId: north, serialNumber: "SN-001", code: "A-01", name: "a", note: "", status: "available" });
+        await store.lifts.insert({ siteId: north, serialNumber: "SN-002", code: "A-02", name: "b", note: "", status: "available" });
+
+        await expect(store.lifts.update(a.id, { serialNumber: "SN-002" })).rejects.toEqual(new UniqueViolationError("serialNumber"));
+        expect(await store.lifts.findById(a.id)).toEqual(a);
+        expect(await store.lifts.update(a.id, { serialNumber: "SN-100" })).toEqual({ ...a, serialNumber: "SN-100" });
+      });
+
+      it("車號可以空著（待查核）；同一廠區兩台都沒有車號不衝突；列表裡沒有車號的排在最後", async () => {
+        const pending1 = await store.lifts.insert({ siteId: north, serialNumber: "SN-001", code: null, name: "a", note: "", status: "available" });
+        const pending2 = await store.lifts.insert({ siteId: north, serialNumber: "SN-002", code: null, name: "b", note: "", status: "available" });
+        const coded = await store.lifts.insert({ siteId: north, serialNumber: "SN-003", code: "Z-99", name: "c", note: "", status: "available" });
+
+        expect(pending1.code).toBeNull();
+        expect(await store.lifts.findById(pending2.id)).toEqual({ ...pending2, code: null });
+        expect((await store.lifts.list()).map((l) => l.id)).toEqual([coded.id, pending1.id, pending2.id]);
+      });
+
+      it("換廠區時可以同時清空車號，或改成新的車號；新的車號和新廠區的車重複時丟出唯一性錯誤", async () => {
+        const lift = await store.lifts.insert({ siteId: north, serialNumber: "SN-001", code: "A-01", name: "a", note: "", status: "available" });
+        await store.lifts.insert({ siteId: south, serialNumber: "SN-002", code: "S-01", name: "b", note: "", status: "available" });
+
+        expect(await store.lifts.update(lift.id, { siteId: south, code: null })).toEqual({ ...lift, siteId: south, code: null });
+        await expect(store.lifts.update(lift.id, { code: "S-01" })).rejects.toEqual(new UniqueViolationError("code"));
+        expect(await store.lifts.update(lift.id, { siteId: north, code: "N-07" })).toEqual({ ...lift, siteId: north, code: "N-07" });
       });
     });
 
@@ -265,8 +311,7 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
       const base = (liftId: number, userId: number, startDate: string, endDate = startDate) => ({
         startDate,
         endDate,
-        liftId,
-        siteId: site,
+        ...onLift(liftId, site),
         userId,
         createdAt,
         createdBy: { type: "user" as const, userId },
@@ -286,11 +331,19 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
 
       beforeEach(async () => {
         site = (await store.sites.insert({ name: "北廠", status: "active" })).id;
-        lift1 = (await store.lifts.insert({ siteId: site, code: "A-01", name: "a", note: "", status: "available" })).id;
-        lift2 = (await store.lifts.insert({ siteId: site, code: "B-01", name: "b", note: "", status: "available" })).id;
+        lift1 = (await store.lifts.insert({ siteId: site, serialNumber: sn(), code: "A-01", name: "a", note: "", status: "available" })).id;
+        lift2 = (await store.lifts.insert({ siteId: site, serialNumber: sn(), code: "B-01", name: "b", note: "", status: "available" })).id;
         const u = { name: "u", status: "active", role: "user", note: "", createdAt } as const;
         user1 = (await store.users.insert({ ...u, lineUserId: "U1" })).id;
         user2 = (await store.users.insert({ ...u, lineUserId: "U2" })).id;
+      });
+
+      it("預約記下當時的車號和出廠序號；之後車子換車號、出廠序號也不影響", async () => {
+        const r = await store.reservations.insert({ ...base(lift1, user1, "2026-12-14"), liftCode: "A-01", liftSerialNumber: "SN-A01" });
+        await store.lifts.update(lift1, { code: "A-99", serialNumber: "SN-NEW" });
+
+        expect(await store.reservations.findById(r.id)).toMatchObject({ liftCode: "A-01", liftSerialNumber: "SN-A01" });
+        expect((await store.reservations.list())[0]).toMatchObject({ liftCode: "A-01", liftSerialNumber: "SN-A01" });
       });
 
       it("新增一段日期後是有效預約，原樣讀回，範圍裡每一天都有一列有效的預約日", async () => {
@@ -484,12 +537,12 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
 
       it("整筆改派到別的廠區的車：預約和每一天都改成那台車和廠區，其他欄位不變", async () => {
         const south = (await store.sites.insert({ name: "南廠", status: "active" })).id;
-        const lift3 = (await store.lifts.insert({ siteId: south, code: "C-01", name: "c", note: "", status: "available" })).id;
+        const lift3 = (await store.lifts.insert({ siteId: south, serialNumber: sn(), code: "C-01", name: "c", note: "", status: "available" })).id;
         const r = await store.reservations.insert({ ...base(lift1, user1, "2026-12-14", "2026-12-15"), note: "備註" });
 
-        const moved = await store.reservations.reassign(r.id, { liftId: lift3, siteId: south });
+        const moved = await store.reservations.reassign(r.id, onLift(lift3, south));
 
-        expect(moved).toEqual({ ...r, liftId: lift3, siteId: south });
+        expect(moved).toEqual({ ...r, liftId: lift3, siteId: south, liftCode: `L${lift3}`, liftSerialNumber: `SN-L${lift3}` });
         expect(await store.reservations.findById(r.id)).toEqual(moved);
         expect((await store.reservations.days(r.id)).map((d) => [d.liftId, d.siteId])).toEqual([
           [lift3, south],
@@ -501,21 +554,21 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         const r = await store.reservations.insert(base(lift1, user1, "2026-12-14", "2026-12-15"));
         await store.reservations.insert(base(lift2, user2, "2026-12-15"));
 
-        await expect(store.reservations.reassign(r.id, { liftId: lift2, siteId: site })).rejects.toMatchObject({ field: "liftDate" });
+        await expect(store.reservations.reassign(r.id, onLift(lift2, site))).rejects.toMatchObject({ field: "liftDate" });
         expect(await store.reservations.findById(r.id)).toEqual(r);
         expect(dates(await store.reservations.days(r.id))).toEqual(["2026-12-14", "2026-12-15"]);
         expect((await store.reservations.days(r.id)).every((d) => d.liftId === lift1)).toBe(true);
 
         await store.reservations.cancelDays(r.id, { from: "2026-12-14", to: "2026-12-15" }, { at, by: { type: "admin", adminId: 1 }, reason: "manager_cancelled" });
-        expect(await store.reservations.reassign(r.id, { liftId: lift2, siteId: site })).toBeNull();
-        expect(await store.reservations.reassign(r.id + 1000, { liftId: lift2, siteId: site })).toBeNull();
+        expect(await store.reservations.reassign(r.id, onLift(lift2, site))).toBeNull();
+        expect(await store.reservations.reassign(r.id + 1000, onLift(lift2, site))).toBeNull();
       });
 
       it("拆段：範圍裡的日子搬到新的預約（同一位使用者、沿用備註、記下從哪一筆拆出來），原本這筆縮成剩下的日子", async () => {
         const r = await store.reservations.insert({ ...base(lift1, user1, "2026-12-14", "2026-12-18"), note: "備註" });
         const by = { type: "admin" as const, adminId: 2 };
 
-        const tail = await store.reservations.split(r.id, { from: "2026-12-17", to: "2026-12-18" }, { liftId: lift1, siteId: site }, { createdAt: at, createdBy: by });
+        const tail = await store.reservations.split(r.id, { from: "2026-12-17", to: "2026-12-18" }, onLift(lift1, site), { createdAt: at, createdBy: by });
 
         expect(tail).toEqual({
           id: tail?.id,
@@ -523,6 +576,8 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
           endDate: "2026-12-18",
           liftId: lift1,
           siteId: site,
+          liftCode: `L${lift1}`,
+          liftSerialNumber: `SN-L${lift1}`,
           userId: user1,
           status: "active",
           activeRange: { from: "2026-12-17", to: "2026-12-18" },
@@ -546,20 +601,28 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
 
       it("拆段到別的廠區的車：搬過去的日子記成那台車和廠區；那幾天那台車有人預約時丟出唯一性錯誤，不做任何修改", async () => {
         const south = (await store.sites.insert({ name: "南廠", status: "active" })).id;
-        const lift3 = (await store.lifts.insert({ siteId: south, code: "C-01", name: "c", note: "", status: "available" })).id;
+        const lift3 = (await store.lifts.insert({ siteId: south, serialNumber: sn(), code: "C-01", name: "c", note: "", status: "available" })).id;
         const r = await store.reservations.insert(base(lift1, user1, "2026-12-14", "2026-12-18"));
         await store.reservations.insert(base(lift2, user2, "2026-12-16"));
         const meta = { createdAt: at, createdBy: { type: "admin" as const, adminId: 2 } };
 
-        await expect(store.reservations.split(r.id, { from: "2026-12-15", to: "2026-12-16" }, { liftId: lift2, siteId: site }, meta)).rejects.toMatchObject({
+        await expect(store.reservations.split(r.id, { from: "2026-12-15", to: "2026-12-16" }, onLift(lift2, site), meta)).rejects.toMatchObject({
           field: "liftDate",
         });
         expect(await store.reservations.findById(r.id)).toEqual(r);
         expect(await store.reservations.list({ userId: user1 })).toEqual([r]);
 
-        const moved = await store.reservations.split(r.id, { from: "2026-12-15", to: "2026-12-16" }, { liftId: lift3, siteId: south }, meta);
+        const moved = await store.reservations.split(r.id, { from: "2026-12-15", to: "2026-12-16" }, onLift(lift3, south), meta);
 
-        expect(moved).toMatchObject({ startDate: "2026-12-15", endDate: "2026-12-16", liftId: lift3, siteId: south, splitFromId: r.id });
+        expect(moved).toMatchObject({
+          startDate: "2026-12-15",
+          endDate: "2026-12-16",
+          liftId: lift3,
+          siteId: south,
+          liftCode: `L${lift3}`,
+          liftSerialNumber: `SN-L${lift3}`,
+          splitFromId: r.id,
+        });
         expect((await store.reservations.days(moved!.id)).map((d) => [d.date, d.liftId, d.siteId])).toEqual([
           ["2026-12-15", lift3, south],
           ["2026-12-16", lift3, south],
@@ -571,8 +634,8 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         const r = await store.reservations.insert(base(lift1, user1, "2026-12-14"));
         const meta = { createdAt: at, createdBy: { type: "admin" as const, adminId: 2 } };
 
-        expect(await store.reservations.split(r.id, { from: "2026-12-20", to: "2026-12-21" }, { liftId: lift1, siteId: site }, meta)).toBeNull();
-        expect(await store.reservations.split(r.id + 1000, { from: "2026-12-14", to: "2026-12-14" }, { liftId: lift1, siteId: site }, meta)).toBeNull();
+        expect(await store.reservations.split(r.id, { from: "2026-12-20", to: "2026-12-21" }, onLift(lift1, site), meta)).toBeNull();
+        expect(await store.reservations.split(r.id + 1000, { from: "2026-12-14", to: "2026-12-14" }, onLift(lift1, site), meta)).toBeNull();
         expect(await store.reservations.list()).toEqual([r]);
       });
 
@@ -627,7 +690,7 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
 
       it("成功時保留寫入並回傳結果", async () => {
         const result = await store.transaction(async (tx) => {
-          await tx.lifts.insert({ siteId: await siteOf(tx), code: "A-01", name: "a", note: "", status: "available" });
+          await tx.lifts.insert({ siteId: await siteOf(tx), serialNumber: sn(), code: "A-01", name: "a", note: "", status: "available" });
           return "done";
         });
 
@@ -638,7 +701,7 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
       it("丟出錯誤時撤回交易內的所有寫入", async () => {
         await expect(
           store.transaction(async (tx) => {
-            const lift = await tx.lifts.insert({ siteId: await siteOf(tx), code: "A-01", name: "a", note: "", status: "available" });
+            const lift = await tx.lifts.insert({ siteId: await siteOf(tx), serialNumber: sn(), code: "A-01", name: "a", note: "", status: "available" });
             await tx.auditLog.append({
               occurredAt: new Date("2026-12-13T01:00:00Z"),
               actor: { type: "admin", adminId: 1 },
@@ -662,12 +725,12 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         const failingMayThrow = new Promise<void>((r) => (releaseFailing = r));
 
         const failing = store.transaction(async (tx) => {
-          await tx.lifts.insert({ siteId: await siteOf(tx), code: "FAIL", name: "x", note: "", status: "available" });
+          await tx.lifts.insert({ siteId: await siteOf(tx), serialNumber: sn(), code: "FAIL", name: "x", note: "", status: "available" });
           await failingMayThrow;
           throw new Error("boom");
         });
         const succeeding = store.transaction(async (tx) => {
-          await tx.lifts.insert({ siteId: await siteOf(tx), code: "OK", name: "y", note: "", status: "available" });
+          await tx.lifts.insert({ siteId: await siteOf(tx), serialNumber: sn(), code: "OK", name: "y", note: "", status: "available" });
         });
         // 讓成功的交易有機會先完成，再讓失敗的交易丟出錯誤
         setTimeout(releaseFailing, 20);
@@ -685,7 +748,7 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
 
       beforeEach(async () => {
         siteId = (await store.sites.insert({ name: "北廠", status: "active" })).id;
-        liftId = (await store.lifts.insert({ siteId, code: "A-01", name: "一號車", note: "", status: "available" })).id;
+        liftId = (await store.lifts.insert({ siteId, serialNumber: sn(), code: "A-01", name: "一號車", note: "", status: "available" })).id;
         userId = (await store.users.insert({ lineUserId: "U1", name: "王小明", status: "active", role: "user", note: "", createdAt: at })).id;
       });
 
@@ -722,7 +785,7 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
 
       it("列表依報修時間由新到舊、同時間依 id 由大到小；可以依狀態和廠區篩選", async () => {
         const south = (await store.sites.insert({ name: "南廠", status: "active" })).id;
-        const s01 = (await store.lifts.insert({ siteId: south, code: "S-01", name: "南廠車", note: "", status: "available" })).id;
+        const s01 = (await store.lifts.insert({ siteId: south, serialNumber: sn(), code: "S-01", name: "南廠車", note: "", status: "available" })).id;
         const r1 = await store.repairReports.insert({ liftId, siteId, reporterId: userId, description: "1", createdAt: at });
         const r2 = await store.repairReports.insert({ liftId, siteId, reporterId: userId, description: "2", createdAt: at });
         const r3 = await store.repairReports.insert({ liftId: s01, siteId: south, reporterId: userId, description: "3", createdAt: later });

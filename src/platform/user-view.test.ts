@@ -4,6 +4,7 @@ import { createMemoryStore } from "@/reservation/memory-store";
 import { createReservationRules, type ReservationRules } from "@/reservation/rules";
 import type { CommandContext, Lift, Site, User } from "@/reservation/types";
 import { loadUserPlatform, userViewDate } from "./user-view";
+import { testSerialNumber } from "@/reservation/test-serial";
 
 // 台灣時間 2026-12-13（日）早上 9 點
 const earlier = new Date("2026-12-10T09:00:00+08:00");
@@ -24,7 +25,7 @@ async function site(name: string): Promise<Site> {
 }
 
 async function lift(s: Site, code: string): Promise<Lift> {
-  const result = await rules.commands.createLift(admin, { siteId: s.id, code, name: `${code} 號車`, note: "" });
+  const result = await rules.commands.createLift(admin, { siteId: s.id, serialNumber: testSerialNumber(), code, name: `${code} 號車`, note: "" });
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
 }

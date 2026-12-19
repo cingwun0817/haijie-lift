@@ -24,16 +24,23 @@ import type {
 export type NewSite = { name: string; status: SiteStatus };
 export type SitePatch = Partial<Pick<Site, "name" | "status">>;
 
-export type NewLift = { siteId: number; code: string; name: string; note: string; status: LiftStatus };
-export type LiftPatch = Partial<Pick<Lift, "siteId" | "name" | "note" | "status">>;
+export type NewLift = { siteId: number; serialNumber: string; code: string | null; name: string; note: string; status: LiftStatus };
+/** code 給 null 時清空車號（待查核）；undefined 的欄位維持原樣 */
+export type LiftPatch = Partial<Pick<Lift, "siteId" | "serialNumber" | "code" | "name" | "note" | "status">>;
 
 /** 電話和工種沒有給時存成 null */
 export type NewUser = Omit<User, "id" | "phone" | "trade"> & Partial<Pick<User, "phone" | "trade">>;
 export type UserPatch = Partial<Pick<User, "name" | "note" | "status" | "role" | "phone" | "trade">>;
 
 /** 新的預約：備註沒有給時存成空字串；startDate 到 endDate（含）的每一天都是有效的 */
-export type NewReservation = Pick<Reservation, "startDate" | "endDate" | "liftId" | "siteId" | "userId" | "createdAt" | "createdBy"> &
+export type NewReservation = Pick<
+  Reservation,
+  "startDate" | "endDate" | "liftId" | "siteId" | "liftCode" | "liftSerialNumber" | "userId" | "createdAt" | "createdBy"
+> &
   Partial<Pick<Reservation, "note">>;
+
+/** 預約（或改派、拆段出去的那段）記下的自走車：哪台車、當時的廠區、車號和出廠序號 */
+export type ReservationLift = Pick<Reservation, "liftId" | "siteId" | "liftCode" | "liftSerialNumber">;
 
 export type NewRepairReport = Pick<RepairReport, "liftId" | "siteId" | "reporterId" | "description" | "createdAt">;
 
@@ -52,12 +59,12 @@ export type NewAuditEntry = {
 export type Admin = { id: number; username: string; passwordHash: string };
 
 /**
- * 違反的唯一性約束：廠區名稱（siteName）、同一廠區內的自走車編號（code）、LINE user ID、管理者帳號，
+ * 違反的唯一性約束：廠區名稱（siteName）、同一廠區內的車號（code）、出廠序號（serialNumber）、LINE user ID、管理者帳號，
  * 以及有效預約日的「同一台自走車同一天」（liftDate）和「同一位使用者同一天」（userDate）。
  */
-export type UniqueField = "siteName" | "code" | "lineUserId" | "username" | "liftDate" | "userDate";
+export type UniqueField = "siteName" | "code" | "serialNumber" | "lineUserId" | "username" | "liftDate" | "userDate";
 
-/** 違反唯一性約束（例如自走車編號重複）時，儲存實作丟出這個錯誤。 */
+/** 違反唯一性約束（例如車號重複）時，儲存實作丟出這個錯誤。 */
 export class UniqueViolationError extends Error {
   constructor(public readonly field: UniqueField) {
     super(`unique violation: ${field}`);
@@ -90,9 +97,12 @@ export interface Store {
   };
 
   lifts: {
-    /** 同一廠區內編號重複時丟出 UniqueViolationError("code") */
+    /**
+     * 同一廠區內車號重複時丟出 UniqueViolationError("code")（沒有車號的車不互相衝突）；
+     * 出廠序號和任何一台車（包括已除役的）重複時丟出 UniqueViolationError("serialNumber")
+     */
     insert(lift: NewLift): Promise<Lift>;
-    /** 找不到時回傳 null；換廠區後和新廠區的編號重複時丟出 UniqueViolationError("code") */
+    /** 找不到時回傳 null；車號、出廠序號重複時同 insert */
     update(id: number, patch: LiftPatch): Promise<Lift | null>;
     findById(id: number): Promise<Lift | null>;
     /**
@@ -100,9 +110,11 @@ export interface Store {
      * 用來讓「改狀態並連帶取消預約」和「預約這台車」不會交錯。找不到時回傳 null。
      */
     lock(id: number): Promise<Lift | null>;
-    /** 某個廠區內編號相同的自走車 */
+    /** 某個廠區內車號相同的自走車 */
     findByCode(siteId: number, code: string): Promise<Lift | null>;
-    /** 依編號、再依 id 排序 */
+    /** 出廠序號相同的自走車（包括已除役的；區分大小寫） */
+    findBySerialNumber(serialNumber: string): Promise<Lift | null>;
+    /** 依車號、再依 id 排序；沒有車號（待查核）的排在最後 */
     list(): Promise<Lift[]>;
   };
 
@@ -155,22 +167,22 @@ export interface Store {
     cancelDays(id: number, range: DateRange, cancellation: { at: Date; by: Actor; reason: DayCancelReason }): Promise<ReservationDay[]>;
     /**
      * 拆段：把這筆預約在 range（含頭尾）裡的日子搬到一筆新的預約（同一位使用者、沿用備註，splitFromId 是原本這筆），
-     * 新預約和搬過去的日子改成 to 的自走車和廠區（和原本相同時就是只拆段、不改派）；
+     * 新預約和搬過去的日子改成 to 的自走車和廠區，新預約記下 to 的車號和出廠序號（和原本相同時就是只拆段、不改派）；
      * 原本這筆的開始日、結束日縮成剩下的日子。回傳新的預約；找不到這筆或 range 裡沒有日子時回傳 null，不做任何修改。
      * 那幾天 to 的自走車已有別的有效預約日時丟出 UniqueViolationError("liftDate")，不做任何修改。
      */
     split(
       id: number,
       range: DateRange,
-      to: { liftId: number; siteId: number },
+      to: ReservationLift,
       meta: { createdAt: Date; createdBy: Actor },
     ): Promise<Reservation | null>;
     /**
-     * 整筆改派：把預約和它的每一天改成另一台自走車和那台車所在的廠區，其他欄位不變。
+     * 整筆改派：把預約和它的每一天改成另一台自走車和那台車所在的廠區，預約改記那台車的車號和出廠序號，其他欄位不變。
      * 回傳改派後的預約；找不到或已經取消時回傳 null，不做任何修改。
      * 任何一天那台車已有別的有效預約日時丟出 UniqueViolationError("liftDate")，不做任何修改。
      */
-    reassign(id: number, to: { liftId: number; siteId: number }): Promise<Reservation | null>;
+    reassign(id: number, to: ReservationLift): Promise<Reservation | null>;
     /** 依條件（見 ReservationFilter）列出預約，包含已取消的；依開始日、再依 id 排序 */
     list(filter?: ReservationFilter): Promise<Reservation[]>;
     /** from 到 to（含）之間的有效預約日，依日期、再依自走車 id 排序 */

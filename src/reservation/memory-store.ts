@@ -44,6 +44,21 @@ function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+/** 依車號排序；沒有車號的排在最後 */
+function compareCode(a: string | null, b: string | null): number {
+  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+  return compare(a, b);
+}
+
+/** 自走車和其他車的車號（同一廠區內，沒有車號的不衝突）或出廠序號重複時丟出唯一性錯誤 */
+function checkLiftUnique(lifts: readonly Lift[], lift: Omit<Lift, "id">, exceptId: number | null): void {
+  const others = lifts.filter((l) => l.id !== exceptId);
+  if (lift.code !== null && others.some((l) => l.siteId === lift.siteId && l.code === lift.code)) {
+    throw new UniqueViolationError("code");
+  }
+  if (others.some((l) => l.serialNumber === lift.serialNumber)) throw new UniqueViolationError("serialNumber");
+}
+
 function cloneState(s: State): State {
   return structuredClone(s);
 }
@@ -137,9 +152,7 @@ export function createMemoryStore(): Store {
 
     lifts: {
       async insert(input) {
-        if (state.lifts.some((l) => l.siteId === input.siteId && l.code === input.code)) {
-          throw new UniqueViolationError("code");
-        }
+        checkLiftUnique(state.lifts, input, null);
         const lift: Lift = { id: state.nextId.lift++, ...input };
         state.lifts.push(lift);
         return { ...lift };
@@ -147,11 +160,10 @@ export function createMemoryStore(): Store {
       async update(id, patch) {
         const lift = state.lifts.find((l) => l.id === id);
         if (!lift) return null;
-        const next = { ...lift, ...patch };
-        if (state.lifts.some((l) => l.id !== id && l.siteId === next.siteId && l.code === next.code)) {
-          throw new UniqueViolationError("code");
-        }
-        Object.assign(lift, patch);
+        // 和 MariaDB 版一致：值是 undefined 的欄位維持原樣
+        const changes = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+        checkLiftUnique(state.lifts, { ...lift, ...changes }, id);
+        Object.assign(lift, changes);
         return { ...lift };
       },
       async findById(id) {
@@ -167,8 +179,12 @@ export function createMemoryStore(): Store {
         const lift = state.lifts.find((l) => l.siteId === siteId && l.code === code);
         return lift ? { ...lift } : null;
       },
+      async findBySerialNumber(serialNumber) {
+        const lift = state.lifts.find((l) => l.serialNumber === serialNumber);
+        return lift ? { ...lift } : null;
+      },
       async list() {
-        return state.lifts.map((l) => ({ ...l })).sort((a, b) => compare(a.code, b.code) || a.id - b.id);
+        return state.lifts.map((l) => ({ ...l })).sort((a, b) => compareCode(a.code, b.code) || a.id - b.id);
       },
     },
 
@@ -232,6 +248,8 @@ export function createMemoryStore(): Store {
           endDate: input.endDate,
           liftId: input.liftId,
           siteId: input.siteId,
+          liftCode: input.liftCode,
+          liftSerialNumber: input.liftSerialNumber,
           userId: input.userId,
           createdAt: input.createdAt,
           createdBy: input.createdBy,
@@ -271,6 +289,8 @@ export function createMemoryStore(): Store {
           endDate: moving[moving.length - 1].date,
           liftId: to.liftId,
           siteId: to.siteId,
+          liftCode: to.liftCode,
+          liftSerialNumber: to.liftSerialNumber,
           userId: header.userId,
           createdAt: meta.createdAt,
           createdBy: meta.createdBy,
@@ -289,7 +309,7 @@ export function createMemoryStore(): Store {
         const days = daysOf(id);
         if (!days.some((d) => d.status === "active")) return null;
         checkLiftFree(to.liftId, days, id);
-        Object.assign(header, { liftId: to.liftId, siteId: to.siteId });
+        Object.assign(header, { liftId: to.liftId, siteId: to.siteId, liftCode: to.liftCode, liftSerialNumber: to.liftSerialNumber });
         for (const d of days) Object.assign(d, { liftId: to.liftId, siteId: to.siteId });
         return reservationOf(header);
       },

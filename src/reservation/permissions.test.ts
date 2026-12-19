@@ -6,14 +6,14 @@ function op(role: ActorRole, channel: Channel = "platform", status: UserStatus |
   return role === "system_admin" ? { role, channel, status: null, userId: null } : { role, channel, status, userId };
 }
 
-const PERMISSIONS: Permission[] = ["platform.view", "platform.manage", "sites.manage", "roles.assign"];
+const PERMISSIONS: Permission[] = ["platform.view", "platform.manage", "sites.manage", "roles.assign", "lifts.correct_serial"];
 
 /** docs/spec.md 2.1 權限表的平台欄位 */
 const TABLE: Record<ActorRole, Record<Permission, boolean>> = {
-  user: { "platform.view": true, "platform.manage": false, "sites.manage": false, "roles.assign": false },
-  manager: { "platform.view": true, "platform.manage": true, "sites.manage": false, "roles.assign": false },
-  super_manager: { "platform.view": true, "platform.manage": true, "sites.manage": true, "roles.assign": true },
-  system_admin: { "platform.view": true, "platform.manage": true, "sites.manage": true, "roles.assign": true },
+  user: { "platform.view": true, "platform.manage": false, "sites.manage": false, "roles.assign": false, "lifts.correct_serial": false },
+  manager: { "platform.view": true, "platform.manage": true, "sites.manage": false, "roles.assign": false, "lifts.correct_serial": false },
+  super_manager: { "platform.view": true, "platform.manage": true, "sites.manage": true, "roles.assign": true, "lifts.correct_serial": true },
+  system_admin: { "platform.view": true, "platform.manage": true, "sites.manage": true, "roles.assign": true, "lifts.correct_serial": true },
 };
 
 describe("權限表（平台）", () => {
