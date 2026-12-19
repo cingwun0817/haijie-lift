@@ -106,14 +106,20 @@ export function markers(nonce: string) {
   };
 }
 
+/** 包成 shell 的單引號字串，內容原樣保留 */
+function shellQuote(text: string): string {
+  return `'${text.replaceAll("'", `'\\''`)}'`;
+}
+
 /**
  * 組成一個 bash 腳本：先跑前置步驟，失敗就印出標記並結束；
  * 再依序在同一個 shell 跑每一列的指令（前置步驟設定的變數和函式都用得到），輸出前後加上標記。
- * 每列在子 shell 裡跑，指令裡的 exit 不會中斷後面的列。
+ * 前置步驟和每一列都用 eval 執行：語法錯誤只算那一段失敗，不會讓 bash 整個結束、吞掉後面的列。
+ * 每列在子 shell 裡跑，指令裡的 exit 不會中斷後面的列。stderr 併進 stdout。
  */
 export function buildRunScript(verification: Verification, nonce: string): string {
   const m = markers(nonce);
-  const parts: string[] = [];
+  const parts: string[] = ["exec 2>&1"];
   if (verification.setup) {
     // 前置步驟任何一行失敗就結束（set -e），結束時還沒跑完前置步驟就印出標記；變數留在同一個 shell
     parts.push(
@@ -121,7 +127,7 @@ export function buildRunScript(verification: Verification, nonce: string): strin
         `__verify_setup_done=0`,
         `trap '[ "$__verify_setup_done" = 1 ] || echo "${m.setupFailed}"' EXIT`,
         `set -e`,
-        verification.setup,
+        `eval ${shellQuote(verification.setup)}`,
         `set +e`,
         `__verify_setup_done=1`,
       ].join("\n"),
@@ -129,7 +135,7 @@ export function buildRunScript(verification: Verification, nonce: string): strin
   }
   verification.checks.forEach((check, index) => {
     if (check.kind !== "run") return;
-    parts.push(`echo '${m.begin(index)}'\n( ${check.command}\n) 2>&1\necho '${m.end(index)}'`);
+    parts.push(`echo '${m.begin(index)}'\n( eval ${shellQuote(check.command)} )\necho '${m.end(index)}'`);
   });
   return parts.join("\n");
 }

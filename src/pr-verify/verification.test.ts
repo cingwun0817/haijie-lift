@@ -104,6 +104,29 @@ describe("執行與比對", () => {
     ]);
   });
 
+  it("一列的指令有語法錯誤時只有那一列未通過，看得到錯誤訊息；後面的列照常執行；指令裡的單引號原樣保留", () => {
+    const v: Verification = {
+      setup: null,
+      checks: [
+        { id: "1", title: "引號沒配對", kind: "run", command: "echo 'unterminated", expected: "unterminated" },
+        { id: "2", title: "後面的列", kind: "run", command: "echo after", expected: "after" },
+        { id: "3", title: "單引號", kind: "run", command: "echo 'a b' \"it's\"", expected: "a b it's" },
+      ],
+    };
+    const results = run(v);
+    expect(results.map((r) => [r.id, r.status])).toEqual([
+      ["1", "fail"],
+      ["2", "pass"],
+      ["3", "pass"],
+    ]);
+    expect(results[0]).toMatchObject({ status: "fail", actual: expect.stringContaining("unexpected EOF") });
+  });
+
+  it("前置步驟有語法錯誤時，回報前置步驟失敗", () => {
+    const v: Verification = { setup: "X='unterminated", checks: [{ id: "1", title: "a", kind: "run", command: "echo hi", expected: "hi" }] };
+    expect(run(v).map((r) => r.status)).toEqual(["skipped"]);
+  });
+
   it("前置步驟中間任何一行失敗時，不跑後面的列，回報前置步驟失敗", () => {
     const v: Verification = {
       setup: "false\nREADY=1",
