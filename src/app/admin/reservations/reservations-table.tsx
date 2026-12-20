@@ -415,6 +415,7 @@ export function ReservationsTable({
           <ManageReservation
             key={openCount}
             reservation={dialog.reservation}
+            today={today}
             list={{ filter, onReveal: reveal }}
             onClose={() => setDialogOpen(false)}
             onDone={done}

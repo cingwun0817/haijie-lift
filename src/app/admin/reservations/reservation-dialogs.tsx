@@ -16,7 +16,7 @@ import {
   type AvailableLiftOption,
   type ReservationActionResult,
 } from "./actions";
-import { isReserveDateDisabled, reserveErrorView, revealFilter, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
+import { defaultManageDays, isReserveDateDisabled, pastDays, reserveErrorView, revealFilter, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
 
 export type UserOption = { id: number; name: string };
 export type SiteOption = { id: number; name: string };
@@ -289,15 +289,21 @@ function Segments({
 
 /**
  * 管理一筆有效預約：整段或挑其中連續的幾天，取消，或改派到那幾天都空著的另一台車（可以是別的廠區）；
- * 兩種都會推播給預約的使用者。處理後列出這段預約拆成的各段，有段不在目前列表範圍內時提示並可一鍵顯示。
+ * 兩種都會推播給預約的使用者。取消的日子包含過去時，確認視窗會提醒。處理後列出這段預約拆成的各段，有段不在目前列表範圍內時提示並可一鍵顯示。
  */
 export function ManageReservation({
   reservation,
+  today,
+  clickedDate,
   list,
   onClose,
   onDone,
 }: {
   reservation: ManagedReservation;
+  /** 台灣時間的今天 */
+  today: string;
+  /** 從車況表開啟時點的那一天：預設只處理這一天（預約列表不給，預設整段） */
+  clickedDate?: string;
   /** 從預約列表開啟時：處理後有段不在列表範圍內就提示（車況表不給） */
   list?: ListContext;
   onClose: () => void;
@@ -307,13 +313,14 @@ export function ManageReservation({
   const done = useDoneMessage();
   const [pending, startTransition] = useTransition();
   const [target, setTarget] = useState<number | undefined>(undefined);
-  const [days, setDays] = useState<DateRange>({ from: reservation.activeFrom, to: reservation.activeTo });
+  const [days, setDays] = useState<DateRange>(() => defaultManageDays(reservation, clickedDate));
   const [segments, setSegments] = useState<ReservationRow[] | null>(null);
   const whole = days.from === reservation.activeFrom && days.to === reservation.activeTo;
   const { lifts, loading } = useAvailableLifts(days.from, days.to);
   const options = lifts
     .filter((l) => l.id !== reservation.liftId)
     .map((l) => ({ value: l.id, label: `${liftLabel(l.siteName, l.code)}（${l.serialNumber}）　${l.name}` }));
+  const past = pastDays(days, today);
   const daysLabel = whole ? "整段" : formatRangeLabel(days);
 
   const run = (action: () => Promise<ReservationActionResult>, text: string) =>
@@ -374,8 +381,16 @@ export function ManageReservation({
             disabled={pending}
           />
           {!whole && (
-            <Button type="link" onClick={() => setDays({ from: reservation.activeFrom, to: reservation.activeTo })} disabled={pending}>
-              改回整段
+            <Button
+              type="link"
+              onClick={() => {
+                setDays(defaultManageDays(reservation));
+                // 原本選的車不一定整段都空著，重新選
+                setTarget(undefined);
+              }}
+              disabled={pending}
+            >
+              選整段
             </Button>
           )}
         </Flex>
@@ -413,7 +428,12 @@ export function ManageReservation({
       <Flex justify="space-between" gap={8}>
         <Popconfirm
           title={whole ? "取消整段預約？" : `取消 ${daysLabel}？`}
-          description={`會推播通知 ${reservation.userName}`}
+          description={
+            <>
+              <div>會推播通知 {reservation.userName}</div>
+              {past && <div>包含已經過去的 {formatRangeLabel(past)}，取消後不再算使用紀錄</div>}
+            </>
+          }
           okText="取消預約"
           okButtonProps={{ danger: true }}
           cancelText="不要"

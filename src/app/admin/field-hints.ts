@@ -32,7 +32,7 @@ export const LIFT_CODE_RETIRED_HINT = "進場檢查完的編號；已除役的�
 export const RESERVE_DATES_HINT = `開始日不限，可以補登過去；每段最多 ${RESERVATION_MAX_DAYS} 天，更長請分兩段`;
 
 /** 取消／改派：要處理的日子 */
-export const MANAGE_DAYS_HINT = "預設處理整段，可以只選其中連續的幾天；只處理中間幾天時，前後會拆成兩段";
+export const MANAGE_DAYS_HINT = "可以只選其中連續的幾天；只處理中間幾天時，前後會拆成兩段";
 
 /** 取消／改派：改派到另一台車 */
 export const REASSIGN_LIFT_HINT = "只列出那幾天都空著的車，可以是別的廠區；改派後會通知預約人";

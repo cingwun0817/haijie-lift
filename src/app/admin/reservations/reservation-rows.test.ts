@@ -1,7 +1,7 @@
-// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、補登時日期選擇器不能點的日子（#140）、連帶取消的日子（#74）、手機卡片（#141）。
+// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、補登時日期選擇器不能點的日子（#140）、連帶取消的日子（#74）、手機卡片（#141）、取消／改派預設的日子和過去的日子（#151）。
 import { describe, expect, it } from "vitest";
 import type { Lift, Reservation, ReservationListItem, Site } from "@/reservation/types";
-import { activeRangeNote, cancelledDaysItems, cardOrder, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, manageTarget, reservationRow, reserveErrorView, revealFilter, segmentsOf, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
+import { activeRangeNote, cancelledDaysItems, cardOrder, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, defaultManageDays, manageTarget, pastDays, reservationRow, reserveErrorView, revealFilter, segmentsOf, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
 
 const north: Site = { id: 1, name: "北廠", status: "active" };
 const south: Site = { id: 2, name: "南廠", status: "active" };
@@ -395,5 +395,40 @@ describe("手機的預約卡片（#141）", () => {
   it("已取消的預約沒有「取消／改派」", () => {
     const cancelled = rowOf(item(reservation({ status: "cancelled", activeRange: null, activeDays: 0 })));
     expect(manageTarget(cancelled)).toBeNull();
+  });
+});
+
+describe("取消／改派預設處理的日子（#151）", () => {
+  const active = { activeFrom: "2026-12-18", activeTo: "2026-12-23" };
+
+  it("從車況表點某一格進來：只有點的那一天，點到過去的日子也一樣", () => {
+    expect(defaultManageDays(active, "2026-12-21")).toEqual({ from: "2026-12-21", to: "2026-12-21" });
+    expect(defaultManageDays(active, "2026-12-18")).toEqual({ from: "2026-12-18", to: "2026-12-18" });
+  });
+
+  it("從預約管理列表進來，沒有點特定日期：整段有效的日子", () => {
+    expect(defaultManageDays(active)).toEqual({ from: "2026-12-18", to: "2026-12-23" });
+  });
+});
+
+describe("要處理的日子裡已經過去的日子（#151）", () => {
+  const today = "2026-12-21";
+
+  it("部分過去：只回傳今天以前的日子，今天不算過去", () => {
+    expect(pastDays({ from: "2026-12-18", to: "2026-12-23" }, today)).toEqual({ from: "2026-12-18", to: "2026-12-20" });
+    expect(pastDays({ from: "2026-12-18", to: "2026-12-21" }, today)).toEqual({ from: "2026-12-18", to: "2026-12-20" });
+  });
+
+  it("全部過去：回傳選的全部日子", () => {
+    expect(pastDays({ from: "2026-12-18", to: "2026-12-19" }, today)).toEqual({ from: "2026-12-18", to: "2026-12-19" });
+    expect(pastDays({ from: "2026-12-20", to: "2026-12-20" }, today)).toEqual({ from: "2026-12-20", to: "2026-12-20" });
+  });
+
+  it("只有今天：沒有過去的日子", () => {
+    expect(pastDays({ from: today, to: today }, today)).toBeNull();
+  });
+
+  it("全部未來：沒有過去的日子", () => {
+    expect(pastDays({ from: "2026-12-22", to: "2026-12-23" }, today)).toBeNull();
   });
 });
