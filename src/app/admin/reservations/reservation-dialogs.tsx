@@ -14,7 +14,7 @@ import {
   type AvailableLiftOption,
   type ReservationActionResult,
 } from "./actions";
-import { reserveErrorView, revealFilter, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
+import { isReserveDateDisabled, reserveErrorView, revealFilter, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
 
 export type UserOption = { id: number; name: string };
 export type SiteOption = { id: number; name: string };
@@ -100,6 +100,8 @@ export function ReserveForm({
   const [pending, startTransition] = useTransition();
   // 補好的那段不在列表範圍內時才有值：改成列出那段和提示
   const [reserved, setReserved] = useState<ReservationRow[] | null>(null);
+  // 日期選擇器正在選哪一端：決定哪些日子灰掉（#140）
+  const [picking, setPicking] = useState<"start" | "end">("start");
   const dates = Form.useWatch("dates", form);
   const siteId = Form.useWatch("siteId", form);
   const from = dates?.[0] ? toDate(dates[0]) : null;
@@ -155,6 +157,16 @@ export function ReserveForm({
           format="YYYY/MM/DD dd"
           allowClear={false}
           style={{ width: "100%" }}
+          onFocus={(_, info) => setPicking(info.range ?? "start")}
+          // 一段最多 RESERVATION_MAX_DAYS 天，超過的日子灰掉（#140）。另一端是這次已經選過的 from，
+          // 以它為中心前後各 13 天：選擇器送出時也用同一個函式驗整段，焦點在哪一欄都一樣。
+          // 沒有 from 而且正在選結束日，表示只點了結束日欄位、開始日沒動過，用表單裡的開始日。
+          // 月份、年份面板不限制，才切得到可以選的月份
+          disabledDate={(current, info) => {
+            if (info.type !== "date") return false;
+            const other = info.from ?? (picking === "end" ? dates?.[0] : undefined);
+            return isReserveDateDisabled(toDate(current), other ? toDate(other) : null);
+          }}
           onChange={() => {
             if (!fixed) form.setFieldValue("liftId", undefined);
           }}

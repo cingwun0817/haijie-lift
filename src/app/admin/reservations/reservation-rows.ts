@@ -1,7 +1,8 @@
 // 預約管理頁和車況表的畫面資料：把規則模組的結果轉成瀏覽器用得到的欄位。純函式，不讀資料庫。
 
-import { formatDatesLabel, formatTaipeiShortDateTime } from "@/lib/taipei-time";
-import { liftLabel, type DateRange, type Reservation, type ReservationListItem, type RuleError, type Site } from "@/reservation/types";
+import { addDaysToDate, formatDatesLabel, formatTaipeiShortDateTime } from "@/lib/taipei-time";
+import { endDateWindow } from "@/reservation/reservation-days";
+import { liftLabel, RESERVATION_MAX_DAYS, type DateRange, type Reservation, type ReservationListItem, type RuleError, type Site } from "@/reservation/types";
 
 /** 列表上的狀態：有效、提早結束（使用者提早結束過，還有有效的日子）、已取消（每一天都取消了） */
 export type ReservationRowStatus = "active" | "ended_early" | "cancelled";
@@ -144,6 +145,19 @@ export function revealFilter(
 
 /** 補登表單上要標示錯誤的欄位；null 表示不對應任何欄位，用提示訊息顯示 */
 export type ReserveErrorField = "dates" | "userId" | "liftId" | null;
+
+/**
+ * 補登的日期選擇器裡這一天能不能點（#140）：一段最多 RESERVATION_MAX_DAYS 天。
+ * other 是已經選好的另一端：選好開始日後，結束日只能選到開始日 + 13 天；先選了結束日時，開始日只能選到結束日前 13 天。
+ * 比 other 早（或晚）的日子選了會自動對調成開始日和結束日，一樣只到前後 13 天。
+ * 不看正在選哪一端：選擇器送出時會再用開始日驗一次結束日，這時焦點可能已經在別的欄位。
+ * 另一端還沒有日子時都能點（開始日不限制，包括過去）。伺服器端照樣會檢查天數。
+ */
+export function isReserveDateDisabled(date: string, other: string | null): boolean {
+  if (other === null) return false;
+  const window = endDateWindow(other);
+  return date > window.to || date < addDaysToDate(other, -(RESERVATION_MAX_DAYS - 1));
+}
 
 /**
  * 補登失敗時畫面怎麼顯示：原因放在哪個欄位，有卡住的日期時另外列出（連續的日子合成一段）。
