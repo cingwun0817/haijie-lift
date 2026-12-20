@@ -44,6 +44,7 @@ import { LIST_PAGE_SIZE } from "../card-list/paging";
 import { CANNOT_MANAGE_HINT, userMenuItems, userRowActions, type RowActionSlot } from "./row-actions";
 import { roleCellView, roleChangeConfirm } from "./role-change";
 import { activateUserAction, changeUserRoleAction, disableUserAction, updateUserAction } from "./actions";
+import { USER_COLUMN_WIDTH, USER_TABLE_SCROLL_X, userDetails } from "./table-layout";
 import styles from "./users.module.css";
 
 /**
@@ -79,21 +80,25 @@ function Missing() {
 }
 
 
-function shortLineId(id: string): string {
-  return id.length > 12 ? `${id.slice(0, 5)}…${id.slice(-4)}` : id;
-}
-
-function LineBinding({ lineUserId }: { lineUserId: string }) {
+/** 名字欄：LINE 綁定和加入時間不放在表格（#147），滑過名字時顯示 */
+function NameCell({ user }: { user: User }) {
   return (
-    <Tooltip title={`LINE user ID：${lineUserId}`}>
-      <Space size={6}>
-        <Tag icon={<LinkOutlined />} color="green" variant="filled" style={{ marginInlineEnd: 0 }}>
-          已綁定
-        </Tag>
-        <Typography.Text type="secondary" style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12 }}>
-          {shortLineId(lineUserId)}
-        </Typography.Text>
-      </Space>
+    <Tooltip
+      placement="topLeft"
+      title={
+        <Flex vertical gap={2}>
+          <Typography.Text strong style={{ color: "inherit" }}>
+            {user.name}
+          </Typography.Text>
+          {userDetails(user).map((d) => (
+            <span key={d.label}>
+              {d.label}：{d.value}
+            </span>
+          ))}
+        </Flex>
+      }
+    >
+      <Typography.Text strong>{user.name}</Typography.Text>
     </Tooltip>
   );
 }
@@ -155,7 +160,7 @@ function RoleCell({
   if (!user.canAssignRole) return <RoleTag role={user.role} />;
   const view = roleCellView(user.role, pendingRole);
   return (
-    <Space size={6}>
+    <Space size={6} wrap>
       <Select<Role>
         size="small"
         value={view.value}
@@ -245,6 +250,9 @@ function EditUserForm({ user, onCancel, onSaved }: { user: User; onCancel: () =>
       </Form.Item>
       <Form.Item label="LINE 綁定" extra="LINE 綁定由使用者加入時建立，不能修改">
         <Input value={user.lineUserId} disabled prefix={<LinkOutlined />} />
+      </Form.Item>
+      <Form.Item label="加入時間">
+        <Typography.Text type="secondary">{formatTaipeiDateTime(user.createdAt)}</Typography.Text>
       </Form.Item>
       <Flex justify="flex-end" gap={8}>
         <Button onClick={onCancel} disabled={false}>
@@ -558,68 +566,63 @@ export function UsersTable({
     {
       title: "名字",
       dataIndex: "name",
-      width: 110,
-      ellipsis: true,
-      render: (name: string) => <Typography.Text strong>{name}</Typography.Text>,
+      width: USER_COLUMN_WIDTH.name,
+      // 名字太長時截斷；完整名字在滑過時的提示裡
+      ellipsis: { showTitle: false },
+      render: (_: string, user) => <NameCell user={user} />,
     },
     {
       title: "狀態",
       dataIndex: "status",
-      width: 100,
+      width: USER_COLUMN_WIDTH.status,
       render: (s: UserStatus) => <StatusTag status={s} />,
     },
     {
       title: "角色",
       dataIndex: "role",
-      width: 190,
+      width: USER_COLUMN_WIDTH.role,
       render: (_: Role, user) => roleCell(user),
     },
     {
       title: "電話",
       dataIndex: "phone",
-      width: 160,
+      width: USER_COLUMN_WIDTH.phone,
       render: (phone: string | null) => <Phone phone={phone} />,
     },
     {
       title: "工種",
       dataIndex: "trade",
-      width: 100,
+      width: USER_COLUMN_WIDTH.trade,
       render: (trade: Trade | null) => (trade ? TRADE_LABEL[trade] : <Missing />),
     },
     {
       title: (
         <Tooltip title="每台車各自算天數：同一天預約 2 台算 2 天。照有效天數算：被取消和提早結束釋出的日子不算；本月包含本月還沒到的日期">
-          <span>預約天數（本月／累計）</span>
+          <Flex vertical>
+            <span>預約天數</span>
+            <Typography.Text type="secondary" style={{ fontSize: 12, fontWeight: "normal" }}>
+              本月／累計
+            </Typography.Text>
+          </Flex>
         </Tooltip>
       ),
       key: "reservationDays",
-      width: 170,
+      width: USER_COLUMN_WIDTH.reservationDays,
       render: (_, user) => <ReservationDays days={user.reservationDays} />,
     },
     {
       title: "備註",
       dataIndex: "note",
+      // 彈性欄：不設寬度，內容區比 scroll.x 寬時多出來的寬度都給備註；最小寬度 USER_COLUMN_WIDTH.note 算在 scroll.x 裡
       ellipsis: { showTitle: true },
       render: (note: string) => note || <Typography.Text type="secondary">—</Typography.Text>,
     },
     {
-      title: "LINE 綁定",
-      dataIndex: "lineUserId",
-      width: 190,
-      render: (id: string) => <LineBinding lineUserId={id} />,
-    },
-    {
-      title: "加入時間",
-      dataIndex: "createdAt",
-      width: 150,
-      render: (d: Date) => <Typography.Text type="secondary">{formatTaipeiDateTime(d)}</Typography.Text>,
-    },
-    {
       title: "",
       key: "actions",
-      width: 320,
+      width: USER_COLUMN_WIDTH.actions,
       align: "right",
-      // 小螢幕表格要左右捲動；操作欄固定在右邊，不用捲動就按得到
+      // 內容區比表格窄（小於 1440px 的螢幕）時要左右捲動；操作欄固定在右邊，不用捲動就按得到
       fixed: "right",
       render: (_, user) =>
         !user.canManage ? (
@@ -702,7 +705,7 @@ export function UsersTable({
               dataSource={visible}
               loading={filtering}
               pagination={{ current: page, pageSize: LIST_PAGE_SIZE, hideOnSinglePage: true, showSizeChanger: false, onChange: setPage }}
-              scroll={{ x: 1690 }}
+              scroll={{ x: USER_TABLE_SCROLL_X }}
               locale={{ emptyText: empty }}
             />
           }
