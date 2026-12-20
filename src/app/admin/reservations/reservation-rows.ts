@@ -148,15 +148,15 @@ export type ReserveErrorField = "dates" | "userId" | "liftId" | null;
 
 /**
  * 補登的日期選擇器裡這一天能不能點（#140）：一段最多 RESERVATION_MAX_DAYS 天。
- * 正在選結束日（active = "end"）時，只能選開始日（other）到開始日 + 13 天；
- * 先選了結束日、正在選開始日時，只能選結束日前 13 天到結束日。
+ * other 是已經選好的另一端：選好開始日後，結束日只能選到開始日 + 13 天；先選了結束日時，開始日只能選到結束日前 13 天。
+ * 比 other 早（或晚）的日子選了會自動對調成開始日和結束日，一樣只到前後 13 天。
+ * 不看正在選哪一端：選擇器送出時會再用開始日驗一次結束日，這時焦點可能已經在別的欄位。
  * 另一端還沒有日子時都能點（開始日不限制，包括過去）。伺服器端照樣會檢查天數。
  */
-export function isReserveDateDisabled(date: string, picking: { active: "start" | "end"; other: string | null }): boolean {
-  const { active, other } = picking;
+export function isReserveDateDisabled(date: string, other: string | null): boolean {
   if (other === null) return false;
-  const window = active === "end" ? endDateWindow(other) : { from: addDaysToDate(other, -(RESERVATION_MAX_DAYS - 1)), to: other };
-  return date < window.from || date > window.to;
+  const window = endDateWindow(other);
+  return date > window.to || date < addDaysToDate(other, -(RESERVATION_MAX_DAYS - 1));
 }
 
 /**

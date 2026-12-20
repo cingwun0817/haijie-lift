@@ -158,12 +158,14 @@ export function ReserveForm({
           allowClear={false}
           style={{ width: "100%" }}
           onFocus={(_, info) => setPicking(info.range ?? "start")}
-          // 一段最多 RESERVATION_MAX_DAYS 天，超過的日子灰掉（#140）。這次選過的另一端是 from；
-          // 直接點結束日欄位時沒有 from，用表單裡的開始日。月份、年份面板不限制，才切得到可以選的月份
+          // 一段最多 RESERVATION_MAX_DAYS 天，超過的日子灰掉（#140）。另一端是這次已經選過的 from，
+          // 以它為中心前後各 13 天：選擇器送出時也用同一個函式驗整段，焦點在哪一欄都一樣。
+          // 沒有 from 而且正在選結束日，表示只點了結束日欄位、開始日沒動過，用表單裡的開始日。
+          // 月份、年份面板不限制，才切得到可以選的月份
           disabledDate={(current, info) => {
             if (info.type !== "date") return false;
             const other = info.from ?? (picking === "end" ? dates?.[0] : undefined);
-            return isReserveDateDisabled(toDate(current), { active: picking, other: other ? toDate(other) : null });
+            return isReserveDateDisabled(toDate(current), other ? toDate(other) : null);
           }}
           onChange={() => {
             if (!fixed) form.setFieldValue("liftId", undefined);
