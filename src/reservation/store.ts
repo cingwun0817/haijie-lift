@@ -18,6 +18,7 @@ import type {
   ReservationFilter,
   Site,
   SiteStatus,
+  UnchargedViolation,
   User,
 } from "./types";
 
@@ -44,6 +45,18 @@ export type ReservationLift = Pick<Reservation, "liftId" | "siteId" | "liftCode"
 
 export type NewRepairReport = Pick<RepairReport, "liftId" | "siteId" | "reporterId" | "description" | "createdAt">;
 
+export type NewUnchargedViolation = Pick<
+  UnchargedViolation,
+  "liftId" | "siteId" | "liftCode" | "usageDate" | "userId" | "reporterId" | "reportedAt"
+>;
+
+/**
+ * 未充電違規的篩選條件；沒有給的條件不篩選。
+ * - from／to：使用日的範圍（含頭尾）。
+ * - revoked：true 只列已撤銷的，false 只列未撤銷的。
+ */
+export type UnchargedViolationFilter = { liftId?: number; userId?: number; from?: string; to?: string; revoked?: boolean };
+
 export type RepairFilter = { status?: RepairStatus; siteId?: number };
 
 export type NewAuditEntry = {
@@ -61,8 +74,9 @@ export type Admin = { id: number; username: string; passwordHash: string };
 /**
  * 違反的唯一性約束：廠區名稱（siteName）、同一廠區內的車號（code）、出廠序號（serialNumber）、LINE user ID、管理者帳號，
  * 以及有效預約日的「同一台自走車同一天」（liftDate）。同一位使用者同一天可以有多台車的預約（ADR-0003）。
+ * 未撤銷的未充電違規的「同一台自走車同一個使用日」（liftUsageDate）。
  */
-export type UniqueField = "siteName" | "code" | "serialNumber" | "lineUserId" | "username" | "liftDate";
+export type UniqueField = "siteName" | "code" | "serialNumber" | "lineUserId" | "username" | "liftDate" | "liftUsageDate";
 
 /** 違反唯一性約束（例如車號重複）時，儲存實作丟出這個錯誤。 */
 export class UniqueViolationError extends Error {
@@ -213,6 +227,18 @@ export interface Store {
     resolve(id: number, resolution: { at: Date; by: Actor; resolution: string }): Promise<RepairReport | null>;
     /** 依狀態、報修當時的廠區篩選；依報修時間由新到舊，同時間依 id 由大到小 */
     list(filter?: RepairFilter): Promise<RepairReport[]>;
+  };
+
+  unchargedViolations: {
+    /**
+     * 記一筆未充電違規（未撤銷）。同一台自走車、同一個使用日已有未撤銷的違規時丟出 UniqueViolationError("liftUsageDate")，
+     * 什麼都沒有寫入；兩個交易同時新增時也只有一筆成立
+     */
+    insert(violation: NewUnchargedViolation): Promise<UnchargedViolation>;
+    /** 找不到時回傳 null */
+    findById(id: number): Promise<UnchargedViolation | null>;
+    /** 依條件（見 UnchargedViolationFilter）列出；依使用日、再依 id 排序 */
+    list(filter?: UnchargedViolationFilter): Promise<UnchargedViolation[]>;
   };
 
   /** 操作紀錄只能新增和查詢，沒有修改或刪除的方法 */

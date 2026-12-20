@@ -1,6 +1,6 @@
 import { UniqueViolationError, type Admin, type Store } from "./store";
 import { datesOf, summarizeReservation, type ReservationHeader } from "./reservation-days";
-import type { AuditEntry, AuditFilter, Lift, RegistrationDraft, RepairReport, ReservationDay, Site, User } from "./types";
+import type { AuditEntry, AuditFilter, Lift, RegistrationDraft, RepairReport, ReservationDay, Site, UnchargedViolation, User } from "./types";
 
 type State = {
   sites: Site[];
@@ -10,9 +10,10 @@ type State = {
   reservations: ReservationHeader[];
   reservationDays: ReservationDay[];
   repairReports: RepairReport[];
+  unchargedViolations: UnchargedViolation[];
   auditLog: AuditEntry[];
   admins: Admin[];
-  nextId: { site: number; lift: number; user: number; reservation: number; repair: number; audit: number; admin: number };
+  nextId: { site: number; lift: number; user: number; reservation: number; repair: number; uncharged: number; audit: number; admin: number };
 };
 
 /** 依建立時間由新到舊、再依 id 由大到小排序 */
@@ -78,9 +79,10 @@ export function createMemoryStore(): Store {
     reservations: [],
     reservationDays: [],
     repairReports: [],
+    unchargedViolations: [],
     auditLog: [],
     admins: [],
-    nextId: { site: 1, lift: 1, user: 1, reservation: 1, repair: 1, audit: 1, admin: 1 },
+    nextId: { site: 1, lift: 1, user: 1, reservation: 1, repair: 1, uncharged: 1, audit: 1, admin: 1 },
   };
 
   // 交易以快照實作；為了不讓一個交易的撤回蓋掉別人的寫入，
@@ -377,6 +379,41 @@ export function createMemoryStore(): Store {
       },
     },
 
+    unchargedViolations: {
+      async insert(input) {
+        const taken = state.unchargedViolations.some(
+          (v) => v.liftId === input.liftId && v.usageDate === input.usageDate && v.revokedAt === null,
+        );
+        if (taken) throw new UniqueViolationError("liftUsageDate");
+        const violation: UnchargedViolation = structuredClone({
+          id: state.nextId.uncharged++,
+          ...input,
+          revokedAt: null,
+          revokedBy: null,
+          revokeReason: null,
+        });
+        state.unchargedViolations.push(violation);
+        return structuredClone(violation);
+      },
+      async findById(id) {
+        const violation = state.unchargedViolations.find((v) => v.id === id);
+        return violation ? structuredClone(violation) : null;
+      },
+      async list(filter = {}) {
+        return state.unchargedViolations
+          .filter(
+            (v) =>
+              (filter.liftId === undefined || v.liftId === filter.liftId) &&
+              (filter.userId === undefined || v.userId === filter.userId) &&
+              (filter.from === undefined || v.usageDate >= filter.from) &&
+              (filter.to === undefined || v.usageDate <= filter.to) &&
+              (filter.revoked === undefined || (v.revokedAt !== null) === filter.revoked),
+          )
+          .map((v) => structuredClone(v))
+          .sort((a, b) => (a.usageDate < b.usageDate ? -1 : a.usageDate > b.usageDate ? 1 : a.id - b.id));
+      },
+    },
+
     auditLog: {
       async append(input) {
         const entry: AuditEntry = structuredClone({ id: state.nextId.audit++, ...input });
@@ -434,6 +471,7 @@ export function createMemoryStore(): Store {
     registrationDrafts: locked(inTx.registrationDrafts),
     reservations: locked(inTx.reservations),
     repairReports: locked(inTx.repairReports),
+    unchargedViolations: locked(inTx.unchargedViolations),
     auditLog: locked(inTx.auditLog),
     admins: locked(inTx.admins),
   };

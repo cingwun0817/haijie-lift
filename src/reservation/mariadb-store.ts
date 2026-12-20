@@ -30,6 +30,7 @@ import type {
   Trade,
   Site,
   SiteStatus,
+  UnchargedViolation,
   User,
   UserStatus,
 } from "./types";
@@ -102,6 +103,20 @@ type RepairRow = RowDataPacket & {
   resolved_at: Date | null;
   resolved_by_type: Actor["type"] | null;
   resolved_by_id: number | null;
+};
+type UnchargedRow = RowDataPacket & {
+  id: number;
+  lift_id: number;
+  site_id: number;
+  lift_code: string;
+  usage_date: string;
+  user_id: number;
+  reporter_id: number;
+  reported_at: Date;
+  revoked_at: Date | null;
+  revoked_by_type: Actor["type"] | null;
+  revoked_by_id: number | null;
+  revoke_reason: string | null;
 };
 type AdminRow = RowDataPacket & { id: number; username: string; password_hash: string };
 type AuditRow = RowDataPacket & {
@@ -226,6 +241,26 @@ function toRepairReport(r: RepairRow): RepairReport {
     resolution: r.resolution,
     resolvedAt: r.resolved_at,
     resolvedBy: r.resolved_by_type && r.resolved_by_id !== null ? toActor(r.resolved_by_type, r.resolved_by_id) : null,
+  };
+}
+
+const UNCHARGED_COLUMNS =
+  "id, lift_id, site_id, lift_code, DATE_FORMAT(usage_date, '%Y-%m-%d') AS usage_date, user_id, reporter_id, reported_at, " +
+  "revoked_at, revoked_by_type, revoked_by_id, revoke_reason";
+
+function toUnchargedViolation(r: UnchargedRow): UnchargedViolation {
+  return {
+    id: r.id,
+    liftId: r.lift_id,
+    siteId: r.site_id,
+    liftCode: r.lift_code,
+    usageDate: r.usage_date,
+    userId: r.user_id,
+    reporterId: r.reporter_id,
+    reportedAt: r.reported_at,
+    revokedAt: r.revoked_at,
+    revokedBy: r.revoked_by_type && r.revoked_by_id !== null ? toActor(r.revoked_by_type, r.revoked_by_id) : null,
+    revokeReason: r.revoke_reason,
   };
 }
 
@@ -669,6 +704,50 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
     },
   };
 
+  const unchargedViolations: Store["unchargedViolations"] = {
+    async insert(input) {
+      const [res] = await rethrowUnique("liftUsageDate", () =>
+        db.query<ResultSetHeader>(
+          `INSERT INTO uncharged_violations (lift_id, site_id, lift_code, usage_date, user_id, reporter_id, reported_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [input.liftId, input.siteId, input.liftCode, input.usageDate, input.userId, input.reporterId, input.reportedAt],
+        ),
+      );
+      return structuredClone({ id: res.insertId, ...input, revokedAt: null, revokedBy: null, revokeReason: null });
+    },
+    async findById(id) {
+      const [rows] = await db.query<UnchargedRow[]>(`SELECT ${UNCHARGED_COLUMNS} FROM uncharged_violations WHERE id = ?`, [id]);
+      return rows[0] ? toUnchargedViolation(rows[0]) : null;
+    },
+    async list(filter = {}) {
+      const where: string[] = [];
+      const params: unknown[] = [];
+      if (filter.liftId !== undefined) {
+        where.push("lift_id = ?");
+        params.push(filter.liftId);
+      }
+      if (filter.userId !== undefined) {
+        where.push("user_id = ?");
+        params.push(filter.userId);
+      }
+      if (filter.from !== undefined) {
+        where.push("usage_date >= ?");
+        params.push(filter.from);
+      }
+      if (filter.to !== undefined) {
+        where.push("usage_date <= ?");
+        params.push(filter.to);
+      }
+      if (filter.revoked !== undefined) where.push(filter.revoked ? "revoked_at IS NOT NULL" : "revoked_at IS NULL");
+      const [rows] = await db.query<UnchargedRow[]>(
+        `SELECT ${UNCHARGED_COLUMNS} FROM uncharged_violations ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+         ORDER BY usage_date, id`,
+        params,
+      );
+      return rows.map(toUnchargedViolation);
+    },
+  };
+
   const auditLog: Store["auditLog"] = {
     async append(input) {
       const [res] = await db.query<ResultSetHeader>(
@@ -769,7 +848,7 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
     },
   };
 
-  return { transaction, sites, lifts, users, registrationDrafts, reservations, repairReports, auditLog, admins };
+  return { transaction, sites, lifts, users, registrationDrafts, reservations, repairReports, unchargedViolations, auditLog, admins };
 }
 
 /**

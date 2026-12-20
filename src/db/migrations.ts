@@ -326,6 +326,38 @@ export const migrations: { id: string; statements: string[] }[] = [
       `ALTER TABLE reservation_days DROP INDEX IF EXISTS uq_reservation_days_user_date`,
     ],
   },
+  {
+    id: "0015_uncharged_violations",
+    // 未充電違規（#116）：工務人員在 LINE 回報某台車沒充電，記給使用日那天預約這台車的人。
+    // site_id、lift_code 是回報當時的廠區和車號。撤銷的欄位先預留（#119 使用），撤銷人可能是系統管理員，所以不加外鍵。
+    // 「同一台車、同一個使用日最多一筆未撤銷的違規」由 active_flag 的唯一索引把關（撤銷後是 NULL，不互相衝突），
+    // 兩個人同時按下確認也只會成立一筆。
+    statements: [
+      `CREATE TABLE IF NOT EXISTS uncharged_violations (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        lift_id INT UNSIGNED NOT NULL,
+        site_id INT UNSIGNED NOT NULL,
+        lift_code VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+        usage_date DATE NOT NULL,
+        user_id INT UNSIGNED NOT NULL,
+        reporter_id INT UNSIGNED NOT NULL,
+        reported_at DATETIME(3) NOT NULL,
+        revoked_at DATETIME(3) NULL,
+        revoked_by_type ENUM('admin', 'user') NULL,
+        revoked_by_id INT UNSIGNED NULL,
+        revoke_reason TEXT NULL,
+        updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+        active_flag TINYINT AS (IF(revoked_at IS NULL, 1, NULL)) PERSISTENT,
+        UNIQUE KEY uq_uncharged_violations_lift_date (lift_id, usage_date, active_flag),
+        KEY idx_uncharged_violations_user_date (user_id, usage_date),
+        KEY idx_uncharged_violations_date (usage_date),
+        CONSTRAINT fk_uncharged_violations_lift FOREIGN KEY (lift_id) REFERENCES lifts (id),
+        CONSTRAINT fk_uncharged_violations_site FOREIGN KEY (site_id) REFERENCES sites (id),
+        CONSTRAINT fk_uncharged_violations_user FOREIGN KEY (user_id) REFERENCES users (id),
+        CONSTRAINT fk_uncharged_violations_reporter FOREIGN KEY (reporter_id) REFERENCES users (id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    ],
+  },
 ];
 
 /**

@@ -202,8 +202,9 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
       targetLabel = `使用者 ${subjectName}`;
       break;
     case "reservation":
-    case "repair": {
-      // 預約和報修記的是當時的廠區
+    case "repair":
+    case "uncharged_violation": {
+      // 預約、報修和未充電違規記的是當時的廠區
       const liftId = num(s.liftId);
       site = siteName(num(s.siteId), str(s.siteName));
       code = codeAtTheTime(s, "liftCode", liftId);
@@ -214,6 +215,9 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
         reservationDate = rangeText(s.startDate, s.endDate) || str(s.date);
         subjectName = userName(num(s.userId), str(s.userName));
         targetLabel = `預約 ${reservationDate} ${label}（${subjectName}）`;
+      } else if (entry.target.type === "uncharged_violation") {
+        subjectName = userName(num(s.userId), str(s.userName));
+        targetLabel = `未充電違規 ${str(s.usageDate)} ${label}（${subjectName}）`;
       } else {
         targetLabel = `報修 ${label}`;
       }
@@ -297,6 +301,9 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
       break;
     case "repair.resolved":
       detail = str(s.resolution) ? `處理說明：${str(s.resolution)}` : "";
+      break;
+    case "uncharged.reported":
+      detail = str(s.usageDate) ? `使用日：${str(s.usageDate)}` : "";
       break;
     case "audit_log.exported": {
       const names = {

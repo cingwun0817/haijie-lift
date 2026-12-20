@@ -389,6 +389,32 @@ export type RepairReportView = RepairReport & {
   resolverName: string | null;
 };
 
+/** 未充電回報往回找使用日的天數（含回報日） */
+export const UNCHARGED_LOOKBACK_DAYS = 14;
+
+/**
+ * 未充電違規：成立的未充電回報記在使用者身上的一筆紀錄（GLOSSARY.md「違規」），屬於使用日所在的月份。
+ * 同一台車、同一個使用日最多只有一筆未撤銷的違規。撤銷不能復原；撤銷的欄位在撤銷以前是 null。
+ */
+export type UnchargedViolation = {
+  id: number;
+  liftId: number;
+  /** 回報當時自走車所在的廠區和車號 */
+  siteId: number;
+  liftCode: string;
+  /** 使用日：回報日當天或之前、最近一個這台車有有效預約日的那一天（台灣時間的 YYYY-MM-DD） */
+  usageDate: string;
+  /** 被記違規的使用者：使用日那天預約這台車的人 */
+  userId: number;
+  /** 回報的人 */
+  reporterId: number;
+  reportedAt: Date;
+  revokedAt: Date | null;
+  revokedBy: Actor | null;
+  /** 撤銷的原因；還沒撤銷時是 null */
+  revokeReason: string | null;
+};
+
 export type AuditAction =
   | "site.created"
   | "site.updated"
@@ -411,6 +437,7 @@ export type AuditAction =
   | "reservation.ended_early"
   | "repair.reported"
   | "repair.resolved"
+  | "uncharged.reported"
   | "audit_log.exported";
 
 /** 動作類型的名稱，也是篩選選單的顯示順序 */
@@ -427,6 +454,7 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   "lift.moved": "換廠區",
   "repair.reported": "報修",
   "repair.resolved": "處理報修",
+  "uncharged.reported": "成立未充電違規",
   "user.registered": "加入",
   "user.activated": "啟用使用者",
   "user.disabled": "停用使用者",
@@ -461,6 +489,7 @@ export type AuditTarget =
   | { type: "user"; id: number }
   | { type: "reservation"; id: number }
   | { type: "repair"; id: number }
+  | { type: "uncharged_violation"; id: number }
   /** 匯出操作紀錄：對象是操作紀錄本身，沒有單一的一筆，id 固定是 0 */
   | { type: "audit_log"; id: 0 };
 
@@ -505,6 +534,7 @@ export type AuditFilter = {
  * - reservation.cancelled_by_lift：預約的自走車被設成維修中、已除役或換廠區，預約因此被取消；
  *   同一位使用者在這台車上被取消的所有日期合成一則（依日期排序）。lift 是取消前的廠區和車號。
  * - reservation.cancelled_by_manager：管理者在平台上取消了他的預約（整段或其中幾天）；range 是被取消的日子。
+ * - uncharged.recorded：有人回報他用過的自走車未充電，記了一筆未充電違規；當事人已停用時不產生。
  * - reservation.reassigned：管理者在平台上把他的預約（整段或其中幾天）改派到另一台自走車，可以是別的廠區；
  *   range 是被改派的日子，from 是原本的車（原廠區），to 是新的車（新廠區）。
  */
@@ -515,6 +545,8 @@ export type LiftCancelCause = "maintenance" | "retired" | "moved";
 
 export type Notification =
   | { userId: number; kind: "user.activated" }
+  /** 未充電違規成立：usageDate 那天使用的 lift（回報當時的廠區和車號）未充電，monthCount 是使用日所在月份的違規次數（含這筆） */
+  | { userId: number; kind: "uncharged.recorded"; usageDate: string; lift: NotifiedLift; monthCount: number }
   | { userId: number; kind: "reservation.cancelled_by_manager"; range: DateRange; lift: NotifiedLift }
   | { userId: number; kind: "reservation.reassigned"; range: DateRange; from: NotifiedLift; to: NotifiedLift }
   | {
@@ -555,6 +587,9 @@ export type RuleErrorCode =
   | "cannot_end_early"
   | "repair_not_found"
   | "repair_already_resolved"
+  | "no_recent_usage"
+  | "uncharged_already_reported"
+  | "uncharged_changed"
   | "forbidden"
   | "invalid_input";
 
