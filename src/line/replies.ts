@@ -1,6 +1,7 @@
 import { formatDateLabel, formatDatesLabel, formatMonthDay, formatRangeLabel } from "@/lib/taipei-time";
 import { dayCount } from "@/reservation/reservation-days";
 import {
+  UNCHARGED_MONTHLY_LIMIT,
   LIFT_STATUS_LABEL,
   liftCodeLabel,
   liftLabel,
@@ -673,10 +674,14 @@ export const replies = {
   unchargedFailed: (reason: string) => text(reason),
   unchargedCancelled: () => text("好的，不回報了。"),
 
-  /** 推播：當事人用過的車被回報未充電，記了一筆違規；monthCount 是使用日所在月份的違規次數 */
-  unchargedRecordedNotice: (usageDate: string, lift: NotifiedLift, monthCount: number): FlexMessage =>
-    flex(
-      `${formatMonthDay(usageDate)} 使用的 ${liftLabel(lift.siteName, lift.code)} 未充電，本月第 ${monthCount} 次`,
+  /**
+   * 推播：當事人用過的車被回報未充電，記了一筆違規；monthCount 是使用日所在月份的違規次數。
+   * 達 UNCHARGED_MONTHLY_LIMIT 次以上時加上「本月已達 3 次」
+   */
+  unchargedRecordedNotice: (usageDate: string, lift: NotifiedLift, monthCount: number): FlexMessage => {
+    const reached = monthCount >= UNCHARGED_MONTHLY_LIMIT ? `本月已達 ${UNCHARGED_MONTHLY_LIMIT} 次` : null;
+    return flex(
+      `${formatMonthDay(usageDate)} 使用的 ${liftLabel(lift.siteName, lift.code)} 未充電，本月第 ${monthCount} 次${reached ? `，${reached}` : ""}`,
       card({
         title: "未充電違規",
         subtitle: `${formatMonthDay(usageDate)} 使用的 ${liftLabel(lift.siteName, lift.code)} 未充電`,
@@ -685,11 +690,40 @@ export const replies = {
           field("使用日", formatDateLabel(usageDate)),
           field("自走車", fullLiftLabel(lift.siteName, lift.code, lift.name)),
           field("本月次數", `第 ${monthCount} 次`, COLOR.danger),
+          ...(reached ? [{ type: "text", text: reached, size: "sm", weight: "bold", color: COLOR.danger, wrap: true } satisfies FlexComponent] : []),
           { type: "separator", margin: "md" },
           { type: "text", text: "用完請記得充電。如有疑問請聯絡管理者。", size: "xs", color: COLOR.muted, wrap: true },
         ],
       }),
-    ),
+    );
+  },
+
+  /** 推播給管理者：violator 在 month（YYYY-MM）的未充電違規次數達 UNCHARGED_MONTHLY_LIMIT 次以上；有平台網址時附「查看違規」按鈕 */
+  unchargedLimitReachedNotice: (violator: { name: string }, month: string, monthCount: number, platformUrl: string | null): FlexMessage => {
+    const [year, mm] = month.split("-");
+    const monthLabel = `${Number(mm)} 月`;
+    const buttons = [];
+    if (platformUrl) {
+      const open: UriAction = { type: "uri", label: "查看違規", uri: new URL(`admin/uncharged?month=${month}`, platformUrl).toString() };
+      buttons.push(button(open, { style: "primary", color: COLOR.danger }));
+    }
+    return flex(
+      `${violator.name} ${monthLabel}的未充電違規已達 ${UNCHARGED_MONTHLY_LIMIT} 次（目前 ${monthCount} 次）`,
+      card({
+        title: `未充電違規達 ${UNCHARGED_MONTHLY_LIMIT} 次`,
+        subtitle: `${violator.name} ${monthLabel}的未充電違規已達 ${UNCHARGED_MONTHLY_LIMIT} 次`,
+        color: COLOR.danger,
+        body: [
+          field("使用者", violator.name),
+          field("月份", `${year} 年 ${monthLabel}`),
+          field("本月次數", `${monthCount} 次`, COLOR.danger),
+          { type: "separator", margin: "md" },
+          { type: "text", text: "可以在平台的「未充電違規」頁查看每一筆違規。", size: "xs", color: COLOR.muted, wrap: true },
+        ],
+        buttons,
+      }),
+    );
+  },
 
   /** 啟用推播；有平台網址時附「開啟平台」按鈕，讓他用 LINE 登入平台看車況和自己的預約 */
   activated: (platformUrl: string | null): FlexMessage => {

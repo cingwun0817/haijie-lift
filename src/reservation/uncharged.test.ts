@@ -451,3 +451,180 @@ describe("確認時的上鎖順序", () => {
     expect(calls).toEqual([`site ${north.id}`, `lift ${l.id}`, `user ${first}`, `user ${second}`, "days"]);
   });
 });
+
+/** 在不同的車上各記一筆違規給 u：每台車只在那一天被 u 預約，今天（12/21）由 reporter 回報 */
+async function violations(u: User, reporter: User, dates: string[], s?: Site) {
+  const at = s ?? (await site("違規廠"));
+  const results = [];
+  for (const [i, date] of dates.entries()) {
+    const l = await lift(at, `${u.id}-${i + 1}`);
+    await reserve(u, l, date);
+    const result = await reportFromCard(reporter, l);
+    if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
+    results.push(result);
+  }
+  return results;
+}
+
+describe("某月的未充電違規列表與每人次數", () => {
+  it("列出當月每一筆：使用日、車（回報當時的廠區和車號）、使用者、回報人、回報時間、狀態；依使用日排序", async () => {
+    const north = await site("北廠");
+    const a = await lift(north, "3");
+    const b = await lift(north, "5");
+    const ming = await user("王小明");
+    const hua = await user("李小華");
+    const worker = await user("陳工務", "public_works");
+    await reserve(ming, a, "2026-12-18");
+    await reserve(hua, b, "2026-12-15");
+    const later = new Date("2026-12-21T09:30:00+08:00");
+    await reportFromCard(worker, a, later);
+    await reportFromCard(worker, b);
+
+    const report = await rules.queries.unchargedMonth("2026-12");
+
+    expect(report.month).toBe("2026-12");
+    expect(
+      report.violations.map((v) => [v.usageDate, v.siteName, v.liftCode, v.userName, v.reporterName, v.reportedAt, v.status]),
+    ).toEqual([
+      ["2026-12-15", "北廠", "5", "李小華", "陳工務", now, "active"],
+      ["2026-12-18", "北廠", "3", "王小明", "陳工務", later, "active"],
+    ]);
+  });
+
+  it("車子之後換了廠區或車號：列表照樣顯示回報當時的廠區和車號", async () => {
+    const north = await site("北廠");
+    const south = await site("南廠");
+    const a = await lift(north, "3");
+    const ming = await user("王小明");
+    const worker = await user("陳工務", "public_works");
+    await reserve(ming, a, "2026-12-18");
+    await reportFromCard(worker, a);
+    await store.lifts.update(a.id, { siteId: south.id, code: "9" });
+
+    const [v] = (await rules.queries.unchargedMonth("2026-12")).violations;
+
+    expect([v.siteName, v.liftCode]).toEqual(["北廠", "3"]);
+  });
+
+  it("違規算在使用日所在的月份：11/30 使用、12/1 回報的算進 11 月，不在 12 月", async () => {
+    const north = await site("北廠");
+    const a = await lift(north, "3");
+    const ming = await user("王小明");
+    const worker = await user("陳工務", "public_works");
+    await reserve(ming, a, "2026-11-30");
+    await reportFromCard(worker, a, new Date("2026-12-01T08:00:00+08:00"));
+
+    const nov = await rules.queries.unchargedMonth("2026-11");
+    const dec = await rules.queries.unchargedMonth("2026-12");
+
+    expect(nov.violations.map((v) => v.usageDate)).toEqual(["2026-11-30"]);
+    expect(nov.users).toEqual([{ userId: ming.id, userName: "王小明", count: 1, reachedLimit: false }]);
+    expect(dec).toEqual({ month: "2026-12", violations: [], users: [] });
+  });
+
+  it("每人當月的違規次數：達 3 次以上的標出來；第 4 次以後照樣列出、照樣計數；依次數由多到少", async () => {
+    const ming = await user("王小明");
+    const hua = await user("李小華");
+    const mei = await user("張小美");
+    const worker = await user("陳工務", "public_works");
+    const s = await site("北廠");
+    await violations(hua, worker, ["2026-12-10"], s);
+    await violations(ming, worker, ["2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"], s);
+    await violations(mei, worker, ["2026-12-12", "2026-12-13", "2026-12-14"], s);
+
+    const report = await rules.queries.unchargedMonth("2026-12");
+
+    expect(report.violations).toHaveLength(8);
+    expect(report.users).toEqual([
+      { userId: ming.id, userName: "王小明", count: 4, reachedLimit: true },
+      { userId: mei.id, userName: "張小美", count: 3, reachedLimit: true },
+      { userId: hua.id, userName: "李小華", count: 1, reachedLimit: false },
+    ]);
+  });
+
+  it("月份格式不對時丟出錯誤", async () => {
+    await expect(rules.queries.unchargedMonth("2026-13")).rejects.toThrow();
+    await expect(rules.queries.unchargedMonth("2026/12")).rejects.toThrow();
+  });
+});
+
+describe("當月違規達 3 次的通知", () => {
+  it("第 3 次成立：當事人的推播是本月第 3 次；每一位已啟用的管理者、最高管理者各收到一則，有使用者和本月次數", async () => {
+    const ming = await user("王小明");
+    const worker = await user("陳工務", "public_works");
+    const manager = await withRole(await user("陳經理"), "manager");
+    const boss = await withRole(await user("林總"), "super_manager");
+    const offManager = await withRole(await user("離職經理"), "manager");
+    await rules.commands.disableUser(admin, offManager.id);
+    await withRole(await user("待啟用經理", "partition", false), "manager");
+    await user("一般人");
+
+    const [first, second, third] = await violations(ming, worker, ["2026-12-10", "2026-12-11", "2026-12-12"]);
+
+    expect(first.ok && first.notifications.map((n) => n.kind)).toEqual(["uncharged.recorded"]);
+    expect(second.ok && second.notifications.map((n) => n.kind)).toEqual(["uncharged.recorded"]);
+    expect(third.ok && third.notifications).toEqual([
+      expect.objectContaining({ userId: ming.id, kind: "uncharged.recorded", monthCount: 3 }),
+      { userId: manager.id, kind: "uncharged.limit_reached", violator: { id: ming.id, name: "王小明" }, month: "2026-12", monthCount: 3 },
+      { userId: boss.id, kind: "uncharged.limit_reached", violator: { id: ming.id, name: "王小明" }, month: "2026-12", monthCount: 3 },
+    ]);
+  });
+
+  it("第 4 次以後也照樣通知管理者，次數是本月目前的次數", async () => {
+    const ming = await user("王小明");
+    const worker = await user("陳工務", "public_works");
+    const manager = await withRole(await user("陳經理"), "manager");
+
+    const results = await violations(ming, worker, ["2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13"]);
+    const fourth = results[3];
+
+    expect(fourth.ok && fourth.notifications).toEqual([
+      expect.objectContaining({ userId: ming.id, kind: "uncharged.recorded", monthCount: 4 }),
+      { userId: manager.id, kind: "uncharged.limit_reached", violator: { id: ming.id, name: "王小明" }, month: "2026-12", monthCount: 4 },
+    ]);
+  });
+
+  it("次數依使用日所在的月份：11 月 2 次、12 月 1 次時不通知管理者", async () => {
+    const ming = await user("王小明");
+    const worker = await user("陳工務", "public_works");
+    await withRole(await user("陳經理"), "manager");
+    const s = await site("北廠");
+    const days = ["2026-11-29", "2026-11-30", "2026-12-01"];
+    const results = [];
+    for (const [i, date] of days.entries()) {
+      const l = await lift(s, String(i + 1));
+      await reserve(ming, l, date);
+      results.push(await reportFromCard(worker, l, new Date("2026-12-02T08:00:00+08:00")));
+    }
+
+    expect(results.map((r) => (r.ok ? r.notifications.map((n) => n.kind) : r.error.code))).toEqual([
+      ["uncharged.recorded"],
+      ["uncharged.recorded"],
+      ["uncharged.recorded"],
+    ]);
+  });
+
+  it("當事人已停用：不推播給他，但照樣通知管理者", async () => {
+    const ming = await user("王小明");
+    const worker = await user("陳工務", "public_works");
+    const manager = await withRole(await user("陳經理"), "manager");
+    const s = await site("北廠");
+    const lifts = [];
+    for (const [i, date] of ["2026-12-10", "2026-12-11", "2026-12-12"].entries()) {
+      const l = await lift(s, String(i + 1));
+      await reserve(ming, l, date);
+      lifts.push(l);
+    }
+    await reportFromCard(worker, lifts[0]);
+    await reportFromCard(worker, lifts[1]);
+    // 過去的預約日在停用時不會被取消
+    await rules.commands.disableUser(admin, ming.id);
+    const l = lifts[2];
+
+    const third = await reportFromCard(worker, l);
+
+    expect(third.ok && third.notifications).toEqual([
+      { userId: manager.id, kind: "uncharged.limit_reached", violator: { id: ming.id, name: "王小明" }, month: "2026-12", monthCount: 3 },
+    ]);
+  });
+});

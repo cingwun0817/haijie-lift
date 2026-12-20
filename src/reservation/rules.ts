@@ -4,6 +4,7 @@ import {
   formatDatesLabel,
   formatRangeLabel,
   isDateString,
+  isMonthString,
   taipeiDate,
   taipeiDayStart,
 } from "@/lib/taipei-time";
@@ -56,6 +57,9 @@ import {
   type Trade,
   type Site,
   UNCHARGED_LOOKBACK_DAYS,
+  UNCHARGED_MONTHLY_LIMIT,
+  type UnchargedMonthReport,
+  type UnchargedViolationView,
   type UnchargedViolation,
   type User,
   type ReservationDayCount,
@@ -2042,6 +2046,21 @@ export function createReservationRules(store: Store) {
                 monthCount,
               },
             ];
+      // 達 3 次以上：通知每一位已啟用的管理者和最高管理者（當事人已停用時照樣通知）
+      if (monthCount >= UNCHARGED_MONTHLY_LIMIT) {
+        const managers = (await store.users.list())
+          .filter((u) => u.status === "active" && (u.role === "manager" || u.role === "super_manager"))
+          .sort((a, b) => a.id - b.id);
+        for (const manager of managers) {
+          notifications.push({
+            userId: manager.id,
+            kind: "uncharged.limit_reached",
+            violator: { id: target.user.id, name: target.user.name },
+            month: violation.usageDate.slice(0, 7),
+            monthCount,
+          });
+        }
+      }
       return { ok: true, value: { violation, monthCount }, notifications };
     },
   };
@@ -2387,6 +2406,43 @@ export function createReservationRules(store: Store) {
       ]);
       const reported = violations.filter((v) => latest.get(v.liftId)?.date === v.usageDate).map((v) => v.liftId);
       return ascendingIds(new Set(reported));
+    },
+
+    /**
+     * 某月（YYYY-MM）的未充電違規：每一筆（含已撤銷的，依使用日排序）和每人的違規次數（不算已撤銷的；
+     * 依次數由多到少、再依名字）。違規算在使用日所在的月份。月份格式不對時丟出錯誤
+     */
+    async unchargedMonth(month: string): Promise<UnchargedMonthReport> {
+      if (!isMonthString(month)) throw new Error(`月份格式不對：${month}`);
+      const range = monthRangeOf(`${month}-01`);
+      const [violations, users, lifts, sites] = await Promise.all([
+        store.unchargedViolations.list(range),
+        store.users.list(),
+        store.lifts.list(),
+        store.sites.list(),
+      ]);
+      const usersById = new Map(users.map((u) => [u.id, u]));
+      const liftsById = new Map(lifts.map((l) => [l.id, l]));
+      const sitesById = new Map(sites.map((s) => [s.id, s]));
+      const views: UnchargedViolationView[] = violations.map((v) => ({
+        ...v,
+        status: v.revokedAt === null ? "active" : "revoked",
+        siteName: sitesById.get(v.siteId)?.name ?? "",
+        liftName: liftsById.get(v.liftId)?.name ?? "",
+        serialNumber: liftsById.get(v.liftId)?.serialNumber ?? "",
+        userName: usersById.get(v.userId)?.name ?? "",
+        reporterName: usersById.get(v.reporterId)?.name ?? "",
+      }));
+      const counts = new Map<number, number>();
+      for (const v of views) if (v.status === "active") counts.set(v.userId, (counts.get(v.userId) ?? 0) + 1);
+      const perUser = [...counts].map(([userId, count]) => ({
+        userId,
+        userName: usersById.get(userId)?.name ?? "",
+        count,
+        reachedLimit: count >= UNCHARGED_MONTHLY_LIMIT,
+      }));
+      perUser.sort((a, b) => b.count - a.count || a.userName.localeCompare(b.userName, "zh-Hant") || a.userId - b.userId);
+      return { month, violations: views, users: perUser };
     },
 
     /** 報修清單：可以依狀態、報修當時的廠區篩選；依報修時間由新到舊 */

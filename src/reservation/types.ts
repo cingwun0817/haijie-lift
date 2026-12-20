@@ -415,6 +415,30 @@ export type UnchargedViolation = {
   revokeReason: string | null;
 };
 
+/** 每人每個自然月的違規次數達到這個數字以上時標示出來、通知管理者（GLOSSARY.md「違規次數」） */
+export const UNCHARGED_MONTHLY_LIMIT = 3;
+
+/** 違規的狀態：成立（算進次數）或已撤銷（不算） */
+export type UnchargedViolationStatus = "active" | "revoked";
+
+export const UNCHARGED_VIOLATION_STATUS_LABEL: Record<UnchargedViolationStatus, string> = { active: "成立", revoked: "已撤銷" };
+
+/** 未充電違規列表的一筆：siteName 是回報當時所在廠區的名字，liftName 是車子目前的名字 */
+export type UnchargedViolationView = UnchargedViolation & {
+  status: UnchargedViolationStatus;
+  siteName: string;
+  liftName: string;
+  serialNumber: string;
+  userName: string;
+  reporterName: string;
+};
+
+/** 某人某月的違規次數（不算已撤銷的）；reachedLimit 是次數達 UNCHARGED_MONTHLY_LIMIT 以上 */
+export type UnchargedMonthCount = { userId: number; userName: string; count: number; reachedLimit: boolean };
+
+/** 某月（YYYY-MM，台灣時間的自然月，依使用日歸屬）的違規列表和每人次數 */
+export type UnchargedMonthReport = { month: string; violations: UnchargedViolationView[]; users: UnchargedMonthCount[] };
+
 export type AuditAction =
   | "site.created"
   | "site.updated"
@@ -535,6 +559,8 @@ export type AuditFilter = {
  *   同一位使用者在這台車上被取消的所有日期合成一則（依日期排序）。lift 是取消前的廠區和車號。
  * - reservation.cancelled_by_manager：管理者在平台上取消了他的預約（整段或其中幾天）；range 是被取消的日子。
  * - uncharged.recorded：有人回報他用過的自走車未充電，記了一筆未充電違規；當事人已停用時不產生。
+ * - uncharged.limit_reached：給管理者和最高管理者：violator 當月（使用日所在的月份）的違規次數達 UNCHARGED_MONTHLY_LIMIT 以上；
+ *   每成立一筆都通知一次，當事人已停用時照樣通知。
  * - reservation.reassigned：管理者在平台上把他的預約（整段或其中幾天）改派到另一台自走車，可以是別的廠區；
  *   range 是被改派的日子，from 是原本的車（原廠區），to 是新的車（新廠區）。
  */
@@ -547,6 +573,8 @@ export type Notification =
   | { userId: number; kind: "user.activated" }
   /** 未充電違規成立：usageDate 那天使用的 lift（回報當時的廠區和車號）未充電，monthCount 是使用日所在月份的違規次數（含這筆） */
   | { userId: number; kind: "uncharged.recorded"; usageDate: string; lift: NotifiedLift; monthCount: number }
+  /** 違規次數達 UNCHARGED_MONTHLY_LIMIT 以上：month 是 YYYY-MM，monthCount 是那個月目前的次數 */
+  | { userId: number; kind: "uncharged.limit_reached"; violator: { id: number; name: string }; month: string; monthCount: number }
   | { userId: number; kind: "reservation.cancelled_by_manager"; range: DateRange; lift: NotifiedLift }
   | { userId: number; kind: "reservation.reassigned"; range: DateRange; from: NotifiedLift; to: NotifiedLift }
   | {
