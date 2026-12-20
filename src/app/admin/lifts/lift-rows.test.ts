@@ -9,6 +9,7 @@ import {
   liftDisplayStatus,
   liftMenuEntries,
   liftOptionLabel,
+  liftStats,
   matchesLiftKeyword,
 } from "./lift-rows";
 
@@ -69,6 +70,21 @@ describe("自走車的顯示狀態", () => {
       "維修中：由管理者設定，不能被預約或使用；解除後才能再被預約。",
       "已除役：永久不再使用，不能被預約；過去的預約紀錄會保留。",
     ]);
+  });
+});
+
+describe("自走車的狀態統計", () => {
+  const stats = (lifts: Lift[]) => liftStats(lifts).map((s) => `${s.label} ${s.value}`);
+
+  it("統計依序是全部和四個顯示狀態，沒有車號的可預約車算進場檢查中", () => {
+    const maintenance: Lift = { ...pending, id: 3, status: "maintenance" };
+    const retired: Lift = { ...a01, id: 4, status: "retired" };
+    const another: Lift = { ...a01, id: 5, code: "A-05" };
+    expect(stats([a01, pending, maintenance, retired, another])).toEqual(["全部 5", "可預約 2", "進場檢查中 1", "維修中 1", "已除役 1"]);
+  });
+
+  it("沒有車的狀態照樣列出，數字是 0", () => {
+    expect(stats([])).toEqual(["全部 0", "可預約 0", "進場檢查中 0", "維修中 0", "已除役 0"]);
   });
 });
 
