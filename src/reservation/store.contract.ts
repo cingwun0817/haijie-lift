@@ -935,6 +935,106 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
       });
     });
 
+    describe("罰款收訖", () => {
+      let userId: number, otherId: number;
+      const at = new Date("2026-12-20T01:00:00.000Z");
+      const later = new Date("2026-12-20T02:00:00.000Z");
+      const admin = { type: "admin", adminId: 1 } as const;
+      const f = (patch: Partial<{ userId: number; month: string; note: string }> = {}) => ({
+        userId,
+        month: "2026-12",
+        note: "現金收訖",
+        markedAt: at,
+        markedBy: admin,
+        ...patch,
+      });
+
+      beforeEach(async () => {
+        userId = (await store.users.insert({ lineUserId: "U1", name: "王小明", status: "active", role: "user", note: "", createdAt: at })).id;
+        otherId = (await store.users.insert({ lineUserId: "U2", name: "李小華", status: "active", role: "user", note: "", createdAt: at })).id;
+      });
+
+      it("新增的標記是有效的，記下使用者、月份、備註、標記的人和時間，可以用 id 找到", async () => {
+        const fine = await store.unchargedFines.insert(f());
+
+        const expected = { id: fine.id, ...f(), cancelledAt: null, cancelledBy: null, cancelReason: null };
+        expect(fine).toEqual(expected);
+        expect(await store.unchargedFines.findById(fine.id)).toEqual(expected);
+        expect(await store.unchargedFines.findById(fine.id + 1000)).toBeNull();
+      });
+
+      it("同一位使用者同一個月已有有效的標記時丟出唯一性錯誤，什麼都沒有寫入；別的月份或別人不影響", async () => {
+        const first = await store.unchargedFines.insert(f());
+
+        await expect(store.unchargedFines.insert(f({ note: "又按了一次" }))).rejects.toEqual(new UniqueViolationError("userMonth"));
+        const nov = await store.unchargedFines.insert(f({ month: "2026-11" }));
+        const other = await store.unchargedFines.insert(f({ userId: otherId }));
+
+        expect((await store.unchargedFines.list()).map((x) => x.id)).toEqual([nov.id, first.id, other.id]);
+      });
+
+      it("兩個交易同時標記同一位使用者同一個月：只有一筆成立", async () => {
+        const results = await Promise.allSettled([
+          store.transaction((tx) => tx.unchargedFines.insert(f())),
+          store.transaction((tx) => tx.unchargedFines.insert(f({ note: "乙" }))),
+        ]);
+
+        expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+        expect(results.find((r) => r.status === "rejected")).toEqual({ status: "rejected", reason: new UniqueViolationError("userMonth") });
+        expect(await store.unchargedFines.list()).toHaveLength(1);
+      });
+
+      it("列表依月份、再依 id 排序；可以依使用者、月份和是否取消篩選", async () => {
+        const dec = await store.unchargedFines.insert(f());
+        const otherDec = await store.unchargedFines.insert(f({ userId: otherId }));
+        const nov = await store.unchargedFines.insert(f({ month: "2026-11" }));
+        await store.unchargedFines.cancel(nov.id, { at: later, by: admin, reason: "按錯了" });
+
+        expect((await store.unchargedFines.list({ userId })).map((x) => x.id)).toEqual([nov.id, dec.id]);
+        expect((await store.unchargedFines.list({ month: "2026-12" })).map((x) => x.id)).toEqual([dec.id, otherDec.id]);
+        expect((await store.unchargedFines.list({ cancelled: false })).map((x) => x.id)).toEqual([dec.id, otherDec.id]);
+        expect((await store.unchargedFines.list({ cancelled: true })).map((x) => x.id)).toEqual([nov.id]);
+        expect(await store.unchargedFines.list({ month: "2026-10" })).toEqual([]);
+      });
+
+      it("取消：記下取消的時間、人和原因；已取消或找不到時回傳 null、不做修改；取消後同一位使用者同一個月可以再標記", async () => {
+        const first = await store.unchargedFines.insert(f());
+        const by = { type: "user", userId: otherId } as const;
+
+        const cancelled = await store.unchargedFines.cancel(first.id, { at: later, by, reason: "按錯人了" });
+        const expected = { ...first, cancelledAt: later, cancelledBy: by, cancelReason: "按錯人了" };
+        expect(cancelled).toEqual(expected);
+        expect(await store.unchargedFines.findById(first.id)).toEqual(expected);
+        expect(await store.unchargedFines.cancel(first.id, { at: later, by: admin, reason: "再取消一次" })).toBeNull();
+        expect(await store.unchargedFines.cancel(first.id + 1000, { at: later, by: admin, reason: "x" })).toBeNull();
+        expect(await store.unchargedFines.findById(first.id)).toEqual(expected);
+
+        const again = await store.unchargedFines.insert(f({ note: "" }));
+        expect((await store.unchargedFines.list({ cancelled: false })).map((x) => x.id)).toEqual([again.id]);
+      });
+
+      it("兩個交易同時取消同一筆：只有一次成功", async () => {
+        const first = await store.unchargedFines.insert(f());
+        const results = await Promise.all([
+          store.transaction((tx) => tx.unchargedFines.cancel(first.id, { at, by: admin, reason: "甲" })),
+          store.transaction((tx) => tx.unchargedFines.cancel(first.id, { at, by: admin, reason: "乙" })),
+        ]);
+
+        expect(results.filter((r) => r !== null)).toHaveLength(1);
+      });
+
+      it("交易丟出錯誤時，新增的標記撤回", async () => {
+        await expect(
+          store.transaction(async (tx) => {
+            await tx.unchargedFines.insert(f());
+            throw new Error("boom");
+          }),
+        ).rejects.toThrow("boom");
+
+        expect(await store.unchargedFines.list()).toEqual([]);
+      });
+    });
+
     describe("操作紀錄", () => {
       it("寫入的內容原樣讀回，依時間由新到舊排列", async () => {
         const older = await store.auditLog.append({

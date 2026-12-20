@@ -59,6 +59,9 @@ import {
   UNCHARGED_LOOKBACK_DAYS,
   UNCHARGED_MONTHLY_LIMIT,
   UNCHARGED_REVOKE_REASON_MAX_LENGTH,
+  UNCHARGED_FINE_TEXT_MAX_LENGTH,
+  type UnchargedFine,
+  type UnchargedFineView,
   type UnchargedMonthReport,
   type UnchargedViolationView,
   type UnchargedViolation,
@@ -570,6 +573,12 @@ export type RevokeUnchargedInput = { reason: string };
 /** 撤銷後的違規；monthCount 是撤銷後當事人在使用日所在月份的違規次數 */
 export type UnchargedRevoked = { violation: UnchargedViolation; monthCount: number };
 
+/** 標記罰款收訖：哪位使用者、哪個月（YYYY-MM），備註選填 */
+export type MarkFineInput = { userId: number; month: string; note?: string };
+
+/** 取消罰款收訖：原因必填 */
+export type CancelFineInput = { reason: string };
+
 /** 某個日期所在月份（自然月）的第一天到最後一天 */
 export function monthRangeOf(date: string): DateRange {
   const from = `${date.slice(0, 7)}-01`;
@@ -587,6 +596,17 @@ const UNCHARGED_CHANGED: RuleError = { code: "uncharged_changed", message: "資�
 const NO_RECENT_USAGE: RuleError = { code: "no_recent_usage", message: `最近 ${UNCHARGED_LOOKBACK_DAYS} 天沒有使用紀錄，無法記違規` };
 const UNCHARGED_NOT_FOUND: RuleError = { code: "uncharged_not_found", message: "找不到這筆未充電違規" };
 const UNCHARGED_ALREADY_REVOKED: RuleError = { code: "uncharged_already_revoked", message: "這筆違規已經撤銷過了，撤銷不能復原" };
+const FINE_NOT_FOUND: RuleError = { code: "fine_not_found", message: "這筆罰款收訖已經取消了，或找不到" };
+const FINE_BELOW_LIMIT: RuleError = {
+  code: "fine_below_limit",
+  message: `這個月的違規次數不到 ${UNCHARGED_MONTHLY_LIMIT} 次，不能標記罰款收訖`,
+};
+
+/** YYYY-MM → 「2026 年 12 月」 */
+function fineMonthLabel(month: string): string {
+  return `${month.slice(0, 4)} 年 ${Number(month.slice(5, 7))} 月`;
+}
+
 const UNCHARGED_LIFT_GONE: RuleError = { code: "lift_unavailable", message: "找不到這台自走車，或它已經除役" };
 
 export type SiteInput = { name: string };
@@ -2142,6 +2162,88 @@ export function createReservationRules(store: Store) {
             ];
       return { ok: true, value: { violation, monthCount }, notifications };
     },
+
+    /**
+     * 標記罰款收訖（GLOSSARY.md「罰款收訖」）：管理者、最高管理者、系統管理員記錄某人某月的未充電罰款已經收到，備註選填，不記金額。
+     * 只有那個月的違規次數（不算已撤銷的）達 UNCHARGED_MONTHLY_LIMIT 次以上才能標記；同一人同一月已有有效的標記時不能重複標記
+     * （兩個人同時標記也只成立一筆，由儲存的唯一性把關）。管理對象的限制和撤銷違規相同（cannotManage），也不能標記自己的。
+     * 寫操作紀錄，並推播給當事人「<年月> 的未充電罰款已收訖」（當事人已停用時不推播）。
+     */
+    async markFineReceived(ctx: CommandContext, input: MarkFineInput): Promise<CommandResult<UnchargedFine>> {
+      const op = await authorize(ctx, "platform.manage");
+      if ("code" in op) return fail(op);
+      const month = String(input?.month ?? "");
+      if (!isMonthString(month)) return fail(invalid("月份格式不對"));
+      const note = String(input?.note ?? "").trim();
+      if ([...note].length > UNCHARGED_FINE_TEXT_MAX_LENGTH) return fail(invalid(`備註最多 ${UNCHARGED_FINE_TEXT_MAX_LENGTH} 個字`));
+      const target = await store.users.findById(Number(input?.userId));
+      if (!target) return fail(userNotFound());
+      if (ctx.actor.type === "user" && ctx.actor.userId === target.id) return fail(forbidden("不能標記自己的罰款收訖"));
+      const denied = cannotManage(op, target);
+      if (denied) return fail(denied);
+      let outcome: { fine: UnchargedFine; monthCount: number } | RuleError;
+      try {
+        outcome = await store.transaction(async (tx) => {
+          // 先鎖住當事人：未充電回報、撤銷違規也先鎖住當事人才計數，次數才不會在標記的同時被改掉
+          await tx.users.lock(target.id);
+          const monthCount = (await tx.unchargedViolations.list({ userId: target.id, ...monthRangeOf(`${month}-01`), revoked: false })).length;
+          if (monthCount < UNCHARGED_MONTHLY_LIMIT) return FINE_BELOW_LIMIT;
+          const fine = await tx.unchargedFines.insert({ userId: target.id, month, note, markedAt: ctx.now, markedBy: ctx.actor });
+          await tx.auditLog.append({
+            occurredAt: ctx.now,
+            ...auditActor(op),
+            action: "uncharged.fine_received",
+            target: { type: "uncharged_fine", id: fine.id },
+            summary: { userId: target.id, userName: target.name, month, monthCount, note },
+          });
+          return { fine, monthCount };
+        });
+      } catch (err) {
+        if (err instanceof UniqueViolationError && err.field === "userMonth") {
+          return fail({ code: "fine_already_received", message: `${target.name} ${fineMonthLabel(month)}的罰款已經標記收訖了` });
+        }
+        throw err;
+      }
+      if ("code" in outcome) return fail(outcome);
+      const notifications: Notification[] =
+        target.status === "disabled" ? [] : [{ userId: target.id, kind: "uncharged.fine_received", month }];
+      return { ok: true, value: outcome.fine, notifications };
+    },
+
+    /**
+     * 取消按錯的罰款收訖標記，原因必填；管理對象的限制和標記相同。取消後同一人同一月可以重新標記。
+     * 已取消的、找不到的回覆「已經取消了，或找不到」。寫操作紀錄，不推播
+     */
+    async cancelFineReceived(ctx: CommandContext, fineId: number, input: CancelFineInput): Promise<CommandResult<UnchargedFine>> {
+      const op = await authorize(ctx, "platform.manage");
+      if ("code" in op) return fail(op);
+      const reason = String(input?.reason ?? "").trim();
+      if (!reason) return fail(invalid("請填寫取消的原因"));
+      if ([...reason].length > UNCHARGED_FINE_TEXT_MAX_LENGTH) return fail(invalid(`取消的原因最多 ${UNCHARGED_FINE_TEXT_MAX_LENGTH} 個字`));
+      // 標記的使用者和月份建立後不會改變，可以在交易外先讀；取消的並發由 cancel 的條件把關
+      const before = await store.unchargedFines.findById(Number(fineId));
+      if (!before || before.cancelledAt !== null) return fail(FINE_NOT_FOUND);
+      const target = await store.users.findById(before.userId);
+      if (target) {
+        if (ctx.actor.type === "user" && ctx.actor.userId === target.id) return fail(forbidden("不能取消自己的罰款收訖"));
+        const denied = cannotManage(op, target);
+        if (denied) return fail(denied);
+      }
+      const fine = await store.transaction(async (tx) => {
+        const cancelled = await tx.unchargedFines.cancel(before.id, { at: ctx.now, by: ctx.actor, reason });
+        if (!cancelled) return null;
+        await tx.auditLog.append({
+          occurredAt: ctx.now,
+          ...auditActor(op),
+          action: "uncharged.fine_cancelled",
+          target: { type: "uncharged_fine", id: cancelled.id },
+          summary: { userId: cancelled.userId, userName: target?.name ?? "", month: cancelled.month, note: cancelled.note, reason },
+        });
+        return cancelled;
+      });
+      if (!fine) return fail(FINE_NOT_FOUND);
+      return { ok: true, value: fine, notifications: [] };
+    },
   };
 
   /** 顯示操作紀錄用的目前資料（使用者、自走車、廠區目前的名字） */
@@ -2489,13 +2591,14 @@ export function createReservationRules(store: Store) {
 
     /**
      * 某月（YYYY-MM）的未充電違規：每一筆（含已撤銷的，依使用日排序）和每人的違規次數（不算已撤銷的；
-     * 依次數由多到少、再依名字）。違規算在使用日所在的月份。月份格式不對時丟出錯誤
+     * 依次數由多到少、再依名字），以及每人那個月有效的罰款收訖標記（有標記的人次數是 0 也列出）。違規算在使用日所在的月份。月份格式不對時丟出錯誤
      */
     async unchargedMonth(month: string): Promise<UnchargedMonthReport> {
       if (!isMonthString(month)) throw new Error(`月份格式不對：${month}`);
       const range = monthRangeOf(`${month}-01`);
-      const [violations, users, lifts, sites] = await Promise.all([
+      const [violations, fines, users, lifts, sites] = await Promise.all([
         store.unchargedViolations.list(range),
+        store.unchargedFines.list({ month, cancelled: false }),
         store.users.list(),
         store.lifts.list(),
         store.sites.list(),
@@ -2515,31 +2618,46 @@ export function createReservationRules(store: Store) {
       }));
       const counts = new Map<number, number>();
       for (const v of views) if (v.status === "active") counts.set(v.userId, (counts.get(v.userId) ?? 0) + 1);
+      // 有收訖標記的人也列出來：標記後違規被撤銷、次數不到 3 次（甚至 0 次）時，標記照樣保留
+      const finesByUser = new Map(fines.map((f) => [f.userId, f]));
+      for (const userId of finesByUser.keys()) if (!counts.has(userId)) counts.set(userId, 0);
+      const fineView = (f: UnchargedFine | undefined): UnchargedFineView | null =>
+        f
+          ? {
+              id: f.id,
+              markedAt: f.markedAt,
+              markerName: f.markedBy.type === "admin" ? ACTOR_ROLE_LABEL.system_admin : (usersById.get(f.markedBy.userId)?.name ?? ""),
+              note: f.note,
+            }
+          : null;
       const perUser = [...counts].map(([userId, count]) => ({
         userId,
         userName: usersById.get(userId)?.name ?? "",
         count,
         reachedLimit: count >= UNCHARGED_MONTHLY_LIMIT,
+        fine: fineView(finesByUser.get(userId)),
       }));
       perUser.sort((a, b) => b.count - a.count || a.userName.localeCompare(b.userName, "zh-Hant") || a.userId - b.userId);
       return { month, violations: views, users: perUser };
     },
 
     /**
-     * 某位使用者某月（YYYY-MM）的未充電違規：只有本人的、未撤銷的，依使用日排序；count 是筆數。
+     * 某位使用者某月（YYYY-MM）的未充電違規：只有本人的、未撤銷的，依使用日排序；count 是筆數；fineReceived 是那個月有沒有有效的罰款收訖標記。
      * 違規算在使用日所在的月份。月份格式不對時丟出錯誤
      */
     async userUnchargedMonth(userId: number, month: string): Promise<UserUnchargedMonth> {
       if (!isMonthString(month)) throw new Error(`月份格式不對：${month}`);
-      const [violations, sites] = await Promise.all([
+      const [violations, sites, fines] = await Promise.all([
         store.unchargedViolations.list({ ...monthRangeOf(`${month}-01`), userId, revoked: false }),
         store.sites.list(),
+        store.unchargedFines.list({ userId, month, cancelled: false }),
       ]);
       const sitesById = new Map(sites.map((s) => [s.id, s]));
       return {
         month,
         count: violations.length,
         violations: violations.map((v) => ({ ...v, siteName: sitesById.get(v.siteId)?.name ?? "" })),
+        fineReceived: fines.length > 0,
       };
     },
 

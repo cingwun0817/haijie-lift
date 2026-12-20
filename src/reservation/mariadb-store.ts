@@ -30,6 +30,7 @@ import type {
   Trade,
   Site,
   SiteStatus,
+  UnchargedFine,
   UnchargedViolation,
   User,
   UserStatus,
@@ -117,6 +118,19 @@ type UnchargedRow = RowDataPacket & {
   revoked_by_type: Actor["type"] | null;
   revoked_by_id: number | null;
   revoke_reason: string | null;
+};
+type FineRow = RowDataPacket & {
+  id: number;
+  user_id: number;
+  month: string;
+  note: string;
+  marked_at: Date;
+  marked_by_type: Actor["type"];
+  marked_by_id: number;
+  cancelled_at: Date | null;
+  cancelled_by_type: Actor["type"] | null;
+  cancelled_by_id: number | null;
+  cancel_reason: string | null;
 };
 type AdminRow = RowDataPacket & { id: number; username: string; password_hash: string };
 type AuditRow = RowDataPacket & {
@@ -261,6 +275,23 @@ function toUnchargedViolation(r: UnchargedRow): UnchargedViolation {
     revokedAt: r.revoked_at,
     revokedBy: r.revoked_by_type && r.revoked_by_id !== null ? toActor(r.revoked_by_type, r.revoked_by_id) : null,
     revokeReason: r.revoke_reason,
+  };
+}
+
+const FINE_COLUMNS =
+  "id, user_id, month, note, marked_at, marked_by_type, marked_by_id, cancelled_at, cancelled_by_type, cancelled_by_id, cancel_reason";
+
+function toUnchargedFine(r: FineRow): UnchargedFine {
+  return {
+    id: r.id,
+    userId: r.user_id,
+    month: r.month,
+    note: r.note,
+    markedAt: r.marked_at,
+    markedBy: toActor(r.marked_by_type, r.marked_by_id),
+    cancelledAt: r.cancelled_at,
+    cancelledBy: r.cancelled_by_type && r.cancelled_by_id !== null ? toActor(r.cancelled_by_type, r.cancelled_by_id) : null,
+    cancelReason: r.cancel_reason,
   };
 }
 
@@ -757,6 +788,49 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
     },
   };
 
+  const unchargedFines: Store["unchargedFines"] = {
+    async insert(input) {
+      const [res] = await rethrowUnique("userMonth", () =>
+        db.query<ResultSetHeader>(
+          `INSERT INTO uncharged_fines (user_id, month, note, marked_at, marked_by_type, marked_by_id) VALUES (?, ?, ?, ?, ?, ?)`,
+          [input.userId, input.month, input.note, input.markedAt, input.markedBy.type, actorId(input.markedBy)],
+        ),
+      );
+      return structuredClone({ id: res.insertId, ...input, cancelledAt: null, cancelledBy: null, cancelReason: null });
+    },
+    async findById(id) {
+      const [rows] = await db.query<FineRow[]>(`SELECT ${FINE_COLUMNS} FROM uncharged_fines WHERE id = ?`, [id]);
+      return rows[0] ? toUnchargedFine(rows[0]) : null;
+    },
+    async cancel(id, { at, by, reason }) {
+      // 條件裡帶 cancelled_at IS NULL：同時取消兩次時，後到的一次影響 0 列
+      const [res] = await db.query<ResultSetHeader>(
+        `UPDATE uncharged_fines SET cancelled_at = ?, cancelled_by_type = ?, cancelled_by_id = ?, cancel_reason = ?
+         WHERE id = ? AND cancelled_at IS NULL`,
+        [at, by.type, actorId(by), reason, id],
+      );
+      return res.affectedRows === 0 ? null : unchargedFines.findById(id);
+    },
+    async list(filter = {}) {
+      const where: string[] = [];
+      const params: unknown[] = [];
+      if (filter.userId !== undefined) {
+        where.push("user_id = ?");
+        params.push(filter.userId);
+      }
+      if (filter.month !== undefined) {
+        where.push("month = ?");
+        params.push(filter.month);
+      }
+      if (filter.cancelled !== undefined) where.push(filter.cancelled ? "cancelled_at IS NOT NULL" : "cancelled_at IS NULL");
+      const [rows] = await db.query<FineRow[]>(
+        `SELECT ${FINE_COLUMNS} FROM uncharged_fines ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY month, id`,
+        params,
+      );
+      return rows.map(toUnchargedFine);
+    },
+  };
+
   const auditLog: Store["auditLog"] = {
     async append(input) {
       const [res] = await db.query<ResultSetHeader>(
@@ -857,7 +931,7 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
     },
   };
 
-  return { transaction, sites, lifts, users, registrationDrafts, reservations, repairReports, unchargedViolations, auditLog, admins };
+  return { transaction, sites, lifts, users, registrationDrafts, reservations, repairReports, unchargedViolations, unchargedFines, auditLog, admins };
 }
 
 /**

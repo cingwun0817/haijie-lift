@@ -223,6 +223,10 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
       }
       break;
     }
+    case "uncharged_fine":
+      subjectName = userName(num(s.userId), str(s.userName));
+      targetLabel = `罰款收訖 ${str(s.month)}（${subjectName}）`;
+      break;
     case "audit_log":
       targetLabel = "操作紀錄";
       break;
@@ -307,6 +311,12 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
       break;
     case "uncharged.revoked":
       detail = [str(s.usageDate) && `使用日：${str(s.usageDate)}`, str(s.reason) && `撤銷原因：${str(s.reason)}`].filter(Boolean).join("；");
+      break;
+    case "uncharged.fine_received":
+      detail = [num(s.monthCount) !== null && `當時次數：${num(s.monthCount)} 次`, str(s.note) && `備註：${str(s.note)}`].filter(Boolean).join("；");
+      break;
+    case "uncharged.fine_cancelled":
+      detail = str(s.reason) ? `取消原因：${str(s.reason)}` : "";
       break;
     case "audit_log.exported": {
       const names = {

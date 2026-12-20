@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarOutlined, EnvironmentOutlined, LogoutOutlined, ThunderboltOutlined, ToolOutlined, UnorderedListOutlined } from "@ant-design/icons";
+import { CalendarOutlined, CheckCircleOutlined, EnvironmentOutlined, LogoutOutlined, ThunderboltOutlined, ToolOutlined, UnorderedListOutlined } from "@ant-design/icons";
 import { Button, Card, DatePicker, Empty, Flex, Select, Tag, Typography } from "antd";
 import dayjs from "dayjs";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -178,9 +178,9 @@ function MyReservations({ view }: { view: UserPlatformView }) {
   );
 }
 
-/** 自己本月的未充電違規（依使用日）和次數；沒有違規時顯示本月沒有違規 */
+/** 自己本月的未充電違規（依使用日）和次數，以及本月是否已標記罰款收訖；沒有違規時顯示本月沒有違規 */
 function MyUncharged({ view }: { view: UserPlatformView }) {
-  const { month, count, violations } = view.uncharged;
+  const { month, count, violations, fineReceived } = view.uncharged;
   const [y, m] = month.split("-");
   return (
     <Card
@@ -197,6 +197,16 @@ function MyUncharged({ view }: { view: UserPlatformView }) {
         </Typography.Text>
       }
     >
+      {fineReceived && (
+        <Flex align="center" gap={8} style={{ marginBottom: 12 }}>
+          <Tag color="green" variant="filled" icon={<CheckCircleOutlined />}>
+            罰款已收訖
+          </Tag>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {Number(y)} 年 {Number(m)} 月的未充電罰款已收訖
+          </Typography.Text>
+        </Flex>
+      )}
       {violations.length === 0 ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="本月沒有未充電違規" />
       ) : (

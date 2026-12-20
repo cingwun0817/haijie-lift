@@ -1736,6 +1736,21 @@ describe("撤銷未充電違規的推播", () => {
   });
 });
 
+describe("罰款收訖的推播", () => {
+  it("推播給當事人「<年月>的未充電罰款已收訖」", async () => {
+    const ming = await activeUser("U2", "王小明");
+    client.sent.length = 0;
+
+    expect(await line.deliverNotifications([{ userId: ming.id, kind: "uncharged.fine_received", month: "2026-12" }])).toEqual({ delivered: 1, failed: 0 });
+
+    const pushes = client.sent.filter((s) => s.kind === "push");
+    expect(pushes).toEqual([
+      { kind: "push", to: "U2", messages: [expect.objectContaining({ type: "flex", altText: "2026 年 12 月的未充電罰款已收訖" })] },
+    ]);
+    expect(bubbles(pushes[0].messages)[0].texts).toEqual(expect.arrayContaining(["罰款已收訖", "2026 年 12 月的未充電罰款已收訖", "月份", "2026 年 12 月"]));
+  });
+});
+
 describe("管理者取消與改派的推播", () => {
   it("管理者取消預約時，推播給預約的使用者本人，寫出日期和自走車", async () => {
     const a01 = await createLift("A-01", "一號車");

@@ -358,6 +358,32 @@ export const migrations: { id: string; statements: string[] }[] = [
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     ],
   },
+  {
+    id: "0016_uncharged_fines",
+    // 罰款收訖（#120）：管理者記錄某位使用者某月（YYYY-MM，台灣時間的自然月）的未充電罰款已經收到，不記金額。
+    // 標記的人、取消的人可能是系統管理員，所以不加外鍵。
+    // 「每位使用者每月最多一筆有效的標記」由 active_flag 的唯一索引把關（取消後是 NULL，不互相衝突），取消後可以重新標記。
+    statements: [
+      `CREATE TABLE IF NOT EXISTS uncharged_fines (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        user_id INT UNSIGNED NOT NULL,
+        month CHAR(7) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+        note TEXT NOT NULL,
+        marked_at DATETIME(3) NOT NULL,
+        marked_by_type ENUM('admin', 'user') NOT NULL,
+        marked_by_id INT UNSIGNED NOT NULL,
+        cancelled_at DATETIME(3) NULL,
+        cancelled_by_type ENUM('admin', 'user') NULL,
+        cancelled_by_id INT UNSIGNED NULL,
+        cancel_reason TEXT NULL,
+        updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+        active_flag TINYINT AS (IF(cancelled_at IS NULL, 1, NULL)) PERSISTENT,
+        UNIQUE KEY uq_uncharged_fines_user_month (user_id, month, active_flag),
+        KEY idx_uncharged_fines_month (month),
+        CONSTRAINT fk_uncharged_fines_user FOREIGN KEY (user_id) REFERENCES users (id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    ],
+  },
 ];
 
 /**

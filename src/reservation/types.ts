@@ -438,14 +438,49 @@ export type UnchargedViolationView = UnchargedViolation & {
   revokerName: string | null;
 };
 
-/** 某人某月的違規次數（不算已撤銷的）；reachedLimit 是次數達 UNCHARGED_MONTHLY_LIMIT 以上 */
-export type UnchargedMonthCount = { userId: number; userName: string; count: number; reachedLimit: boolean };
+/**
+ * 罰款收訖（GLOSSARY.md「罰款收訖」）：管理者記錄某位使用者某月（YYYY-MM，台灣時間的自然月）的未充電罰款已經收到，不記金額。
+ * 每位使用者每月最多一筆有效（未取消）的標記；取消後可以重新標記。取消的欄位在取消以前是 null。
+ */
+export type UnchargedFine = {
+  id: number;
+  userId: number;
+  month: string;
+  /** 標記時填的備註；沒有填時是空字串 */
+  note: string;
+  markedAt: Date;
+  markedBy: Actor;
+  cancelledAt: Date | null;
+  cancelledBy: Actor | null;
+  /** 取消的原因；還沒取消時是 null */
+  cancelReason: string | null;
+};
+
+/** 罰款收訖的備註、取消原因的長度上限（以字元計） */
+export const UNCHARGED_FINE_TEXT_MAX_LENGTH = 200;
+
+/** 某人某月有效的罰款收訖標記：標記的人（系統管理員顯示「系統管理員」）、時間和備註 */
+export type UnchargedFineView = { id: number; markedAt: Date; markerName: string; note: string };
+
+/**
+ * 某人某月的違規次數（不算已撤銷的）；reachedLimit 是次數達 UNCHARGED_MONTHLY_LIMIT 以上。
+ * fine 是那個月有效的罰款收訖標記，沒有時是 null；標記後違規被撤銷、次數不到 3 次時標記照樣保留
+ */
+export type UnchargedMonthCount = { userId: number; userName: string; count: number; reachedLimit: boolean; fine: UnchargedFineView | null };
 
 /** 某月（YYYY-MM，台灣時間的自然月，依使用日歸屬）的違規列表和每人次數 */
 export type UnchargedMonthReport = { month: string; violations: UnchargedViolationView[]; users: UnchargedMonthCount[] };
 
-/** 某位使用者某月（YYYY-MM，依使用日歸屬）的違規：只有未撤銷的；siteName 是回報當時所在廠區的名字，count 是筆數 */
-export type UserUnchargedMonth = { month: string; count: number; violations: (UnchargedViolation & { siteName: string })[] };
+/**
+ * 某位使用者某月（YYYY-MM，依使用日歸屬）的違規：只有未撤銷的；siteName 是回報當時所在廠區的名字，count 是筆數。
+ * fineReceived 是那個月有沒有有效的罰款收訖標記
+ */
+export type UserUnchargedMonth = {
+  month: string;
+  count: number;
+  violations: (UnchargedViolation & { siteName: string })[];
+  fineReceived: boolean;
+};
 
 export type AuditAction =
   | "site.created"
@@ -471,6 +506,8 @@ export type AuditAction =
   | "repair.resolved"
   | "uncharged.reported"
   | "uncharged.revoked"
+  | "uncharged.fine_received"
+  | "uncharged.fine_cancelled"
   | "audit_log.exported";
 
 /** 動作類型的名稱，也是篩選選單的顯示順序 */
@@ -489,6 +526,8 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   "repair.resolved": "處理報修",
   "uncharged.reported": "成立未充電違規",
   "uncharged.revoked": "撤銷未充電違規",
+  "uncharged.fine_received": "標記罰款收訖",
+  "uncharged.fine_cancelled": "取消罰款收訖",
   "user.registered": "加入",
   "user.activated": "啟用使用者",
   "user.disabled": "停用使用者",
@@ -524,6 +563,7 @@ export type AuditTarget =
   | { type: "reservation"; id: number }
   | { type: "repair"; id: number }
   | { type: "uncharged_violation"; id: number }
+  | { type: "uncharged_fine"; id: number }
   /** 匯出操作紀錄：對象是操作紀錄本身，沒有單一的一筆，id 固定是 0 */
   | { type: "audit_log"; id: 0 };
 
@@ -570,6 +610,7 @@ export type AuditFilter = {
  * - reservation.cancelled_by_manager：管理者在平台上取消了他的預約（整段或其中幾天）；range 是被取消的日子。
  * - uncharged.recorded：有人回報他用過的自走車未充電，記了一筆未充電違規；當事人已停用時不產生。
  * - uncharged.revoked：他的一筆未充電違規被管理者撤銷；當事人已停用時不產生。
+ * - uncharged.fine_received：他某個月的未充電罰款被管理者標記收訖；當事人已停用時不產生。
  * - uncharged.limit_reached：給管理者和最高管理者：violator 當月（使用日所在的月份）的違規次數達 UNCHARGED_MONTHLY_LIMIT 以上；
  *   每成立一筆都通知一次，當事人已停用時照樣通知。
  * - reservation.reassigned：管理者在平台上把他的預約（整段或其中幾天）改派到另一台自走車，可以是別的廠區；
@@ -586,6 +627,8 @@ export type Notification =
   | { userId: number; kind: "uncharged.recorded"; usageDate: string; lift: NotifiedLift; monthCount: number }
   /** 未充電違規被撤銷：usageDate、lift 同 uncharged.recorded，reason 是撤銷的原因，monthCount 是撤銷後使用日所在月份（不一定是本月）的違規次數 */
   | { userId: number; kind: "uncharged.revoked"; usageDate: string; lift: NotifiedLift; reason: string; monthCount: number }
+  /** 罰款收訖：month 是 YYYY-MM */
+  | { userId: number; kind: "uncharged.fine_received"; month: string }
   /** 違規次數達 UNCHARGED_MONTHLY_LIMIT 以上：month 是 YYYY-MM，monthCount 是那個月目前的次數 */
   | { userId: number; kind: "uncharged.limit_reached"; violator: { id: number; name: string }; month: string; monthCount: number }
   | { userId: number; kind: "reservation.cancelled_by_manager"; range: DateRange; lift: NotifiedLift }
@@ -633,6 +676,9 @@ export type RuleErrorCode =
   | "uncharged_changed"
   | "uncharged_not_found"
   | "uncharged_already_revoked"
+  | "fine_below_limit"
+  | "fine_already_received"
+  | "fine_not_found"
   | "forbidden"
   | "invalid_input";
 

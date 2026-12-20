@@ -1,6 +1,6 @@
 import { UniqueViolationError, type Admin, type Store } from "./store";
 import { datesOf, summarizeReservation, type ReservationHeader } from "./reservation-days";
-import type { AuditEntry, AuditFilter, Lift, RegistrationDraft, RepairReport, ReservationDay, Site, UnchargedViolation, User } from "./types";
+import type { AuditEntry, AuditFilter, Lift, RegistrationDraft, RepairReport, ReservationDay, Site, UnchargedFine, UnchargedViolation, User } from "./types";
 
 type State = {
   sites: Site[];
@@ -11,9 +11,10 @@ type State = {
   reservationDays: ReservationDay[];
   repairReports: RepairReport[];
   unchargedViolations: UnchargedViolation[];
+  unchargedFines: UnchargedFine[];
   auditLog: AuditEntry[];
   admins: Admin[];
-  nextId: { site: number; lift: number; user: number; reservation: number; repair: number; uncharged: number; audit: number; admin: number };
+  nextId: { site: number; lift: number; user: number; reservation: number; repair: number; uncharged: number; fine: number; audit: number; admin: number };
 };
 
 /** 依建立時間由新到舊、再依 id 由大到小排序 */
@@ -80,9 +81,10 @@ export function createMemoryStore(): Store {
     reservationDays: [],
     repairReports: [],
     unchargedViolations: [],
+    unchargedFines: [],
     auditLog: [],
     admins: [],
-    nextId: { site: 1, lift: 1, user: 1, reservation: 1, repair: 1, uncharged: 1, audit: 1, admin: 1 },
+    nextId: { site: 1, lift: 1, user: 1, reservation: 1, repair: 1, uncharged: 1, fine: 1, audit: 1, admin: 1 },
   };
 
   // 交易以快照實作；為了不讓一個交易的撤回蓋掉別人的寫入，
@@ -420,6 +422,43 @@ export function createMemoryStore(): Store {
       },
     },
 
+    unchargedFines: {
+      async insert(input) {
+        const taken = state.unchargedFines.some((f) => f.userId === input.userId && f.month === input.month && f.cancelledAt === null);
+        if (taken) throw new UniqueViolationError("userMonth");
+        const fine: UnchargedFine = structuredClone({
+          id: state.nextId.fine++,
+          ...input,
+          cancelledAt: null,
+          cancelledBy: null,
+          cancelReason: null,
+        });
+        state.unchargedFines.push(fine);
+        return structuredClone(fine);
+      },
+      async findById(id) {
+        const fine = state.unchargedFines.find((f) => f.id === id);
+        return fine ? structuredClone(fine) : null;
+      },
+      async cancel(id, { at, by, reason }) {
+        const fine = state.unchargedFines.find((f) => f.id === id && f.cancelledAt === null);
+        if (!fine) return null;
+        Object.assign(fine, structuredClone({ cancelledAt: at, cancelledBy: by, cancelReason: reason }));
+        return structuredClone(fine);
+      },
+      async list(filter = {}) {
+        return state.unchargedFines
+          .filter(
+            (f) =>
+              (filter.userId === undefined || f.userId === filter.userId) &&
+              (filter.month === undefined || f.month === filter.month) &&
+              (filter.cancelled === undefined || (f.cancelledAt !== null) === filter.cancelled),
+          )
+          .map((f) => structuredClone(f))
+          .sort((a, b) => compare(a.month, b.month) || a.id - b.id);
+      },
+    },
+
     auditLog: {
       async append(input) {
         const entry: AuditEntry = structuredClone({ id: state.nextId.audit++, ...input });
@@ -478,6 +517,7 @@ export function createMemoryStore(): Store {
     reservations: locked(inTx.reservations),
     repairReports: locked(inTx.repairReports),
     unchargedViolations: locked(inTx.unchargedViolations),
+    unchargedFines: locked(inTx.unchargedFines),
     auditLog: locked(inTx.auditLog),
     admins: locked(inTx.admins),
   };

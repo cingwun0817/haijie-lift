@@ -18,6 +18,7 @@ import type {
   ReservationFilter,
   Site,
   SiteStatus,
+  UnchargedFine,
   UnchargedViolation,
   User,
 } from "./types";
@@ -57,6 +58,15 @@ export type NewUnchargedViolation = Pick<
  */
 export type UnchargedViolationFilter = { liftId?: number; userId?: number; from?: string; to?: string; revoked?: boolean };
 
+export type NewUnchargedFine = Pick<UnchargedFine, "userId" | "month" | "note" | "markedAt" | "markedBy">;
+
+/**
+ * 罰款收訖的篩選條件；沒有給的條件不篩選。
+ * - month：YYYY-MM。
+ * - cancelled：true 只列已取消的，false 只列有效的。
+ */
+export type UnchargedFineFilter = { userId?: number; month?: string; cancelled?: boolean };
+
 export type RepairFilter = { status?: RepairStatus; siteId?: number };
 
 export type NewAuditEntry = {
@@ -76,7 +86,7 @@ export type Admin = { id: number; username: string; passwordHash: string };
  * 以及有效預約日的「同一台自走車同一天」（liftDate）。同一位使用者同一天可以有多台車的預約（ADR-0003）。
  * 未撤銷的未充電違規的「同一台自走車同一個使用日」（liftUsageDate）。
  */
-export type UniqueField = "siteName" | "code" | "serialNumber" | "lineUserId" | "username" | "liftDate" | "liftUsageDate";
+export type UniqueField = "siteName" | "code" | "serialNumber" | "lineUserId" | "username" | "liftDate" | "liftUsageDate" | "userMonth";
 
 /** 違反唯一性約束（例如車號重複）時，儲存實作丟出這個錯誤。 */
 export class UniqueViolationError extends Error {
@@ -244,6 +254,23 @@ export interface Store {
      * 回傳撤銷後的違規；找不到或已經撤銷過時回傳 null，不做任何修改（同時撤銷兩次時只有一次成功）
      */
     revoke(id: number, revocation: { at: Date; by: Actor; reason: string }): Promise<UnchargedViolation | null>;
+  };
+
+  unchargedFines: {
+    /**
+     * 標記一筆罰款收訖（有效）。同一位使用者同一個月已有有效的標記時丟出 UniqueViolationError("userMonth")，
+     * 什麼都沒有寫入；兩個交易同時新增時也只有一筆成立
+     */
+    insert(fine: NewUnchargedFine): Promise<UnchargedFine>;
+    /** 找不到時回傳 null */
+    findById(id: number): Promise<UnchargedFine | null>;
+    /** 依條件（見 UnchargedFineFilter）列出；依月份、再依 id 排序 */
+    list(filter?: UnchargedFineFilter): Promise<UnchargedFine[]>;
+    /**
+     * 取消一筆有效的標記，記下取消的時間、人和原因；取消後同一位使用者同一個月可以再標記一筆。
+     * 回傳取消後的標記；找不到或已經取消過時回傳 null，不做任何修改（同時取消兩次時只有一次成功）
+     */
+    cancel(id: number, cancellation: { at: Date; by: Actor; reason: string }): Promise<UnchargedFine | null>;
   };
 
   /** 操作紀錄只能新增和查詢，沒有修改或刪除的方法 */
