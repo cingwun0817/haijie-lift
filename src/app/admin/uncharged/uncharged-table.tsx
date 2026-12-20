@@ -13,6 +13,7 @@ import {
   type UnchargedMonthCount,
   type UnchargedViolationStatus,
 } from "@/reservation/types";
+import { CountedTextArea } from "../counted-text-area";
 import { cancelFineReceivedAction, markFineReceivedAction, revokeUnchargedAction } from "./actions";
 
 /** 列表的一筆違規：只放畫面用得到的欄位，日期和時間已經轉成台灣時間的文字 */
@@ -80,7 +81,7 @@ function RevokeForm({ violation, onCancel, onSaved }: { violation: ViolationRow;
         rules={[{ required: true, whitespace: true, message: "請填寫撤銷的原因" }]}
         extra="撤銷後不算進違規次數，會推播通知當事人。撤銷不能復原；撤銷錯了請在聊天室重新回報。"
       >
-        <Input.TextArea rows={3} maxLength={UNCHARGED_REVOKE_REASON_MAX_LENGTH} showCount placeholder="例如 記錯車了" autoFocus />
+        <CountedTextArea rows={3} maxLength={UNCHARGED_REVOKE_REASON_MAX_LENGTH} placeholder="例如 記錯車了" autoFocus />
       </Form.Item>
       <Flex justify="flex-end" gap={8}>
         <Button onClick={onCancel}>取消</Button>
@@ -158,7 +159,7 @@ function CancelFineForm({ row, month, onCancel, onSaved }: { row: CountRow; mont
         rules={[{ required: true, whitespace: true, message: "請填寫取消的原因" }]}
         extra="取消後可以重新標記。取消不會推播給當事人。"
       >
-        <Input.TextArea rows={3} maxLength={UNCHARGED_FINE_TEXT_MAX_LENGTH} showCount placeholder="例如 按錯人了" autoFocus />
+        <CountedTextArea rows={3} maxLength={UNCHARGED_FINE_TEXT_MAX_LENGTH} placeholder="例如 按錯人了" autoFocus />
       </Form.Item>
       <Flex justify="flex-end" gap={8}>
         <Button onClick={onCancel}>返回</Button>

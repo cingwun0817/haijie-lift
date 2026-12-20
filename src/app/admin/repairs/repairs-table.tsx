@@ -1,10 +1,11 @@
 "use client";
 
 import { CheckOutlined, EnvironmentOutlined, ToolOutlined } from "@ant-design/icons";
-import { App, Button, Card, Empty, Flex, Form, Input, Modal, Select, Table, Tag, Typography, type TableColumnsType } from "antd";
+import { App, Button, Card, Empty, Flex, Form, Modal, Select, Table, Tag, Typography, type TableColumnsType } from "antd";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState, useTransition } from "react";
 import { REPAIR_STATUS_LABEL, REPAIR_TEXT_MAX_LENGTH, type RepairStatus } from "@/reservation/types";
+import { CountedTextArea } from "../counted-text-area";
 import { resolveRepairAction } from "./actions";
 
 /** 列表的一列：只放畫面用得到的欄位，時間已經轉成台灣時間的文字 */
@@ -68,7 +69,7 @@ function ResolveForm({ repair, onCancel, onSaved }: { repair: RepairRow; onCance
         {repair.reporterName} 回報：{repair.description}
       </Typography.Paragraph>
       <Form.Item name="resolution" label="處理說明（選填）" extra="不會通知報修的人；自走車的狀態也不會改變，要設成維修中請到「自走車」頁面。">
-        <Input.TextArea rows={3} maxLength={REPAIR_TEXT_MAX_LENGTH} showCount placeholder="例如 已更換電池" autoFocus />
+        <CountedTextArea rows={3} maxLength={REPAIR_TEXT_MAX_LENGTH} placeholder="例如 已更換電池" autoFocus />
       </Form.Item>
       <Flex justify="flex-end" gap={8}>
         <Button onClick={onCancel}>取消</Button>
