@@ -628,3 +628,64 @@ describe("當月違規達 3 次的通知", () => {
     ]);
   });
 });
+
+describe("某位使用者某月的未充電違規", () => {
+  it("列出本人當月每一筆：使用日、車（回報當時的廠區和車號）、回報時間，依使用日排序；次數是筆數", async () => {
+    const north = await site("北廠");
+    const a = await lift(north, "3");
+    const b = await lift(north, "5");
+    const ming = await user("王小明");
+    const worker = await user("陳工務", "public_works");
+    await reserve(ming, a, "2026-12-18");
+    await reserve(ming, b, "2026-12-15");
+    const later = new Date("2026-12-21T09:30:00+08:00");
+    await reportFromCard(worker, a, later);
+    await reportFromCard(worker, b);
+
+    const mine = await rules.queries.userUnchargedMonth(ming.id, "2026-12");
+
+    expect(mine.month).toBe("2026-12");
+    expect(mine.count).toBe(2);
+    expect(mine.violations.map((v) => [v.usageDate, v.siteName, v.liftCode, v.reportedAt])).toEqual([
+      ["2026-12-15", "北廠", "5", now],
+      ["2026-12-18", "北廠", "3", later],
+    ]);
+  });
+
+  it("看不到別人的違規：別人當月的違規不列出、不算進次數", async () => {
+    const s = await site("北廠");
+    const ming = await user("王小明");
+    const hua = await user("李小華");
+    const worker = await user("陳工務", "public_works");
+    await violations(hua, worker, ["2026-12-10", "2026-12-11"], s);
+    await violations(ming, worker, ["2026-12-12"], s);
+
+    const mine = await rules.queries.userUnchargedMonth(ming.id, "2026-12");
+    const none = await rules.queries.userUnchargedMonth(worker.id, "2026-12");
+
+    expect(mine.count).toBe(1);
+    expect(mine.violations.map((v) => [v.userId, v.usageDate])).toEqual([[ming.id, "2026-12-12"]]);
+    expect(none).toEqual({ month: "2026-12", count: 0, violations: [] });
+  });
+
+  it("算在使用日所在的月份：11/30 使用、12/1 回報的只在 11 月", async () => {
+    const north = await site("北廠");
+    const a = await lift(north, "3");
+    const ming = await user("王小明");
+    const worker = await user("陳工務", "public_works");
+    await reserve(ming, a, "2026-11-30");
+    await reportFromCard(worker, a, new Date("2026-12-01T08:00:00+08:00"));
+
+    const nov = await rules.queries.userUnchargedMonth(ming.id, "2026-11");
+    const dec = await rules.queries.userUnchargedMonth(ming.id, "2026-12");
+
+    expect(nov.violations.map((v) => v.usageDate)).toEqual(["2026-11-30"]);
+    expect(nov.count).toBe(1);
+    expect(dec).toEqual({ month: "2026-12", count: 0, violations: [] });
+  });
+
+  it("月份格式不對時丟出錯誤", async () => {
+    const ming = await user("王小明");
+    await expect(rules.queries.userUnchargedMonth(ming.id, "2026-13")).rejects.toThrow();
+  });
+});

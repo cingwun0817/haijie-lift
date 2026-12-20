@@ -439,6 +439,9 @@ export type UnchargedMonthCount = { userId: number; userName: string; count: num
 /** 某月（YYYY-MM，台灣時間的自然月，依使用日歸屬）的違規列表和每人次數 */
 export type UnchargedMonthReport = { month: string; violations: UnchargedViolationView[]; users: UnchargedMonthCount[] };
 
+/** 某位使用者某月（YYYY-MM，依使用日歸屬）的違規：只有未撤銷的；siteName 是回報當時所在廠區的名字，count 是筆數 */
+export type UserUnchargedMonth = { month: string; count: number; violations: (UnchargedViolation & { siteName: string })[] };
+
 export type AuditAction =
   | "site.created"
   | "site.updated"
