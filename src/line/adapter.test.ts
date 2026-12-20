@@ -2017,6 +2017,198 @@ describe("報修", () => {
   });
 });
 
+describe("未充電回報", () => {
+  /** 已啟用、工種是工務的使用者 */
+  async function worker(lineUserId: string, name: string) {
+    const u = await activeUser(lineUserId, name);
+    return (await store.users.update(u.id, { trade: "public_works" }))!;
+  }
+
+  async function reserveFor(userId: number, liftId: number, date: string) {
+    const result = await rules.commands.adminReserve(admin, { userId, liftId, startDate: date, endDate: date });
+    if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
+    return result.value;
+  }
+
+  /** 依序點「報修」→「未充電回報」→ 選廠區，回傳選車列表的每一列 */
+  async function pickUnchargedSite(lineUserId: string, siteName = "北廠") {
+    await send(menu(lineUserId, "repair"));
+    await send(postback(lineUserId, "action=uncharged"));
+    const { id } = await site(siteName);
+    const siteButton = quickReplies().find((b) => b.type === "postback" && new URLSearchParams(b.data).get("site") === String(id));
+    if (!siteButton || siteButton.type !== "postback") throw new Error(`找不到廠區按鈕：${siteName}`);
+    await send(postback(lineUserId, siteButton.data));
+    return rows(lastReply());
+  }
+
+  /** 選車列表上按某台車的「未充電」，回傳確認卡 */
+  async function pickUnchargedLift(lineUserId: string, code: string, siteName = "北廠") {
+    const card = (await pickUnchargedSite(lineUserId, siteName)).find((c) => c.texts.includes(`${siteName} ${code}`));
+    const button = card?.buttons[0];
+    if (!button || button.type !== "postback") throw new Error(`找不到未充電按鈕：${code}`);
+    await send(postback(lineUserId, button.data));
+    return bubbles(lastReply())[0];
+  }
+
+  function confirmButton(card: ReturnType<typeof bubbles>[number]) {
+    const button = card.buttons.find((b) => b.label === "確認");
+    if (!button || button.type !== "postback") throw new Error("找不到確認按鈕");
+    return button.data;
+  }
+
+  it("工務人員和管理者以上的人按「報修」先選故障報修或未充電回報；其他人照舊直接進故障報修", async () => {
+    await createLift("A-01", "一號車");
+    await worker("U1", "陳工務");
+    const manager = await activeUser("U2", "林經理");
+    await store.users.update(manager.id, { role: "manager" });
+    await activeUser("U3", "王小明");
+
+    for (const id of ["U1", "U2"]) {
+      await send(menu(id, "repair"));
+      expect(lastReplyText()).toBe("要回報什麼？");
+      expect(quickReplies().map((b) => b.label)).toEqual(["故障報修", "未充電回報"]);
+    }
+    await send(postback("U1", "action=repair-fault"));
+    expect(lastReplyText()).toContain("報修：故障的自走車在哪個廠區？");
+
+    await send(menu("U3", "repair"));
+    expect(lastReplyText()).toContain("報修：故障的自走車在哪個廠區？");
+  });
+
+  it("選廠區只列有可以回報的車的廠區；選車列出有車號、沒有除役的車（維修中的也列），各附「未充電」按鈕", async () => {
+    await createLift("A-01", "一號車");
+    const b01 = await createLift("B-01", "二號車");
+    const c01 = await createLift("C-01", "三號車");
+    await createLift(null, "新車");
+    const gone = await createLift("S-01", "南廠車", "南廠");
+    await createLift(null, "南廠新車", "南廠");
+    await rules.commands.setLiftStatus(admin, b01.id, "maintenance");
+    await rules.commands.setLiftStatus(admin, c01.id, "retired");
+    await rules.commands.setLiftStatus(admin, gone.id, "retired");
+    await worker("U1", "陳工務");
+
+    await send(menu("U1", "repair"));
+    await send(postback("U1", "action=uncharged"));
+    expect(lastReplyText()).toContain("未充電回報：沒充電的自走車在哪個廠區？");
+    expect(quickReplies().map((b) => b.label)).toEqual(["北廠（2 台）"]);
+
+    const cards = await pickUnchargedSite("U1");
+    expect(cards.map((c) => c.texts[0])).toEqual(["北廠 A-01", "北廠 B-01"]);
+    expect(cards[1].texts).toContain("維修中");
+    expect(cards[0].buttons).toEqual([expect.objectContaining({ label: "未充電", displayText: "未充電 北廠 A-01" })]);
+  });
+
+  it("確認卡列出車、使用日和會被記違規的使用者；按確認後回覆已記錄，並推播當事人本月第幾次", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const ming = await activeUser("U2", "王小明");
+    await worker("U1", "陳工務");
+    await reserveFor(ming.id, a01.id, "2026-12-12");
+    client.sent.length = 0;
+
+    const card = await pickUnchargedLift("U1", "A-01");
+    expect(card.texts).toEqual(expect.arrayContaining(["確認未充電回報", "自走車", "北廠 A-01（一號車）", "使用日", "12/12（六）", "使用者", "王小明"]));
+    expect(card.buttons.map((b) => b.label)).toEqual(["確認", "不回報了"]);
+
+    await send(postback("U1", confirmButton(card)));
+
+    expect(lastReplyText()).toBe("已記錄。\n12/12（六）使用的 北廠 A-01 未充電，已記給 王小明。");
+    const pushes = client.sent.filter((s) => s.kind === "push");
+    expect(pushes).toEqual([
+      expect.objectContaining({ to: "U2", messages: [expect.objectContaining({ type: "flex", altText: "12/12 使用的 北廠 A-01 未充電，本月第 1 次" })] }),
+    ]);
+    expect(await store.unchargedViolations.list()).toEqual([expect.objectContaining({ liftId: a01.id, usageDate: "2026-12-12", userId: ming.id })]);
+  });
+
+  it("選車列表上，最近使用日已經有人回報的車標成「已回報」", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    await createLift("B-01", "二號車");
+    const ming = await activeUser("U2", "王小明");
+    await worker("U1", "陳工務");
+    await reserveFor(ming.id, a01.id, "2026-12-12");
+    await send(postback("U1", confirmButton(await pickUnchargedLift("U1", "A-01"))));
+
+    const cards = await pickUnchargedSite("U1");
+
+    expect(cards[0].texts).toContain("已回報");
+    expect(cards[1].texts).not.toContain("已回報");
+  });
+
+  it("最近 14 天沒有人預約這台車：回覆無法記違規", async () => {
+    await createLift("A-01", "一號車");
+    await worker("U1", "陳工務");
+
+    await pickUnchargedLift("U1", "A-01");
+
+    expect(lastReplyText()).toBe("最近 14 天沒有使用紀錄，無法記違規");
+  });
+
+  it("按「不回報了」：不記違規", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const ming = await activeUser("U2", "王小明");
+    await worker("U1", "陳工務");
+    await reserveFor(ming.id, a01.id, "2026-12-12");
+    await pickUnchargedLift("U1", "A-01");
+
+    await send(postback("U1", "action=uncharged-cancel"));
+
+    expect(lastReplyText()).toBe("好的，不回報了。");
+    expect(await store.unchargedViolations.list()).toEqual([]);
+  });
+
+  it("確認卡出現後被別人先回報：按確認回覆已有人回報；預約被取消：回覆資料已變動，請重新回報", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const b01 = await createLift("B-01", "二號車");
+    const ming = await activeUser("U2", "王小明");
+    await worker("U1", "陳工務");
+    await worker("U3", "張工務");
+    await reserveFor(ming.id, a01.id, "2026-12-12");
+    const r = await reserveFor(ming.id, b01.id, "2026-12-12");
+
+    const first = await pickUnchargedLift("U1", "A-01");
+    await send(postback("U3", confirmButton(await pickUnchargedLift("U3", "A-01"))));
+    await send(postback("U1", confirmButton(first)));
+    expect(lastReplyText()).toBe("已有人回報");
+
+    const second = await pickUnchargedLift("U1", "B-01");
+    await rules.commands.adminCancelReservation(admin, r.id);
+    await send(postback("U1", confirmButton(second)));
+    expect(lastReplyText()).toBe("資料已變動，請重新回報");
+
+    expect((await store.unchargedViolations.list()).map((v) => v.liftId)).toEqual([a01.id]);
+  });
+
+  it("工種不是工務的一般使用者用舊按鈕或直接送出未充電回報：拒絕，不記違規", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const ming = await activeUser("U2", "王小明");
+    await activeUser("U3", "李小華");
+    await reserveFor(ming.id, a01.id, "2026-12-12");
+
+    await send(postback("U3", "action=uncharged"));
+    expect(lastReplyText()).toBe("只有工種是工務的人或管理者可以做未充電回報");
+    await send(postback("U3", `action=uncharged-lift&lift=${a01.id}`));
+    expect(lastReplyText()).toBe("只有工種是工務的人或管理者可以做未充電回報");
+    await send(postback("U3", `action=uncharged-confirm&lift=${a01.id}&date=2026-12-12&user=${ming.id}`));
+    expect(lastReplyText()).toBe("只有工種是工務的人或管理者可以做未充電回報");
+
+    expect(await store.unchargedViolations.list()).toEqual([]);
+  });
+
+  it("當事人已停用：違規照樣成立，但不推播給他", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const ming = await activeUser("U2", "王小明");
+    await worker("U1", "陳工務");
+    await reserveFor(ming.id, a01.id, "2026-12-12");
+    await rules.commands.disableUser(admin, ming.id);
+    client.sent.length = 0;
+
+    await send(postback("U1", confirmButton(await pickUnchargedLift("U1", "A-01"))));
+
+    expect(lastReplyText()).toContain("已記錄");
+    expect(client.sent.filter((s) => s.kind === "push")).toEqual([]);
+    expect(await store.unchargedViolations.list()).toHaveLength(1);
+  });
+});
+
 describe("車號與出廠序號", () => {
   /** 選車卡片上某台車的「預約」按鈕 */
   function bookButton(label: string): { data: string } {

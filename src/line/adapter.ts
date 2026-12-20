@@ -2,6 +2,7 @@ import { addDaysToDate, formatMonthDay, formatRangeLabel, taipeiDate } from "@/l
 import { datesOf, overlapOf } from "@/reservation/reservation-days";
 import {
   CANCEL_DEADLINE_MESSAGE,
+  canReportUncharged,
   cannotEndEarly,
   checkUserReservableDate,
   checkUserReservableRange,
@@ -71,6 +72,16 @@ const TRADE_ACTION = "trade";
 const REPAIR_SITE_ACTION = "repair-site";
 const REPAIR_LIFT_ACTION = "repair-lift";
 const REPAIR_CANCEL_ACTION = "repair-cancel";
+/**
+ * 「報修」底下的兩個選項（只給可以做未充電回報的人）：故障報修、未充電回報。
+ * 未充電回報：選廠區、選車、確認卡上的確認（data 帶車、使用日和使用者，按確認時規則模組再算一次）、不回報了
+ */
+const REPAIR_FAULT_ACTION = "repair-fault";
+const UNCHARGED_ACTION = "uncharged";
+const UNCHARGED_SITE_ACTION = "uncharged-site";
+const UNCHARGED_LIFT_ACTION = "uncharged-lift";
+const UNCHARGED_CONFIRM_ACTION = "uncharged-confirm";
+const UNCHARGED_CANCEL_ACTION = "uncharged-cancel";
 
 function tradeActions(): PostbackAction[] {
   return TRADES.map((trade) => ({
@@ -251,6 +262,55 @@ const REPAIR_CANCEL: PostbackAction = {
   displayText: "不報修了",
 };
 
+const REPAIR_FAULT: PostbackAction = {
+  type: "postback",
+  label: "故障報修",
+  data: new URLSearchParams({ action: REPAIR_FAULT_ACTION }).toString(),
+  displayText: "故障報修",
+};
+
+const UNCHARGED: PostbackAction = {
+  type: "postback",
+  label: "未充電回報",
+  data: new URLSearchParams({ action: UNCHARGED_ACTION }).toString(),
+  displayText: "未充電回報",
+};
+
+function unchargedSiteAction(site: Site, label: string): PostbackAction {
+  return {
+    type: "postback",
+    label,
+    data: new URLSearchParams({ action: UNCHARGED_SITE_ACTION, site: String(site.id) }).toString(),
+    displayText: `未充電回報：${site.name}`,
+  };
+}
+
+/** 未充電回報選車列表上的「未充電」；label 同樣用列表的短稱呼 */
+export function unchargedLiftAction(liftId: number, label: string): PostbackAction {
+  return {
+    type: "postback",
+    label: "未充電",
+    data: new URLSearchParams({ action: UNCHARGED_LIFT_ACTION, lift: String(liftId) }).toString(),
+    displayText: `未充電 ${label}`,
+  };
+}
+
+function unchargedConfirmAction(liftId: number, usageDate: string, userId: number): PostbackAction {
+  return {
+    type: "postback",
+    label: "確認",
+    data: new URLSearchParams({ action: UNCHARGED_CONFIRM_ACTION, lift: String(liftId), date: usageDate, user: String(userId) }).toString(),
+    displayText: "確認",
+  };
+}
+
+const UNCHARGED_CANCEL: PostbackAction = {
+  type: "postback",
+  label: "不回報了",
+  data: new URLSearchParams({ action: UNCHARGED_CANCEL_ACTION }).toString(),
+  displayText: "不回報了",
+};
+
 /** 依廠區分組；保留車況的順序（依廠區名稱、再依編號） */
 /** 報修選車只列有車號的車（進場檢查中的車還沒有車號，聊天室裡沒辦法稱呼） */
 function repairable(days: LiftDay[]): LiftDay[] {
@@ -277,6 +337,8 @@ function notificationMessages(notification: Notification, platformUrl: string | 
       return [replies.cancelledByManager(notification.range, notification.lift)];
     case "reservation.reassigned":
       return [replies.reassigned(notification.range, notification.from, notification.to)];
+    case "uncharged.recorded":
+      return [replies.unchargedRecordedNotice(notification.usageDate, notification.lift, notification.monthCount)];
   }
 }
 
@@ -392,6 +454,67 @@ export function createLineAdapter({
     // 按下「預約」之後，這則文字訊息就是備註
     if (noteDrafts.get(lineUserId, now())) return onReservationNote(user, lineUserId, text);
     return [replies.useMenu()];
+  }
+
+  /** 圖文選單的「報修」：可以做未充電回報的人先選故障報修或未充電回報，其他人直接進故障報修 */
+  async function onRepairMenu(user: User): Promise<LineMessage[]> {
+    return canReportUncharged(user) ? [replies.chooseRepairKind(REPAIR_FAULT, UNCHARGED)] : onRepair();
+  }
+
+  /** 未充電回報：先選廠區（只列出有可以回報的車：有車號、沒有除役的廠區）。不能回報的人回覆原因 */
+  async function onUncharged(user: User): Promise<LineMessage[]> {
+    if (!canReportUncharged(user)) return [replies.unchargedFailed("只有工種是工務的人或管理者可以做未充電回報")];
+    const groups = groupBySite(repairable(await rules.queries.dayStatus(taipeiDate(now()))));
+    if (groups.length === 0) return [replies.noLiftsToReportUncharged()];
+    return [replies.unchargedPickSite(groups.map(({ site, days }) => ({ site, lifts: days.length })), unchargedSiteAction)];
+  }
+
+  /** 選好廠區：列出這個廠區可以回報的車（維修中的也列），各附「未充電」按鈕；最近使用日已經有人回報的標成「已回報」 */
+  async function onUnchargedSite(user: User, params: URLSearchParams): Promise<LineMessage[]> {
+    if (!canReportUncharged(user)) return [replies.unchargedFailed("只有工種是工務的人或管理者可以做未充電回報")];
+    const siteId = idParam(params, "site");
+    const [days, reported] = await Promise.all([
+      siteId === null ? Promise.resolve([]) : rules.queries.dayStatus(taipeiDate(now()), { siteId }).then(repairable),
+      rules.queries.reportedUnchargedLiftIds(now()),
+    ]);
+    if (days.length === 0) return [replies.noLiftsToReportUnchargedAtSite()];
+    return [
+      replies.unchargedPickLift(days, new Set(reported), (day) => unchargedLiftAction(day.lift.id, listLiftLabel(day.site.name, day.lift.code))),
+    ];
+  }
+
+  /** 選好車：確認卡列出車、使用日和會被記違規的使用者；不能回報（沒有使用紀錄、已有人回報等）時回覆原因 */
+  async function onUnchargedLift(user: User, params: URLSearchParams): Promise<LineMessage[]> {
+    const liftId = idParam(params, "lift");
+    if (liftId === null) return [replies.unchargedFailed("找不到這台自走車，或它已經除役")];
+    const preview = await rules.queries.previewUncharged(asUser(user), liftId);
+    if (!preview.ok) return [replies.unchargedFailed(preview.error.message)];
+    const target = preview.value;
+    return [replies.confirmUncharged(target, unchargedConfirmAction(target.lift.id, target.usageDate, target.user.id), UNCHARGED_CANCEL)];
+  }
+
+  /** 確認卡上按「確認」：成立違規、回覆「已記錄」並推播給當事人；資料變動或已有人回報時回覆原因 */
+  async function onUnchargedConfirm(user: User, params: URLSearchParams): Promise<LineMessage[]> {
+    const liftId = idParam(params, "lift");
+    const userId = idParam(params, "user");
+    const usageDate = params.get("date") ?? "";
+    if (liftId === null || userId === null) return [replies.unchargedFailed("資料已變動，請重新回報")];
+    const result = await rules.commands.reportUncharged(asUser(user), { liftId, usageDate, userId });
+    if (!result.ok) return [replies.unchargedFailed(result.error.message)];
+    await deliverNotifications(result.notifications);
+    const [lift, site, violator] = await Promise.all([
+      rules.queries.findLift(result.value.violation.liftId),
+      rules.queries.findSite(result.value.violation.siteId),
+      rules.queries.findUser(result.value.violation.userId),
+    ]);
+    return [
+      replies.unchargedRecorded({
+        lift: { code: result.value.violation.liftCode, name: lift?.name ?? "" },
+        site: { name: site?.name ?? "" },
+        usageDate: result.value.violation.usageDate,
+        user: { name: violator?.name ?? "" },
+      }),
+    ];
   }
 
   /** 「報修」：先選廠區（只列出有未除役自走車的廠區） */
@@ -771,7 +894,19 @@ export function createLineAdapter({
       case END_KEEP_ACTION:
         return [replies.endKept()];
       case MENU_ACTIONS.repair:
+        return onRepairMenu(user);
+      case REPAIR_FAULT_ACTION:
         return onRepair();
+      case UNCHARGED_ACTION:
+        return onUncharged(user);
+      case UNCHARGED_SITE_ACTION:
+        return onUnchargedSite(user, params);
+      case UNCHARGED_LIFT_ACTION:
+        return onUnchargedLift(user, params);
+      case UNCHARGED_CONFIRM_ACTION:
+        return onUnchargedConfirm(user, params);
+      case UNCHARGED_CANCEL_ACTION:
+        return [replies.unchargedCancelled()];
       case REPAIR_SITE_ACTION:
         return onRepairSite(params);
       case REPAIR_LIFT_ACTION:
@@ -799,6 +934,24 @@ export function createLineAdapter({
       default:
         return [];
     }
+  }
+
+  /** 把預約規則模組產生的通知推播給收件的使用者。推播失敗只記錄，不丟出錯誤。 */
+  async function deliverNotifications(notifications: Notification[]): Promise<{ delivered: number; failed: number }> {
+    let delivered = 0;
+    let failed = 0;
+    for (const notification of notifications) {
+      try {
+        const user = await rules.queries.findUser(notification.userId);
+        if (!user) throw new Error(`找不到使用者 ${notification.userId}`);
+        await client.push(user.lineUserId, notificationMessages(notification, platformUrl));
+        delivered++;
+      } catch (err) {
+        failed++;
+        console.error("[line] 推播失敗", notification, err);
+      }
+    }
+    return { delivered, failed };
   }
 
   async function handleEvent(event: WebhookEvent): Promise<void> {
@@ -834,22 +987,7 @@ export function createLineAdapter({
     handleEvent,
 
     /** 把預約規則模組產生的通知推播給收件的使用者。推播失敗只記錄，不丟出錯誤。 */
-    async deliverNotifications(notifications: Notification[]): Promise<{ delivered: number; failed: number }> {
-      let delivered = 0;
-      let failed = 0;
-      for (const notification of notifications) {
-        try {
-          const user = await rules.queries.findUser(notification.userId);
-          if (!user) throw new Error(`找不到使用者 ${notification.userId}`);
-          await client.push(user.lineUserId, notificationMessages(notification, platformUrl));
-          delivered++;
-        } catch (err) {
-          failed++;
-          console.error("[line] 推播失敗", notification, err);
-        }
-      }
-      return { delivered, failed };
-    },
+    deliverNotifications,
   };
 }
 

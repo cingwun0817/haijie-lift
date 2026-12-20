@@ -827,6 +827,85 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
       });
     });
 
+    describe("未充電違規", () => {
+      let siteId: number, liftId: number, userId: number, reporterId: number;
+      const at = new Date("2026-12-20T01:00:00.000Z");
+      const v = (patch: Partial<{ liftId: number; usageDate: string; userId: number }> = {}) => ({
+        liftId,
+        siteId,
+        liftCode: "A-01",
+        usageDate: "2026-12-19",
+        userId,
+        reporterId,
+        reportedAt: at,
+        ...patch,
+      });
+
+      beforeEach(async () => {
+        siteId = (await store.sites.insert({ name: "北廠", status: "active" })).id;
+        liftId = (await store.lifts.insert({ siteId, serialNumber: sn(), code: "A-01", name: "一號車", note: "", status: "available" })).id;
+        userId = (await store.users.insert({ lineUserId: "U1", name: "王小明", status: "active", role: "user", note: "", createdAt: at })).id;
+        reporterId = (await store.users.insert({ lineUserId: "U2", name: "陳工務", status: "active", role: "user", note: "", createdAt: at })).id;
+      });
+
+      it("新增的違規未撤銷，記下車、回報當時的廠區和車號、使用日、使用者、回報人和回報時間，可以用 id 找到", async () => {
+        const violation = await store.unchargedViolations.insert(v());
+
+        const expected = { id: violation.id, ...v(), revokedAt: null, revokedBy: null, revokeReason: null };
+        expect(violation).toEqual(expected);
+        expect(await store.unchargedViolations.findById(violation.id)).toEqual(expected);
+        expect(await store.unchargedViolations.findById(violation.id + 1000)).toBeNull();
+      });
+
+      it("同一台車、同一個使用日已有未撤銷的違規時丟出唯一性錯誤，什麼都沒有寫入；別的日子或別台車不影響", async () => {
+        const first = await store.unchargedViolations.insert(v());
+        const other = (await store.lifts.insert({ siteId, serialNumber: sn(), code: "A-02", name: "二號車", note: "", status: "available" })).id;
+
+        await expect(store.unchargedViolations.insert(v({ userId: reporterId }))).rejects.toEqual(new UniqueViolationError("liftUsageDate"));
+        const nextDay = await store.unchargedViolations.insert(v({ usageDate: "2026-12-20" }));
+        const otherLift = await store.unchargedViolations.insert(v({ liftId: other }));
+
+        expect((await store.unchargedViolations.list()).map((x) => x.id)).toEqual([first.id, otherLift.id, nextDay.id]);
+      });
+
+      it("兩個交易同時新增同一台車、同一個使用日：只有一筆成立", async () => {
+        const results = await Promise.allSettled([
+          store.transaction((tx) => tx.unchargedViolations.insert(v())),
+          store.transaction((tx) => tx.unchargedViolations.insert(v({ userId: reporterId }))),
+        ]);
+
+        expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+        expect(results.find((r) => r.status === "rejected")).toEqual({ status: "rejected", reason: new UniqueViolationError("liftUsageDate") });
+        expect(await store.unchargedViolations.list()).toHaveLength(1);
+      });
+
+      it("列表依使用日、再依 id 排序；可以依車、使用者、使用日範圍和是否撤銷篩選", async () => {
+        const other = (await store.lifts.insert({ siteId, serialNumber: sn(), code: "A-02", name: "二號車", note: "", status: "available" })).id;
+        const d18 = await store.unchargedViolations.insert(v({ usageDate: "2026-12-18" }));
+        const d19b = await store.unchargedViolations.insert(v({ liftId: other, userId: reporterId }));
+        const d19 = await store.unchargedViolations.insert(v());
+        const nov = await store.unchargedViolations.insert(v({ usageDate: "2026-11-30" }));
+
+        expect((await store.unchargedViolations.list()).map((x) => x.id)).toEqual([nov.id, d18.id, d19b.id, d19.id]);
+        expect((await store.unchargedViolations.list({ liftId })).map((x) => x.id)).toEqual([nov.id, d18.id, d19.id]);
+        expect((await store.unchargedViolations.list({ userId: reporterId })).map((x) => x.id)).toEqual([d19b.id]);
+        expect((await store.unchargedViolations.list({ from: "2026-12-01", to: "2026-12-18" })).map((x) => x.id)).toEqual([d18.id]);
+        expect((await store.unchargedViolations.list({ revoked: false, from: "2026-12-19" })).map((x) => x.id)).toEqual([d19b.id, d19.id]);
+        expect(await store.unchargedViolations.list({ revoked: true })).toEqual([]);
+      });
+
+      it("交易丟出錯誤時，新增的違規撤回", async () => {
+        await expect(
+          store.transaction(async (tx) => {
+            await tx.unchargedViolations.insert(v());
+            throw new Error("boom");
+          }),
+        ).rejects.toThrow("boom");
+
+        expect(await store.unchargedViolations.list()).toEqual([]);
+      });
+    });
+
     describe("操作紀錄", () => {
       it("寫入的內容原樣讀回，依時間由新到舊排列", async () => {
         const older = await store.auditLog.append({

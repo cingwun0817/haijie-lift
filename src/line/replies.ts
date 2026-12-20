@@ -1,4 +1,4 @@
-import { formatDateLabel, formatDatesLabel, formatRangeLabel } from "@/lib/taipei-time";
+import { formatDateLabel, formatDatesLabel, formatMonthDay, formatRangeLabel } from "@/lib/taipei-time";
 import { dayCount } from "@/reservation/reservation-days";
 import {
   LIFT_STATUS_LABEL,
@@ -61,6 +61,12 @@ function reservationPeriod(r: Pick<Reservation, "startDate" | "endDate" | "activ
   return formatPeriodLabel(r.activeRange ?? { from: r.startDate, to: r.endDate });
 }
 
+
+/** 未充電回報的選車列表上，最近使用日已經有人回報的車的標示 */
+const UNCHARGED_REPORTED_LABEL = "已回報";
+
+/** 未充電回報確認卡上的內容 */
+type UnchargedCard = { lift: Pick<Lift, "code" | "name">; site: Pick<Site, "name">; usageDate: string; user: Pick<User, "name"> };
 
 /** 有待處理報修的車，車況卡片上的標示；仍然可以預約 */
 const REPAIR_REPORTED_LABEL = "已有人報修";
@@ -594,6 +600,96 @@ export const replies = {
     ),
   repairFailed: (reason: string) => text(`報修失敗：${reason}`),
   repairCancelled: () => text("已取消報修。"),
+
+  /** 可以做未充電回報的人按下「報修」：先選故障報修或未充電回報 */
+  chooseRepairKind: (fault: PostbackAction, uncharged: PostbackAction) => textWithQuickReply("要回報什麼？", [fault, uncharged]),
+
+  /** 未充電回報的第一步：快速回覆選廠區；每個有可以回報的車（有車號、沒有除役）的廠區一個按鈕 */
+  unchargedPickSite: (sites: { site: Site; lifts: number }[], action: (site: Site, label: string) => PostbackAction): LineMessage =>
+    choose(
+      "未充電回報：沒充電的自走車在哪個廠區？",
+      "未充電回報：請選擇廠區",
+      sites,
+      ({ site, lifts }, max) => labelWithSuffix(site.name, `（${lifts} 台）`, max),
+      ({ site }, label) => action(site, label),
+    ),
+  noLiftsToReportUncharged: () => text("目前沒有自走車可以做未充電回報。"),
+  noLiftsToReportUnchargedAtSite: () => text("這個廠區目前沒有自走車，請重新點「報修」選擇其他廠區。"),
+
+  /** 未充電回報的第二步：一張泡泡列出這個廠區可以回報的車，各附「未充電」按鈕；維修中和已回報的標示出來 */
+  unchargedPickLift(days: LiftDay[], reported: ReadonlySet<number>, action: (day: LiftDay) => PostbackAction): FlexMessage {
+    const site = days[0]?.site.name ?? "";
+    const rows = days.map((day) => {
+      const maintenance = day.lift.status === "maintenance";
+      const done = reported.has(day.lift.id);
+      return listRow({
+        title: listLiftLabel(day.site.name, day.lift.code),
+        subtitle: truncate(day.lift.name, LIST_TEXT_MAX.name),
+        status: maintenance
+          ? done
+            ? { label: `${LIFT_STATUS_LABEL.maintenance}・${UNCHARGED_REPORTED_LABEL}`, color: COLOR.danger, wrap: true }
+            : { label: LIFT_STATUS_LABEL.maintenance, color: COLOR.danger }
+          : done
+            ? { label: UNCHARGED_REPORTED_LABEL, color: COLOR.warn }
+            : undefined,
+        action: action(day),
+        actionColor: COLOR.warn,
+      });
+    });
+    return flex(
+      `未充電回報：請選擇${site}的自走車`,
+      listBubble(
+        [
+          { type: "text", text: "未充電回報", size: "sm", weight: "bold", color: COLOR.warn },
+          { type: "text", text: `${site} 哪一台沒充電？`, size: "lg", weight: "bold", color: COLOR.text, wrap: true },
+        ],
+        rows,
+      ),
+    );
+  },
+
+  /** 未充電回報的確認卡：車、使用日、會被記違規的使用者；只能確認或不回報了，不能改日期或使用者 */
+  confirmUncharged: (target: UnchargedCard, confirm: PostbackAction, cancel: PostbackAction): FlexMessage =>
+    flex(
+      `確認未充電回報：${formatMonthDay(target.usageDate)} 使用的 ${liftLabel(target.site.name, target.lift.code)}（${target.user.name}）`,
+      card({
+        title: "確認未充電回報",
+        subtitle: "確認後會記一筆未充電違規給這位使用者",
+        color: COLOR.warn,
+        body: [
+          field("自走車", fullLiftLabel(target.site.name, target.lift.code, target.lift.name)),
+          field("使用日", formatDateLabel(target.usageDate)),
+          field("使用者", target.user.name),
+          { type: "separator", margin: "md" },
+          { type: "text", text: "人或日期不對時，請按「不回報了」，再請管理者處理。", size: "xs", color: COLOR.muted, wrap: true },
+        ],
+        buttons: [button(confirm, { style: "primary", color: COLOR.warn, flex: 1 }), button(cancel, { style: "secondary", flex: 1 })],
+      }),
+    ),
+  /** 未充電違規成立後回覆回報的人 */
+  unchargedRecorded: (target: UnchargedCard) =>
+    text(`已記錄。\n${formatDateLabel(target.usageDate)}使用的 ${liftLabel(target.site.name, target.lift.code)} 未充電，已記給 ${target.user.name}。`),
+  /** 不能回報或沒有成立，例如「已有人回報」「資料已變動，請重新回報」 */
+  unchargedFailed: (reason: string) => text(reason),
+  unchargedCancelled: () => text("好的，不回報了。"),
+
+  /** 推播：當事人用過的車被回報未充電，記了一筆違規；monthCount 是使用日所在月份的違規次數 */
+  unchargedRecordedNotice: (usageDate: string, lift: NotifiedLift, monthCount: number): FlexMessage =>
+    flex(
+      `${formatMonthDay(usageDate)} 使用的 ${liftLabel(lift.siteName, lift.code)} 未充電，本月第 ${monthCount} 次`,
+      card({
+        title: "未充電違規",
+        subtitle: `${formatMonthDay(usageDate)} 使用的 ${liftLabel(lift.siteName, lift.code)} 未充電`,
+        color: COLOR.danger,
+        body: [
+          field("使用日", formatDateLabel(usageDate)),
+          field("自走車", fullLiftLabel(lift.siteName, lift.code, lift.name)),
+          field("本月次數", `第 ${monthCount} 次`, COLOR.danger),
+          { type: "separator", margin: "md" },
+          { type: "text", text: "用完請記得充電。如有疑問請聯絡管理者。", size: "xs", color: COLOR.muted, wrap: true },
+        ],
+      }),
+    ),
 
   /** 啟用推播；有平台網址時附「開啟平台」按鈕，讓他用 LINE 登入平台看車況和自己的預約 */
   activated: (platformUrl: string | null): FlexMessage => {
