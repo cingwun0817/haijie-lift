@@ -8,7 +8,7 @@ import { UserHome } from "./user-home";
 export const dynamic = "force-dynamic";
 
 /**
- * 平台首頁：管理者以上進管理頁面；角色為使用者的人看唯讀頁面（某天車況、我的預約）。
+ * 平台首頁：管理者以上進管理頁面；角色為使用者的人看唯讀頁面（某天車況、我的預約、本月未充電違規）。
  * 唯讀頁面只帶出 loadUserPlatform 整理過的欄位，看不到過去的紀錄、操作紀錄、報修清單和人員資料。
  */
 export default async function Home({ searchParams }: { searchParams: Promise<{ date?: string; site?: string }> }) {

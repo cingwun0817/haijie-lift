@@ -1,11 +1,11 @@
 "use client";
 
-import { CalendarOutlined, EnvironmentOutlined, LogoutOutlined, ToolOutlined, UnorderedListOutlined } from "@ant-design/icons";
+import { CalendarOutlined, EnvironmentOutlined, LogoutOutlined, ThunderboltOutlined, ToolOutlined, UnorderedListOutlined } from "@ant-design/icons";
 import { Button, Card, DatePicker, Empty, Flex, Select, Tag, Typography } from "antd";
 import dayjs from "dayjs";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTransition, type ReactNode } from "react";
-import { formatDateLabel, formatRangeLabel } from "@/lib/taipei-time";
+import { formatDateLabel, formatRangeLabel, formatTaipeiDateTime } from "@/lib/taipei-time";
 import type { UserLiftDay, UserPlatformView } from "@/platform/user-view";
 import { LIFT_PENDING_CHECK_LABEL, liftLabel } from "@/reservation/types";
 import { BrandMark } from "./brand-mark";
@@ -178,8 +178,45 @@ function MyReservations({ view }: { view: UserPlatformView }) {
   );
 }
 
+/** 自己本月的未充電違規（依使用日）和次數；沒有違規時顯示本月沒有違規 */
+function MyUncharged({ view }: { view: UserPlatformView }) {
+  const { month, count, violations } = view.uncharged;
+  const [y, m] = month.split("-");
+  return (
+    <Card
+      variant="borderless"
+      title={
+        <Flex align="center" gap={8}>
+          <ThunderboltOutlined style={{ color: "#ea580c" }} />
+          <span>本月未充電違規</span>
+        </Flex>
+      }
+      extra={
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {Number(y)} 年 {Number(m)} 月共 {count} 次
+        </Typography.Text>
+      }
+    >
+      {violations.length === 0 ? (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="本月沒有未充電違規" />
+      ) : (
+        <div>
+          {violations.map((v, i) => (
+            <Row key={v.id} first={i === 0}>
+              <Typography.Text strong>使用日 {formatDateLabel(v.usageDate)}</Typography.Text>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {liftLabel(v.siteName, v.liftCode)} · 回報時間 {formatTaipeiDateTime(v.reportedAt)}
+              </Typography.Text>
+            </Row>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 /**
- * 角色為使用者的人登入平台後看到的唯讀頁面：某天車況和我的預約（今天以後）。
+ * 角色為使用者的人登入平台後看到的唯讀頁面：我的預約（今天以後）、本月未充電違規和某天車況。
  * 預約、取消、報修都在 LINE 聊天室進行。
  */
 export function UserHome({ name, roleLabel, view }: { name: string; roleLabel: string; view: UserPlatformView }) {
@@ -207,6 +244,7 @@ export function UserHome({ name, roleLabel, view }: { name: string; roleLabel: s
           這裡只能查看。預約、取消和報修請在 LINE 官方帳號的聊天室裡，點下方的選單操作。
         </Typography.Paragraph>
         <MyReservations view={view} />
+        <MyUncharged view={view} />
         <DayStatus view={view} />
       </Flex>
       <SiteFooter />

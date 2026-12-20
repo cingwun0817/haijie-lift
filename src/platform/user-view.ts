@@ -1,7 +1,7 @@
-// 使用者的唯讀平台（docs/spec.md 5.1）：某天車況與我的預約（今天以後）。
+// 使用者的唯讀平台（docs/spec.md 5.1）：某天車況、我的預約（今天以後）與自己本月的未充電違規。
 // 只把畫面需要的欄位帶出來：不含預約人的電話、工種、別人預約的備註，不含報修內容、操作紀錄或過去的預約。
 
-import { isDateString, taipeiDate } from "@/lib/taipei-time";
+import { isDateString, taipeiDate, taipeiMonth } from "@/lib/taipei-time";
 import type { Viewer } from "@/auth/platform";
 import { can } from "@/reservation/permissions";
 import { reservationWindow, type ReservationRules } from "@/reservation/rules";
@@ -44,6 +44,9 @@ export type UserReservation = {
   endableEarly: boolean;
 };
 
+/** 本月未充電違規的一筆：使用日、回報當時的廠區和車號、回報時間 */
+export type UserUnchargedViolation = { id: number; usageDate: string; siteName: string; liftCode: string; reportedAt: Date };
+
 export type UserPlatformView = {
   /** 可以查看的日期範圍：今天到 14 天後，和聊天室能預約的範圍相同 */
   window: DateRange;
@@ -54,6 +57,8 @@ export type UserPlatformView = {
   sites: { id: number; name: string }[];
   days: UserLiftDay[];
   mine: UserReservation[];
+  /** 自己本月（台灣時間的自然月，依使用日）未撤銷的未充電違規和次數；看不到別人的 */
+  uncharged: { month: string; count: number; violations: UserUnchargedViolation[] };
 };
 
 /**
@@ -79,11 +84,14 @@ export async function loadUserPlatform(
   // 不認得的廠區一律當作「全部」
   const site = sites.find((s) => String(s.id) === input.site) ?? null;
   const userId = viewer.operator.userId;
-  const [days, reservations, openRepairs] = await Promise.all([
+  const month = taipeiMonth(now);
+  const [days, reservations, openRepairs, uncharged] = await Promise.all([
     rules.queries.dayStatus(date, { siteId: site?.id }),
     // 系統管理員不是使用者，沒有自己的預約
     userId === null ? Promise.resolve([]) : rules.queries.myReservations(userId, now),
     rules.queries.openRepairCounts(),
+    // 系統管理員不是使用者，沒有自己的違規
+    userId === null ? Promise.resolve({ month, count: 0, violations: [] }) : rules.queries.userUnchargedMonth(userId, month),
   ]);
   return {
     window: reservationWindow(now),
@@ -113,5 +121,16 @@ export async function loadUserPlatform(
       cancellable,
       endableEarly,
     })),
+    uncharged: {
+      month,
+      count: uncharged.count,
+      violations: uncharged.violations.map((v) => ({
+        id: v.id,
+        usageDate: v.usageDate,
+        siteName: v.siteName,
+        liftCode: v.liftCode,
+        reportedAt: v.reportedAt,
+      })),
+    },
   };
 }

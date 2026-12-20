@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { resolvePlatformAccess, type Viewer } from "@/auth/platform";
 import { createMemoryStore } from "@/reservation/memory-store";
 import { createReservationRules, type ReservationRules } from "@/reservation/rules";
-import type { CommandContext, Lift, Site, User } from "@/reservation/types";
+import type { CommandContext, Lift, Site, Trade, User } from "@/reservation/types";
 import { loadUserPlatform, userViewDate } from "./user-view";
 import { testSerialNumber } from "@/reservation/test-serial";
 
@@ -30,8 +30,8 @@ async function lift(s: Site, code: string): Promise<Lift> {
   return result.value;
 }
 
-async function user(name: string): Promise<User> {
-  const result = await rules.commands.registerUser({ now: earlier }, { lineUserId: `U-${name}`, name, phone: "0912345678", trade: "partition" });
+async function user(name: string, trade: Trade = "partition"): Promise<User> {
+  const result = await rules.commands.registerUser({ now: earlier }, { lineUserId: `U-${name}`, name, phone: "0912345678", trade });
   if (!result.ok) throw new Error(result.error.message);
   const activated = await rules.commands.activateUser(admin, result.value.id);
   if (!activated.ok) throw new Error(activated.error.message);
@@ -45,6 +45,17 @@ async function reserve(u: User, l: Lift, date: string, at: Date = now, note?: st
   );
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
+}
+
+/** 管理者補登 u 在 date 使用 l，再由工務在 at 回報 l 未充電，記一筆違規給 u */
+async function uncharged(reporter: User, u: User, l: Lift, date: string, at: Date = now) {
+  const reserved = await rules.commands.adminReserve(admin, { userId: u.id, liftId: l.id, startDate: date, endDate: date });
+  if (!reserved.ok) throw new Error(reserved.error.message);
+  const ctx: CommandContext = { actor: { type: "user", userId: reporter.id }, channel: "chat", now: at };
+  const preview = await rules.queries.previewUncharged(ctx, l.id);
+  if (!preview.ok) throw new Error(preview.error.message);
+  const result = await rules.commands.reportUncharged(ctx, { liftId: l.id, usageDate: preview.value.usageDate, userId: preview.value.user.id });
+  if (!result.ok) throw new Error(result.error.message);
 }
 
 /** 用 LINE 登入平台的使用者，經過和平台相同的存取判斷 */
@@ -243,6 +254,42 @@ describe("使用者的唯讀平台", () => {
     const view = await loadUserPlatform(rules, access.viewer, {}, now);
 
     expect(view.mine).toEqual([]);
+  });
+
+  it("本月的未充電違規：只有自己的，依使用日、有車（回報當時的廠區和車號）和回報時間，還有次數", async () => {
+    const north = await site("北廠");
+    const a = await lift(north, "3");
+    const b = await lift(north, "5");
+    const ming = await user("王小明");
+    const hua = await user("李小華");
+    const worker = await user("陳工務", "public_works");
+    // 上個月的不算本月
+    await uncharged(worker, ming, b, "2026-11-30", new Date("2026-12-01T09:00:00+08:00"));
+    await uncharged(worker, ming, a, "2026-12-12");
+    await uncharged(worker, hua, b, "2026-12-12");
+
+    const view = await loadUserPlatform(rules, await viewerOf(ming), {}, now);
+    const other = await loadUserPlatform(rules, await viewerOf(hua), {}, now);
+
+    expect(view.uncharged).toEqual({
+      month: "2026-12",
+      count: 1,
+      violations: [{ id: expect.any(Number), usageDate: "2026-12-12", siteName: "北廠", liftCode: "3", reportedAt: now }],
+    });
+    expect(other.uncharged.violations.map((v) => v.liftCode)).toEqual(["5"]);
+  });
+
+  it("本月沒有未充電違規時次數是 0；系統管理員沒有自己的違規", async () => {
+    await site("北廠");
+    const ming = await user("王小明");
+    const access = await resolvePlatformAccess(rules, { kind: "system_admin", adminId: 1, username: "admin", expiresAt });
+    if (access.kind !== "ok") throw new Error("setup failed");
+
+    const view = await loadUserPlatform(rules, await viewerOf(ming), {}, now);
+    const adminView = await loadUserPlatform(rules, access.viewer, {}, now);
+
+    expect(view.uncharged).toEqual({ month: "2026-12", count: 0, violations: [] });
+    expect(adminView.uncharged).toEqual({ month: "2026-12", count: 0, violations: [] });
   });
 
   it("沒有平台權限的操作者（例如聊天室）讀不到", async () => {

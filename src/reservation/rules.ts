@@ -61,6 +61,7 @@ import {
   type UnchargedMonthReport,
   type UnchargedViolationView,
   type UnchargedViolation,
+  type UserUnchargedMonth,
   type User,
   type ReservationDayCount,
   type UserDisableOutcome,
@@ -2443,6 +2444,24 @@ export function createReservationRules(store: Store) {
       }));
       perUser.sort((a, b) => b.count - a.count || a.userName.localeCompare(b.userName, "zh-Hant") || a.userId - b.userId);
       return { month, violations: views, users: perUser };
+    },
+
+    /**
+     * 某位使用者某月（YYYY-MM）的未充電違規：只有本人的、未撤銷的，依使用日排序；count 是筆數。
+     * 違規算在使用日所在的月份。月份格式不對時丟出錯誤
+     */
+    async userUnchargedMonth(userId: number, month: string): Promise<UserUnchargedMonth> {
+      if (!isMonthString(month)) throw new Error(`月份格式不對：${month}`);
+      const [violations, sites] = await Promise.all([
+        store.unchargedViolations.list({ ...monthRangeOf(`${month}-01`), userId, revoked: false }),
+        store.sites.list(),
+      ]);
+      const sitesById = new Map(sites.map((s) => [s.id, s]));
+      return {
+        month,
+        count: violations.length,
+        violations: violations.map((v) => ({ ...v, siteName: sitesById.get(v.siteId)?.name ?? "" })),
+      };
     },
 
     /** 報修清單：可以依狀態、報修當時的廠區篩選；依報修時間由新到舊 */
