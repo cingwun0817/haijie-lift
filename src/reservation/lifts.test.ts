@@ -202,7 +202,7 @@ describe("出廠序號與車號", () => {
     expect(await rules.queries.listLifts()).toHaveLength(1);
   });
 
-  it("車號可以空著（待查核）；同一廠區兩台都沒有車號不衝突", async () => {
+  it("車號可以空著（進場檢查中）；同一廠區兩台都沒有車號不衝突", async () => {
     const a = await lift({ serialNumber: "SN-0001" });
     const b = await lift({ serialNumber: "SN-0002", code: "  " });
 
@@ -222,7 +222,7 @@ describe("出廠序號與車號", () => {
     });
   });
 
-  it("管理者可以給待查核的車車號，寫進操作紀錄；和同廠區的車號重複時擋下", async () => {
+  it("管理者可以給進場檢查中的車車號，寫進操作紀錄；和同廠區的車號重複時擋下", async () => {
     const pending = await lift({ serialNumber: "SN-0001" });
     await lift({ serialNumber: "SN-0002", code: "A-02" });
 

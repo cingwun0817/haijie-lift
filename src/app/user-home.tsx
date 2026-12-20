@@ -41,7 +41,7 @@ function useFilterNavigation() {
 }
 
 function StateTag({ day }: { day: UserLiftDay }) {
-  // 待查核（還沒有車號）的車不能被預約
+  // 進場檢查中（還沒有車號）的車不能被預約
   if (day.state === "pending_check") {
     return (
       <Tag variant="filled" style={{ marginInlineEnd: 0 }}>

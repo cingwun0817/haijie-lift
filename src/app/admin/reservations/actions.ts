@@ -18,7 +18,7 @@ export type ReservationActionResult =
   | { ok: false; error: RuleError };
 
 /** 補登、改派時可以選的自走車：那段日期整段可以預約的車 */
-/** 可以改派過去的車；待查核的車不會出現，所以都有車號，code 型別仍跟著自走車可為 null */
+/** 可以改派過去的車；進場檢查中的車不會出現，所以都有車號，code 型別仍跟著自走車可為 null */
 export type AvailableLiftOption = { id: number; code: string | null; serialNumber: string; name: string; siteId: number; siteName: string };
 
 /** 管理者指定的日子；沒有給或格式不對時是整段（交給規則模組檢查） */

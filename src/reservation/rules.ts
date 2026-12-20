@@ -83,7 +83,7 @@ function validateSerialNumber(raw: string): { ok: true; serialNumber: string } |
   return { ok: true, serialNumber };
 }
 
-/** 車號：去掉頭尾空白；空白表示還沒有車號（待查核），是 null。最長 LIFT_NUMBER_MAX_LENGTH 個字 */
+/** 車號：去掉頭尾空白；空白表示還沒有車號（進場檢查中），是 null。最長 LIFT_NUMBER_MAX_LENGTH 個字 */
 function validateLiftCode(raw: string | undefined): { ok: true; code: string | null } | { ok: false; error: RuleError } {
   const code = (raw ?? "").trim();
   if ([...code].length > LIFT_NUMBER_MAX_LENGTH) return fail(invalid(`車號最多 ${LIFT_NUMBER_MAX_LENGTH} 個字`));
@@ -165,9 +165,9 @@ function liftUnavailable(lift: Lift, site: Site | null): RuleError {
   return { code: "lift_unavailable", message: `自走車 ${labelOf(lift, site)} ${LIFT_STATUS_LABEL[lift.status]}，不能預約` };
 }
 
-/** 待查核（還沒有車號）的車不能被預約，也不能被改派過去 */
+/** 進場檢查中（還沒有車號）的車不能被預約，也不能被改派過去 */
 function liftPendingCheck(lift: Lift, site: Site | null): RuleError {
-  return { code: "lift_unavailable", message: `自走車 ${labelOf(lift, site)}（出廠序號 ${lift.serialNumber}）還沒有車號，查核完才能預約` };
+  return { code: "lift_unavailable", message: `自走車 ${labelOf(lift, site)}（出廠序號 ${lift.serialNumber}）還沒有車號，進場檢查完才能預約` };
 }
 
 /** 一筆預約記下的自走車（拆段留在原本的車上時沿用） */
@@ -404,7 +404,7 @@ export type CancelledDays = { reservation: ReservationView; days: DateRange };
 export type LiftStatusChange = { lift: Lift; cancelled: CancelledDays[] };
 
 /**
- * 換廠區：新的廠區，code 是新廠區的車號（沒有給或空白時是待查核）。
+ * 換廠區：新的廠區，code 是新廠區的車號（沒有給或空白時是進場檢查中）。
  * 這台車今天起還有預約時，要 confirmed 才會換（並取消今天起的日子），否則只回傳會受影響的預約。
  */
 export type MoveLiftInput = { siteId: number; code?: string; confirmed?: boolean };
@@ -541,7 +541,7 @@ export type ResolveRepairInput = { resolution: string };
 
 export type SiteInput = { name: string };
 
-/** 新增自走車：出廠序號必填；車號可以空著（待查核） */
+/** 新增自走車：出廠序號必填；車號可以空著（進場檢查中） */
 export type CreateLiftInput = { siteId: number; serialNumber: string; code?: string; name: string; note: string };
 /**
  * 管理者修改名稱、備註和車號；code 沒有給（undefined）時車號不變。
@@ -801,7 +801,7 @@ export function createReservationRules(store: Store) {
   const commands = {
     /**
      * 新增自走車到某個使用中的廠區：出廠序號必填，全系統不能重複（已除役的車也算）；
-     * 車號可以空著（待查核），有填時在同一廠區內不能重複；廠區未除役的車（含待查核）最多 SITE_LIFT_LIMIT 台
+     * 車號可以空著（進場檢查中），有填時在同一廠區內不能重複；廠區未除役的車（含進場檢查中）最多 SITE_LIFT_LIMIT 台
      */
     async createLift(ctx: CommandContext, raw: CreateLiftInput): Promise<CommandResult<Lift>> {
       const op = await authorize(ctx, "platform.manage");
@@ -852,8 +852,8 @@ export function createReservationRules(store: Store) {
     },
 
     /**
-     * 管理者幫自走車換廠區：新廠區要是使用中，未除役的車（含待查核）不能超過 SITE_LIFT_LIMIT 台。
-     * 舊車號清空；新廠區的車號可以同時填（同一廠區內不能重複），也可以先空著（待查核）。
+     * 管理者幫自走車換廠區：新廠區要是使用中，未除役的車（含進場檢查中）不能超過 SITE_LIFT_LIMIT 台。
+     * 舊車號清空；新廠區的車號可以同時填（同一廠區內不能重複），也可以先空著（進場檢查中）。
      * 這台車今天（台灣時間）起還有有效預約時，沒有 confirmed 就只回傳會受影響的預約，什麼都不改；
      * 確認後，做法比照設成維修中：換廠區，今天起的日子取消（過去的日子保留），每筆取消寫入操作紀錄，
      * 並對每位受影響的使用者產生一則通知（以原本的廠區和舊車號稱呼這台車）。
@@ -928,7 +928,7 @@ export function createReservationRules(store: Store) {
     },
 
     /**
-     * 管理者修改名稱、備註和車號（給待查核的車車號，或改成別的車號；同一廠區內不能重複）。
+     * 管理者修改名稱、備註和車號（給進場檢查中的車車號，或改成別的車號；同一廠區內不能重複）。
      * 已經有車號的車不能清空車號（換廠區時才會清空）；今天起還有有效預約的車不能改車號。
      * 之前的預約和操作紀錄仍然是當時的車號。
      */
@@ -2023,7 +2023,7 @@ export function createReservationRules(store: Store) {
           const r = held.get(`${lift.id}:${date}`);
           // 預約人的名字、電話和工種一律帶出使用者目前的資料，不存在預約上
           const reservation: ReservationView | null = r ? viewOf(r, byUserId.get(r.userId)) : null;
-          // 待查核（還沒有車號）的車不能預約；萬一還有預約（例如換廠區以前的），照樣顯示預約
+          // 進場檢查中（還沒有車號）的車不能預約；萬一還有預約（例如換廠區以前的），照樣顯示預約
           const state: LiftDayState =
             lift.status === "maintenance" ? "maintenance" : r ? "reserved" : lift.code === null ? "pending_check" : "available";
           return { lift, site, state, reservation };
@@ -2122,13 +2122,13 @@ export function createReservationRules(store: Store) {
       return "code" in checked ? checked : null;
     },
 
-    /** 某一天可以預約的自走車：沒有被預約，不在維修中或已除役，也不是待查核；可以只看某個廠區 */
+    /** 某一天可以預約的自走車：沒有被預約，不在維修中或已除役，也不是進場檢查中；可以只看某個廠區 */
     async availableLifts(date: string, filter: { siteId?: number } = {}): Promise<Lift[]> {
       return (await queries.dayStatus(date, filter)).filter((d) => d.state === "available").map((d) => d.lift);
     },
 
     /**
-     * 某段日期（含頭尾）整段都可以預約的車，給選車卡片用：排除範圍裡任何一天被預約的車、維修中、已除役和待查核的車；
+     * 某段日期（含頭尾）整段都可以預約的車，給選車卡片用：排除範圍裡任何一天被預約的車、維修中、已除役和進場檢查中的車；
      * 有待處理報修的車照樣列出，帶上待處理的件數。依廠區名稱、再依編號排序；可以只看某個廠區。
      * 日期格式不對或結束日早於開始日時是空陣列。
      */

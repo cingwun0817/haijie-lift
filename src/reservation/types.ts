@@ -73,15 +73,26 @@ export type Site = {
   status: SiteStatus;
 };
 
-/** 沒有車號的自走車（待查核）在畫面上代替車號顯示的文字 */
-export const LIFT_PENDING_CHECK_LABEL = "待查核";
+/** 沒有車號的自走車（進場檢查中）在畫面上代替車號顯示的文字，也是它的顯示狀態 */
+export const LIFT_PENDING_CHECK_LABEL = "進場檢查中";
 
-/** 車號；待查核（沒有車號）時顯示「待查核」 */
+/**
+ * 畫面上顯示的自走車狀態：儲存的狀態再加上「進場檢查中」（沒有車號、狀態是可預約）。
+ * 進場檢查中不另外儲存，由有沒有車號判斷；優先順序是已除役、維修中、進場檢查中、可預約
+ */
+export type LiftDisplayStatus = LiftStatus | "pending_check";
+
+export const LIFT_DISPLAY_STATUS_LABEL: Record<LiftDisplayStatus, string> = {
+  ...LIFT_STATUS_LABEL,
+  pending_check: LIFT_PENDING_CHECK_LABEL,
+};
+
+/** 車號；進場檢查中（沒有車號）時顯示「進場檢查中」 */
 export function liftCodeLabel(code: string | null): string {
   return code ?? LIFT_PENDING_CHECK_LABEL;
 }
 
-/** 畫面上一律以「廠區＋車號」稱呼一台自走車，例如「北廠 A-01」；沒有車號時是「北廠 待查核」 */
+/** 畫面上一律以「廠區＋車號」稱呼一台自走車，例如「北廠 A-01」；沒有車號時是「北廠 進場檢查中」 */
 export function liftLabel(siteName: string, code: string | null): string {
   const shown = liftCodeLabel(code);
   return siteName ? `${siteName} ${shown}` : shown;
@@ -98,8 +109,8 @@ export type Lift = {
   /** 出廠序號：出廠就有的編號，全系統唯一（已除役的車也算）；只有最高管理者能修正 */
   serialNumber: string;
   /**
-   * 車號：廠區查核完給的編號，在同一廠區內唯一，格式不寫死；換廠區時清空。
-   * 沒有車號（null）的車就是「待查核」：不能被預約，也不能被改派過去
+   * 車號：廠區進場檢查完給的編號，在同一廠區內唯一，格式不寫死；換廠區時清空。
+   * 沒有車號（null）的車就是「進場檢查中」：不能被預約，也不能被改派過去
    */
   code: string | null;
   /** 名稱或描述 */
@@ -299,7 +310,7 @@ export const RESERVATION_NOTE_MAX_LENGTH = 200;
 /** 查詢結果裡的預約，附上預約人目前的名字、電話和工種 */
 export type ReservationView = Reservation & { userName: string; userPhone: string | null; userTrade: Trade | null };
 
-/** 某台自走車在某一天的狀態：可預約、已被預約、維修中、待查核（還沒有車號，不能預約） */
+/** 某台自走車在某一天的狀態：可預約、已被預約、維修中、進場檢查中（還沒有車號，不能預約） */
 export type LiftDayState = "available" | "reserved" | "maintenance" | "pending_check";
 
 /**

@@ -100,7 +100,7 @@ describe("使用者的唯讀平台", () => {
     ]);
   });
 
-  it("待查核（還沒有車號）的車標示待查核，不會被當成可預約", async () => {
+  it("進場檢查中（還沒有車號）的車標示進場檢查中，不會被當成可預約", async () => {
     const north = await site("北廠");
     const a01 = await lift(north, "A-01");
     const created = await rules.commands.createLift(admin, { siteId: north.id, serialNumber: testSerialNumber(), name: "新車", note: "" });

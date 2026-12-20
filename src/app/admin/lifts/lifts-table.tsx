@@ -6,6 +6,7 @@ import {
   EditOutlined,
   EnvironmentOutlined,
   ExclamationCircleFilled,
+  InfoCircleOutlined,
   PlusOutlined,
   SearchOutlined,
   StopOutlined,
@@ -24,10 +25,12 @@ import {
   Form,
   Input,
   Modal,
+  Popover,
   Row,
   Select,
   Table,
   Tag,
+  Tooltip,
   Typography,
   type MenuProps,
   type TableColumnsType,
@@ -36,14 +39,17 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
-import { LIFT_STATUS_LABEL, liftLabel, type Lift, type LiftStatus, type Site } from "@/reservation/types";
+import { LIFT_DISPLAY_STATUS_LABEL, liftLabel, type Lift, type LiftDisplayStatus, type LiftStatus, type Site } from "@/reservation/types";
 import { CardList, ListCard, MoreMenu, ResponsiveList } from "../card-list/card-list";
 import cardStyles from "../card-list/card-list.module.css";
 import { LIST_PAGE_SIZE } from "../card-list/paging";
 import {
+  LIFT_DISPLAY_STATUS_HELP,
+  LIFT_DISPLAY_STATUS_ORDER,
   filterLifts,
   liftActions,
   liftCodeText,
+  liftDisplayStatus,
   liftMenuEntries,
   type LiftAction,
   type LiftFilter,
@@ -59,12 +65,34 @@ import {
   type LiftActionResult,
 } from "./actions";
 
-const STATUS: Record<LiftStatus, { label: string; color: string; dot: string }> = {
-  available: { label: LIFT_STATUS_LABEL.available, color: "success", dot: "#22c55e" },
-  maintenance: { label: LIFT_STATUS_LABEL.maintenance, color: "warning", dot: "#f59e0b" },
-  retired: { label: LIFT_STATUS_LABEL.retired, color: "default", dot: "#94a3b8" },
+/** 顯示狀態（含進場檢查中）的標籤顏色和統計卡片的圓點 */
+const STATUS: Record<LiftDisplayStatus, { label: string; color: string; dot: string }> = {
+  available: { label: LIFT_DISPLAY_STATUS_LABEL.available, color: "success", dot: "#22c55e" },
+  pending_check: { label: LIFT_DISPLAY_STATUS_LABEL.pending_check, color: "processing", dot: "#3b82f6" },
+  maintenance: { label: LIFT_DISPLAY_STATUS_LABEL.maintenance, color: "warning", dot: "#f59e0b" },
+  retired: { label: LIFT_DISPLAY_STATUS_LABEL.retired, color: "default", dot: "#94a3b8" },
 };
-const STATUS_ORDER: LiftStatus[] = ["available", "maintenance", "retired"];
+
+/** 四個顯示狀態的說明，每個狀態一行；桌機表頭的 ⓘ（滑過）和手機狀態篩選旁的 ⓘ（點一下）共用 */
+const STATUS_HELP = (
+  <div style={{ maxWidth: 320 }}>
+    {LIFT_DISPLAY_STATUS_HELP.map((h) => (
+      <div key={h.status}>
+        <strong>{h.label}</strong>：{h.text}
+      </div>
+    ))}
+  </div>
+);
+
+/** 一台車的狀態標籤，用顯示狀態（沒有車號的可預約車顯示進場檢查中） */
+function LiftStatusTag({ lift }: { lift: Pick<Lift, "status" | "code"> }) {
+  const s = STATUS[liftDisplayStatus(lift)];
+  return (
+    <Tag color={s.color} variant="filled">
+      {s.label}
+    </Tag>
+  );
+}
 
 type LiftFormValues = { siteId?: number; serialNumber: string; code: string; name: string; note?: string };
 
@@ -351,7 +379,7 @@ function LiftForm({
         extra={
           isEdit && editing.lift.code !== null
             ? "同一廠區內不能重複；換廠區時才會清空"
-            : "廠區查核完給的編號，可以先空著（待查核，不能被預約）；同一廠區內不能重複"
+            : "進場檢查完給的編號，可以先空著（進場檢查中，不能被預約）；同一廠區內不能重複"
         }
         rules={isEdit && editing.lift.code !== null ? [{ required: true, whitespace: true, message: "車號不能清空" }] : []}
       >
@@ -380,7 +408,7 @@ function LiftForm({
 type MoveValues = { siteId?: number; code?: string };
 
 /**
- * 換廠區：選新廠區，可以同時填新廠區的車號（也可以先空著，成為待查核）。
+ * 換廠區：選新廠區，可以同時填新廠區的車號（也可以先空著，成為進場檢查中）。
  * 這台車今天起還有預約時，先列出會被取消的預約讓管理者確認；確認後列出被取消的預約給管理者改派。
  */
 function MoveForm({
@@ -508,7 +536,7 @@ function MoveForm({
           <Form.Item name="siteId" label="換到哪個廠區" rules={[{ required: true, message: "請選擇廠區" }]}>
             <Select placeholder="選擇廠區" options={siteOptions(targets)} showSearch={{ optionFilterProp: "label" }} />
           </Form.Item>
-          <Form.Item name="code" label="新廠區的車號" extra="可以先空著，查核完再填；空著時是待查核，不能被預約">
+          <Form.Item name="code" label="新廠區的車號" extra="可以先空著，進場檢查完再填；空著時是進場檢查中，不能被預約">
             <Input maxLength={64} placeholder="例如 B-03" />
           </Form.Item>
         </>
@@ -543,7 +571,7 @@ function actionOfKey(key: string): LiftAction {
 }
 
 /**
- * 手機的自走車卡片：第一行廠區＋車號（待查核用警示色）和狀態標籤，第二行名稱或描述，第三行出廠序號，有備註才顯示（最多兩行）。
+ * 手機的自走車卡片：第一行廠區＋車號（進場檢查中用警示色）和狀態標籤，第二行名稱或描述，第三行出廠序號，有備註才顯示（最多兩行）。
  * 點卡片進入詳細頁；右上角的「⋯」打開操作選單，不會進入詳細頁。
  */
 function LiftCard({ lift, siteName, onAction }: { lift: Lift; siteName: string; onAction: (action: LiftAction) => void }) {
@@ -562,11 +590,7 @@ function LiftCard({ lift, siteName, onAction }: { lift: Lift; siteName: string; 
           </Typography.Text>
         </Link>
       }
-      tag={
-        <Tag color={STATUS[lift.status].color} variant="filled">
-          {STATUS[lift.status].label}
-        </Tag>
-      }
+      tag={<LiftStatusTag lift={lift} />}
       more={
         // 「⋯」疊在連結上面，點它只打開選單
         <MoreMenu
@@ -633,8 +657,8 @@ export function LiftsTable({
   const [openCount, setOpenCount] = useState(0);
 
   const counts = useMemo(() => {
-    const c: Record<LiftStatus, number> = { available: 0, maintenance: 0, retired: 0 };
-    for (const lift of lifts) c[lift.status]++;
+    const c: Record<LiftDisplayStatus, number> = { available: 0, pending_check: 0, maintenance: 0, retired: 0 };
+    for (const lift of lifts) c[liftDisplayStatus(lift)]++;
     return c;
   }, [lifts]);
 
@@ -699,17 +723,20 @@ export function LiftsTable({
     },
     { title: "名稱或描述", dataIndex: "name", width: 240, ellipsis: true },
     {
-      title: "狀態",
-      dataIndex: "status",
-      width: 120,
-      // 受控的狀態篩選：跟手機的狀態下拉選單改的是同一個值，篩選本身在 filterLifts 做
-      filters: STATUS_ORDER.map((s) => ({ text: STATUS[s].label, value: s })),
-      filteredValue: filter.statuses.length === 0 ? null : filter.statuses,
-      render: (status: LiftStatus) => (
-        <Tag color={STATUS[status].color} variant="filled">
-          {STATUS[status].label}
-        </Tag>
+      title: (
+        <Flex align="center" gap={4}>
+          狀態
+          <Tooltip title={STATUS_HELP}>
+            <InfoCircleOutlined aria-label="狀態說明" style={{ color: "#94a3b8" }} />
+          </Tooltip>
+        </Flex>
       ),
+      key: "status",
+      width: 140,
+      // 受控的顯示狀態篩選：跟手機的狀態下拉選單改的是同一個值，篩選本身在 filterLifts 做
+      filters: LIFT_DISPLAY_STATUS_ORDER.map((s) => ({ text: STATUS[s].label, value: s })),
+      filteredValue: filter.statuses.length === 0 ? null : filter.statuses,
+      render: (_, lift) => <LiftStatusTag lift={lift} />,
     },
     {
       title: "備註",
@@ -793,11 +820,12 @@ export function LiftsTable({
       )}
 
       <Row gutter={[16, 16]}>
-        <Col xs={12} md={6}>
+        {/* 全部加上四個顯示狀態，桌機一行五張 */}
+        <Col xs={12} md={{ flex: "20%" }}>
           <StatCard label="全部" value={lifts.length} />
         </Col>
-        {STATUS_ORDER.map((s) => (
-          <Col xs={12} md={6} key={s}>
+        {LIFT_DISPLAY_STATUS_ORDER.map((s) => (
+          <Col xs={12} md={{ flex: "20%" }} key={s}>
             <StatCard label={STATUS[s].label} value={counts[s]} dot={STATUS[s].dot} />
           </Col>
         ))}
@@ -816,16 +844,23 @@ export function LiftsTable({
                     options={[{ value: "all", label: "全部廠區" }, ...siteOptions(sites)]}
                   />
                   {/* 跟桌面版表頭的狀態篩選共用 filter.statuses；沒有選就是全部狀態 */}
-                  <Select<LiftStatus[]>
-                    aria-label="篩選狀態"
-                    mode="multiple"
-                    allowClear
-                    maxTagCount="responsive"
-                    placeholder="全部狀態"
-                    value={filter.statuses}
-                    onChange={(statuses) => changeFilter({ statuses })}
-                    options={STATUS_ORDER.map((s) => ({ value: s, label: STATUS[s].label }))}
-                  />
+                  <Flex align="center" gap={8}>
+                    <Select<LiftDisplayStatus[]>
+                      aria-label="篩選狀態"
+                      mode="multiple"
+                      allowClear
+                      maxTagCount="responsive"
+                      placeholder="全部狀態"
+                      value={filter.statuses}
+                      onChange={(statuses) => changeFilter({ statuses })}
+                      options={LIFT_DISPLAY_STATUS_ORDER.map((s) => ({ value: s, label: STATUS[s].label }))}
+                      style={{ flex: 1, minWidth: 0 }}
+                    />
+                    {/* 手機沒有滑過，點一下顯示跟桌機表頭同一段狀態說明 */}
+                    <Popover content={STATUS_HELP} trigger="click" placement="bottomRight">
+                      <Button type="text" size="small" icon={<InfoCircleOutlined />} aria-label="狀態說明" style={{ color: "#94a3b8" }} />
+                    </Popover>
+                  </Flex>
                 </div>
                 <Input
                   allowClear
@@ -878,7 +913,7 @@ export function LiftsTable({
                 // 換頁和表頭的狀態篩選都寫回頁面的狀態；篩選改變時 changeFilter 回到第 1 頁
                 onChange={(pagination, filters, _sorter, extra) => {
                   if (extra.action === "filter") {
-                    changeFilter({ statuses: (filters.status ?? []) as LiftStatus[] });
+                    changeFilter({ statuses: (filters.status ?? []) as LiftDisplayStatus[] });
                   } else if (extra.action === "paginate") {
                     setPage(pagination.current ?? 1);
                   }
