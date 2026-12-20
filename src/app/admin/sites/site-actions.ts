@@ -3,8 +3,14 @@ import type { Site } from "@/reservation/types";
 /** 一個廠區可以做的操作 */
 export type SiteAction = "edit" | "disable" | "enable";
 
-/** 按下停用後跳出的確認框；確認按鈕是危險樣式 */
-export type DisableSiteConfirm = { title: string; description: string; okText: string; danger: true };
+/**
+ * 按下停用後跳出的確認框。
+ * - 可以停用：確認按鈕是危險樣式的「停用」，旁邊有「取消」。
+ * - 還有未除役的自走車（blocked）：只說明原因，唯一的按鈕是「知道了」，按下去只關掉確認框、不停用。
+ */
+export type DisableSiteConfirm =
+  | { title: string; description: string; blocked: false; okText: "停用"; danger: true }
+  | { title: string; description: string; blocked: true; okText: "知道了"; danger: false };
 
 export type SiteActions = {
   /** 依序列出；電腦版的按鈕和手機的「⋯」選單都從這裡產生 */
@@ -18,14 +24,21 @@ export function siteActions(site: Pick<Site, "name" | "status"> & { lifts: numbe
   if (site.status === "disabled") return { actions: ["edit", "enable"], disableConfirm: null };
   return {
     actions: ["edit", "disable"],
-    disableConfirm: {
-      title: `停用 ${site.name}？`,
-      description:
-        site.lifts > 0
-          ? `這個廠區還有 ${site.lifts} 台未除役的自走車，要先除役或換到別的廠區才能停用。`
-          : "停用後不能再把自走車放進這個廠區，之後可以重新啟用。",
-      okText: "停用",
-      danger: true,
-    },
+    disableConfirm:
+      site.lifts > 0
+        ? {
+            title: `還不能停用 ${site.name}`,
+            description: `這個廠區還有 ${site.lifts} 台未除役的自走車，要先除役或換到別的廠區才能停用。`,
+            blocked: true,
+            okText: "知道了",
+            danger: false,
+          }
+        : {
+            title: `停用 ${site.name}？`,
+            description: "停用後不能再把自走車放進這個廠區，之後可以重新啟用。",
+            blocked: false,
+            okText: "停用",
+            danger: true,
+          },
   };
 }
