@@ -8,18 +8,10 @@ import { useState, useTransition } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
 import type { DateRange } from "@/reservation/types";
 import { ManageReservation, ReserveForm, type ManagedReservation, type SiteOption, type UserOption } from "./reservation-dialogs";
-import { compareByCreatedAt, compareByDateRange, type ReservationRow } from "./reservation-rows";
+import { compareByCreatedAt, compareByDateRange, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
 
-export type { ReservationRow } from "./reservation-rows";
+export type { ReservationFilterValues, ReservationRow } from "./reservation-rows";
 
-/** 目前的篩選條件；null 是不篩選。日期是台灣時間的 YYYY-MM-DD */
-export type ReservationFilterValues = {
-  from: string | null;
-  to: string | null;
-  site: number | null;
-  lift: number | null;
-  user: number | null;
-};
 
 type Option<T> = { value: T; label: string };
 
@@ -93,6 +85,11 @@ export function ReservationsTable({
   const done = () => {
     setDialogOpen(false);
     router.refresh();
+  };
+  // 處理後的段不在列表範圍內時，「顯示這段」換成看得到它們的篩選條件；換網址會重新讀取列表
+  const reveal = (next: ReservationFilterValues) => {
+    setDialogOpen(false);
+    go(next);
   };
   // 選了廠區時，自走車選單只列出那個廠區的車
   const liftOptions = filter.site === null ? options.lifts : options.lifts.filter((l) => l.siteId === filter.site);
@@ -326,7 +323,13 @@ export function ReservationsTable({
           />
         )}
         {dialog?.kind === "manage" && (
-          <ManageReservation key={openCount} reservation={dialog.reservation} onClose={() => setDialogOpen(false)} onDone={done} />
+          <ManageReservation
+            key={openCount}
+            reservation={dialog.reservation}
+            list={{ filter, onReveal: reveal }}
+            onClose={() => setDialogOpen(false)}
+            onDone={done}
+          />
         )}
       </Modal>
     </Flex>

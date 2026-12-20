@@ -1,7 +1,7 @@
-// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、補登失敗時的說明、連帶取消的日子（#74）。
+// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後的段不在列表範圍時的篩選條件（#127）、補登失敗時的說明、連帶取消的日子（#74）。
 import { describe, expect, it } from "vitest";
 import type { Lift, Reservation, ReservationListItem, Site } from "@/reservation/types";
-import { cancelledDaysItems, compareByCreatedAt, compareByDateRange, reservationRow, reserveErrorView, segmentsOf, type ReservationRow } from "./reservation-rows";
+import { cancelledDaysItems, compareByCreatedAt, compareByDateRange, reservationRow, reserveErrorView, revealFilter, segmentsOf, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
 
 const north: Site = { id: 1, name: "北廠", status: "active" };
 const south: Site = { id: 2, name: "南廠", status: "active" };
@@ -143,6 +143,107 @@ describe("處理後拆出來的各段", () => {
       [9, "2026-12-22", "2026-12-23", "南廠 5"],
       [10, "2026-12-24", "2026-12-25", "北廠 3"],
     ]);
+  });
+});
+
+describe("處理後的段不在目前的列表範圍內", () => {
+  /** 一段預約：start～end 是整段（含已取消的日子），activeFrom～activeTo 是有效的日子（沒給時和整段相同） */
+  const seg = (id: number, start: string, end: string, patch: Partial<Reservation> = {}, lift = lift3, site = north): ReservationRow =>
+    rowOf(item(reservation({ id, startDate: start, endDate: end, activeRange: { from: start, to: end }, liftId: lift.id, siteId: site.id, ...patch }), lift, site));
+  /** 預設的列表範圍：12-20 到 01-03，其他不限 */
+  const filter = (patch: Partial<ReservationFilterValues> = {}): ReservationFilterValues => ({
+    from: "2026-12-20",
+    to: "2027-01-03",
+    site: null,
+    lift: null,
+    user: null,
+    ...patch,
+  });
+
+  it("每一段都看得到時回傳 null（不提示）", () => {
+    expect(revealFilter(filter(), [seg(1, "2026-12-20", "2026-12-21"), seg(2, "2027-01-03", "2027-01-05")])).toBeNull();
+  });
+
+  it("改派昨天：新的那段在目前日期範圍之前，範圍往前擴大到涵蓋它，原本的範圍仍在裡面", () => {
+    const moved = seg(15, "2026-12-19", "2026-12-19", { liftId: lift5.id, siteId: south.id }, lift5, south);
+    const rest = seg(13, "2026-12-20", "2026-12-24", { activeRange: { from: "2026-12-20", to: "2026-12-21" } });
+
+    expect(revealFilter(filter(), [moved, rest])).toEqual({ hidden: 1, filter: filter({ from: "2026-12-19" }) });
+  });
+
+  it("段在目前日期範圍之後：範圍往後擴大到涵蓋它", () => {
+    expect(revealFilter(filter(), [seg(9, "2027-01-05", "2027-01-08")])).toEqual({ hidden: 1, filter: filter({ to: "2027-01-08" }) });
+  });
+
+  it("日期範圍的某一端不限：那一端維持不限，另一端照樣擴大", () => {
+    expect(revealFilter(filter({ from: null }), [seg(9, "2027-01-05", "2027-01-08")])).toEqual({
+      hidden: 1,
+      filter: filter({ from: null, to: "2027-01-08" }),
+    });
+    expect(revealFilter(filter({ to: null }), [seg(15, "2026-12-10", "2026-12-12")])).toEqual({
+      hidden: 1,
+      filter: filter({ from: "2026-12-10", to: null }),
+    });
+  });
+
+  it("多段分散在範圍前後：一個日期範圍涵蓋全部", () => {
+    const segments = [seg(1, "2026-12-10", "2026-12-11"), seg(2, "2026-12-25", "2026-12-26"), seg(3, "2027-01-06", "2027-01-07")];
+
+    expect(revealFilter(filter(), segments)).toEqual({ hidden: 2, filter: filter({ from: "2026-12-10", to: "2027-01-07" }) });
+  });
+
+  it("以整段的日期範圍（含已取消的日子）判斷重疊：有效的日子在範圍外、但整段和範圍重疊時算看得到", () => {
+    // 有效的只有 12-18～12-19，12-20 起已取消；列表查詢以 12-18～12-22 判斷，所以列在 12-20 起的範圍裡
+    const row = seg(13, "2026-12-18", "2026-12-22", { activeRange: { from: "2026-12-18", to: "2026-12-19" }, activeDays: 2, endedEarly: true });
+
+    expect(revealFilter(filter(), [row])).toBeNull();
+  });
+
+  it("取消中間幾天拆成兩段、後段在範圍外：提示那一段", () => {
+    const head = seg(1, "2026-12-28", "2027-01-03", { activeRange: { from: "2026-12-28", to: "2026-12-30" }, activeDays: 3 });
+    const tail = seg(10, "2027-01-04", "2027-01-06", { splitFromId: 1 });
+
+    expect(revealFilter(filter(), [head, tail])).toEqual({ hidden: 1, filter: filter({ to: "2027-01-06" }) });
+  });
+
+  it("沒有有效的段（例如整段取消）：不提示", () => {
+    expect(revealFilter(filter(), [])).toBeNull();
+    const gone = seg(1, "2026-12-01", "2026-12-03", { status: "cancelled", activeRange: null, activeDays: 0 });
+    expect(revealFilter(filter(), [gone])).toBeNull();
+  });
+
+  it("車的篩選擋掉改派到新車的那段：清掉車的篩選，廠區沒擋到時保留", () => {
+    const old = seg(1, "2026-12-20", "2026-12-21");
+    const moved = seg(9, "2026-12-22", "2026-12-23", { liftId: 4 }, { ...lift3, id: 4, code: "4" });
+
+    expect(revealFilter(filter({ site: north.id, lift: lift3.id }), [old, moved])).toEqual({
+      hidden: 1,
+      filter: filter({ site: north.id, lift: null }),
+    });
+  });
+
+  it("廠區的篩選擋掉改派到別廠區的那段：清掉廠區（以預約記下的廠區為準）和車的篩選", () => {
+    const old = seg(1, "2026-12-20", "2026-12-21");
+    const moved = seg(9, "2026-12-22", "2026-12-23", { liftId: lift5.id, siteId: south.id }, lift5, south);
+
+    expect(revealFilter(filter({ site: north.id, lift: lift3.id }), [old, moved])).toEqual({
+      hidden: 1,
+      filter: filter({ site: null, lift: null }),
+    });
+  });
+
+  it("車、廠區都沒擋到時保留，只擴大日期範圍", () => {
+    expect(revealFilter(filter({ site: north.id, lift: lift3.id }), [seg(15, "2026-12-19", "2026-12-19")])).toEqual({
+      hidden: 1,
+      filter: filter({ from: "2026-12-19", site: north.id, lift: lift3.id }),
+    });
+  });
+
+  it("使用者篩選保留", () => {
+    expect(revealFilter(filter({ user: 7, lift: lift3.id }), [seg(9, "2026-12-22", "2026-12-23", { liftId: lift5.id, siteId: south.id }, lift5, south)])).toEqual({
+      hidden: 1,
+      filter: filter({ user: 7, lift: null }),
+    });
   });
 });
 

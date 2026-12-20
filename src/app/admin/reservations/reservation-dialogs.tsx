@@ -1,7 +1,7 @@
 "use client";
 
 import { SwapOutlined } from "@ant-design/icons";
-import { App, Button, DatePicker, Descriptions, Divider, Flex, Form, Input, Popconfirm, Select, Typography } from "antd";
+import { Alert, App, Button, DatePicker, Descriptions, Divider, Flex, Form, Input, Popconfirm, Select, Typography } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useState, useTransition } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
@@ -14,7 +14,7 @@ import {
   type AvailableLiftOption,
   type ReservationActionResult,
 } from "./actions";
-import { reserveErrorView, type ReservationRow } from "./reservation-rows";
+import { reserveErrorView, revealFilter, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
 
 export type UserOption = { id: number; name: string };
 export type SiteOption = { id: number; name: string };
@@ -196,8 +196,23 @@ export function ReserveForm({
   );
 }
 
-/** 處理之後這段預約拆成的各段 */
-function Segments({ segments, onDone }: { segments: ReservationRow[]; onDone: () => void }) {
+/** 預約列表的篩選條件，和套用新條件（看得到全部各段）並關掉對話框的動作 */
+export type ListContext = { filter: ReservationFilterValues; onReveal: (filter: ReservationFilterValues) => void };
+
+/**
+ * 處理之後這段預約拆成的各段。有段不在目前列表的篩選結果裡時提示，
+ * 「顯示這段」把列表的篩選條件改成看得到全部的段（onReveal）
+ */
+function Segments({
+  segments,
+  list,
+  onDone,
+}: {
+  segments: ReservationRow[];
+  list?: ListContext;
+  onDone: () => void;
+}) {
+  const reveal = list ? revealFilter(list.filter, segments) : null;
   return (
     <Flex vertical gap={16} style={{ marginTop: 20 }}>
       <Typography.Text>
@@ -225,6 +240,18 @@ function Segments({ segments, onDone }: { segments: ReservationRow[]; onDone: ()
           ))}
         </Flex>
       )}
+      {reveal && (
+        <Alert
+          type="info"
+          showIcon
+          title={`有 ${reveal.hidden} 段不在目前的列表範圍內`}
+          action={
+            <Button size="small" type="link" onClick={() => list?.onReveal(reveal.filter)}>
+              顯示這段
+            </Button>
+          }
+        />
+      )}
       <Flex justify="flex-end">
         <Button type="primary" onClick={onDone}>
           完成
@@ -236,14 +263,17 @@ function Segments({ segments, onDone }: { segments: ReservationRow[]; onDone: ()
 
 /**
  * 管理一筆有效預約：整段或挑其中連續的幾天，取消，或改派到那幾天都空著的另一台車（可以是別的廠區）；
- * 兩種都會推播給預約的使用者。處理後列出這段預約拆成的各段。
+ * 兩種都會推播給預約的使用者。處理後列出這段預約拆成的各段，有段不在目前列表範圍內時提示並可一鍵顯示。
  */
 export function ManageReservation({
   reservation,
+  list,
   onClose,
   onDone,
 }: {
   reservation: ManagedReservation;
+  /** 從預約列表開啟時：處理後有段不在列表範圍內就提示（車況表不給） */
+  list?: ListContext;
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -271,7 +301,7 @@ export function ManageReservation({
       setSegments(result.segments);
     });
 
-  if (segments) return <Segments segments={segments} onDone={onDone} />;
+  if (segments) return <Segments segments={segments} list={list} onDone={onDone} />;
 
   return (
     <Flex vertical gap={16} style={{ marginTop: 20 }}>

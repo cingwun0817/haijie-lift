@@ -95,6 +95,51 @@ export function segmentsOf(items: readonly ReservationListItem[], ids: readonly 
     .sort((a, b) => (a.activeFrom! < b.activeFrom! ? -1 : a.activeFrom! > b.activeFrom! ? 1 : a.id - b.id));
 }
 
+/** 預約列表的篩選條件；null 是不篩選。日期是台灣時間的 YYYY-MM-DD */
+export type ReservationFilterValues = {
+  from: string | null;
+  to: string | null;
+  site: number | null;
+  lift: number | null;
+  user: number | null;
+};
+
+/**
+ * 一段預約在列表上看不看得到，和列表查詢一致：整段的日期範圍（含已取消的日子）和篩選的日期範圍有重疊，
+ * 而且預約記下的廠區、自走車、使用者都符合；不限的條件算符合
+ */
+function visibleIn(filter: ReservationFilterValues, row: ReservationRow): boolean {
+  return (
+    (filter.from === null || row.endDate >= filter.from) &&
+    (filter.to === null || row.date <= filter.to) &&
+    (filter.site === null || row.siteId === filter.site) &&
+    (filter.lift === null || row.liftId === filter.lift) &&
+    (filter.user === null || row.userId === filter.user)
+  );
+}
+
+/**
+ * 處理完（取消、改派、補登）的各段有看不到的時，看得到全部要用的篩選條件和看不到的段數；每一段都看得到時是 null。
+ * 沒有有效日子的段不算。
+ */
+export function revealFilter(
+  filter: ReservationFilterValues,
+  segments: readonly ReservationRow[],
+): { hidden: number; filter: ReservationFilterValues } | null {
+  const active = segments.filter((s) => s.activeFrom !== null && s.activeTo !== null);
+  const hidden = active.filter((s) => !visibleIn(filter, s)).length;
+  if (hidden === 0) return null;
+  // 日期範圍：目前的範圍和各段有效的日子取聯集；不限的那一端維持不限
+  const froms = active.map((s) => s.activeFrom!);
+  const tos = active.map((s) => s.activeTo!);
+  const from = filter.from === null ? null : froms.reduce((a, b) => (b < a ? b : a), filter.from);
+  const to = filter.to === null ? null : tos.reduce((a, b) => (b > a ? b : a), filter.to);
+  // 車、廠區：有任何一段不符合就清成不限；使用者保留（處理前後都是同一位使用者的預約）
+  const site = active.every((s) => s.siteId === filter.site) ? filter.site : null;
+  const lift = active.every((s) => s.liftId === filter.lift) ? filter.lift : null;
+  return { hidden, filter: { ...filter, from, to, site, lift } };
+}
+
 /** 補登表單上要標示錯誤的欄位；null 表示不對應任何欄位，用提示訊息顯示 */
 export type ReserveErrorField = "dates" | "userId" | "liftId" | null;
 
