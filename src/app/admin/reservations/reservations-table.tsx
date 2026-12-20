@@ -289,7 +289,7 @@ export function ReservationsTable({
           <Typography.Title level={3} style={{ margin: 0 }}>
             預約管理
           </Typography.Title>
-          <Typography.Text type="secondary">所有預約，包含已取消的；可以補登任何日期，也可以取消或改派</Typography.Text>
+          <Typography.Text type="secondary">含已取消的預約</Typography.Text>
         </div>
         <Button type="primary" icon={<PlusOutlined />} onClick={() => open({ kind: "reserve" })}>
           補登預約

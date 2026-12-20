@@ -539,7 +539,7 @@ function MoveForm({
         type="info"
         showIcon
         style={{ marginBottom: 20 }}
-        title="換廠區後原本的車號會清空；過去的預約和操作紀錄仍然是當時的廠區和車號。"
+        title="換廠區後車號會清空，過去的紀錄不變"
       />
       {targets.length === 0 ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="沒有其他使用中的廠區可以換">
@@ -802,12 +802,9 @@ export function LiftsTable({
   return (
     <Flex vertical gap={20}>
       <Flex align="flex-end" justify="space-between" wrap gap={16}>
-        <div>
-          <Typography.Title level={3} style={{ margin: 0 }}>
-            自走車
-          </Typography.Title>
-          <Typography.Text type="secondary">管理所有自走車的廠區、出廠序號、車號、名稱與狀態</Typography.Text>
-        </div>
+        <Typography.Title level={3} style={{ margin: 0 }}>
+          自走車
+        </Typography.Title>
         {hasActiveSite && (
           <Button type="primary" icon={<PlusOutlined />} onClick={() => openCreate()}>
             新增自走車
