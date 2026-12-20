@@ -13,6 +13,9 @@ import {
   type UnchargedMonthCount,
   type UnchargedViolationStatus,
 } from "@/reservation/types";
+import { CardList, ListCard, ResponsiveList } from "../card-list/card-list";
+import cardStyles from "../card-list/card-list.module.css";
+import { LIST_PAGE_SIZE } from "../card-list/paging";
 import { CountedTextArea } from "../counted-text-area";
 import { cancelFineReceivedAction, markFineReceivedAction, revokeUnchargedAction } from "./actions";
 
@@ -171,6 +174,132 @@ function CancelFineForm({ row, month, onCancel, onSaved }: { row: CountRow; mont
   );
 }
 
+/** 當月違規次數；達上限的人標紅 */
+function CountLabel({ row }: { row: CountRow }) {
+  return (
+    <Flex align="center" gap={8}>
+      <Typography.Text strong={row.reachedLimit} type={row.reachedLimit ? "danger" : undefined}>
+        {`${row.count} 次`}
+      </Typography.Text>
+      {row.reachedLimit && (
+        <Tag color="red" variant="solid">
+          {`已達 ${UNCHARGED_MONTHLY_LIMIT} 次`}
+        </Tag>
+      )}
+    </Flex>
+  );
+}
+
+/** 已收訖的罰款：標記的人、時間和備註 */
+function FineReceived({ fine, reachedLimit }: { fine: NonNullable<CountRow["fine"]>; reachedLimit: boolean }) {
+  return (
+    <Flex vertical style={{ lineHeight: 1.4, minWidth: 0 }}>
+      <Flex align="center" gap={6} wrap>
+        <Tag color="green" variant="filled" icon={<CheckCircleOutlined />}>
+          已收訖
+        </Tag>
+        {!reachedLimit && <Typography.Text type="warning">{`次數已不到 ${UNCHARGED_MONTHLY_LIMIT} 次`}</Typography.Text>}
+      </Flex>
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        {fine.markerName} · {fine.markedAt}
+      </Typography.Text>
+      {fine.note && <span style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", fontSize: 12 }}>{`備註：${fine.note}`}</span>}
+    </Flex>
+  );
+}
+
+/** 違規的當事人；本月達上限的人加上紅色警示圖示 */
+function ViolationUser({ name, reachedLimit }: { name: string; reachedLimit: boolean }) {
+  return (
+    <Flex align="center" gap={6}>
+      <span>{name}</span>
+      {reachedLimit && <WarningFilled style={{ color: "#dc2626" }} aria-label={`本月已達 ${UNCHARGED_MONTHLY_LIMIT} 次`} />}
+    </Flex>
+  );
+}
+
+function ViolationStatusTag({ status }: { status: UnchargedViolationStatus }) {
+  return (
+    <Tag color={status === "active" ? "red" : "default"} variant="filled">
+      {UNCHARGED_VIOLATION_STATUS_LABEL[status]}
+    </Tag>
+  );
+}
+
+/** 已撤銷的違規：原因、撤銷的人和時間 */
+function Revocation({ violation }: { violation: ViolationRow }) {
+  return (
+    <Flex vertical style={{ lineHeight: 1.4 }}>
+      <span style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{violation.revokeReason}</span>
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        {violation.revokerName} · {violation.revokedAt}
+      </Typography.Text>
+    </Flex>
+  );
+}
+
+/** 手機的每人次數卡片：第一行使用者和次數；達上限的可以直接按「標記收訖」，已收訖的可以按「取消標記」 */
+function CountCard({ row, onMark, onCancelMark }: { row: CountRow; onMark: () => void; onCancelMark: () => void }) {
+  return (
+    <ListCard title={<div className={cardStyles.cardTitle}>{row.userName}</div>} tag={<CountLabel row={row} />}>
+      {row.fine ? (
+        <>
+          <FineReceived fine={row.fine} reachedLimit={row.reachedLimit} />
+          <Button block onClick={onCancelMark} aria-label={`取消標記：${row.userName}`} style={{ marginTop: 8 }}>
+            取消標記
+          </Button>
+        </>
+      ) : (
+        row.reachedLimit && (
+          <Button
+            block
+            type="primary"
+            ghost
+            icon={<CheckCircleOutlined />}
+            onClick={onMark}
+            aria-label={`標記收訖：${row.userName}`}
+            style={{ marginTop: 8 }}
+          >
+            標記收訖
+          </Button>
+        )
+      )}
+    </ListCard>
+  );
+}
+
+/** 手機的違規卡片：第一行自走車和狀態標籤，往下是序號、當事人、使用日、回報人和時間；有效的可以直接按「撤銷」 */
+function ViolationCard({ violation, reachedLimit, onRevoke }: { violation: ViolationRow; reachedLimit: boolean; onRevoke: () => void }) {
+  return (
+    <ListCard
+      title={<div className={cardStyles.cardTitle}>{violation.lift}</div>}
+      tag={<ViolationStatusTag status={violation.status} />}
+    >
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        {violation.serialNumber}　{violation.liftName}
+      </Typography.Text>
+      <ViolationUser name={violation.userName} reachedLimit={reachedLimit} />
+      <span>{`使用日 ${violation.usageDateLabel}`}</span>
+      <Typography.Text type="secondary">{`${violation.reporterName} 回報 · ${violation.reportedAt}`}</Typography.Text>
+      {violation.status === "active" ? (
+        <Button
+          block
+          icon={<RollbackOutlined />}
+          onClick={onRevoke}
+          aria-label={`撤銷：${violation.userName} ${violation.usageDateLabel} ${violation.lift}`}
+          style={{ marginTop: 8 }}
+        >
+          撤銷
+        </Button>
+      ) : (
+        <div style={{ marginTop: 4, paddingTop: 8, borderTop: "1px solid #f0f0f0" }}>
+          <Revocation violation={violation} />
+        </div>
+      )}
+    </ListCard>
+  );
+}
+
 export function UnchargedTable({
   month,
   thisMonth,
@@ -191,6 +320,24 @@ export function UnchargedTable({
   const reached = new Set(counts.filter((c) => c.reachedLimit).map((c) => c.userId));
   const [revoking, setRevoking] = useState<ViolationRow | null>(null);
   const [fineEdit, setFineEdit] = useState<{ row: CountRow; mode: "mark" | "cancel" } | null>(null);
+  // 違規的表格和卡片清單共用頁碼；每人次數的表格不分頁，頁碼只給卡片清單用。換月份時（包含按上一頁回來）都回到第 1 頁
+  const [page, setPage] = useState(1);
+  const [countPage, setCountPage] = useState(1);
+  const [pageMonth, setPageMonth] = useState(month);
+  if (pageMonth !== month) {
+    setPageMonth(month);
+    setPage(1);
+    setCountPage(1);
+  }
+
+  const countsEmpty = <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="這個月沒有違規" />;
+  const violationsEmpty = (
+    <Empty
+      image={<ThunderboltOutlined style={{ fontSize: 40, color: "#cbd5e1" }} />}
+      styles={{ image: { height: 48 } }}
+      description="這個月沒有未充電違規"
+    />
+  );
 
   const columns: TableColumnsType<ViolationRow> = [
     {
@@ -218,12 +365,7 @@ export function UnchargedTable({
       title: "使用者",
       key: "user",
       width: 150,
-      render: (_, r) => (
-        <Flex align="center" gap={6}>
-          <span>{r.userName}</span>
-          {reached.has(r.userId) && <WarningFilled style={{ color: "#dc2626" }} aria-label={`本月已達 ${UNCHARGED_MONTHLY_LIMIT} 次`} />}
-        </Flex>
-      ),
+      render: (_, r) => <ViolationUser name={r.userName} reachedLimit={reached.has(r.userId)} />,
     },
     { title: "回報人", dataIndex: "reporterName", width: 120, ellipsis: true },
     {
@@ -236,11 +378,7 @@ export function UnchargedTable({
       title: "狀態",
       dataIndex: "status",
       width: 90,
-      render: (s: UnchargedViolationStatus) => (
-        <Tag color={s === "active" ? "red" : "default"} variant="filled">
-          {UNCHARGED_VIOLATION_STATUS_LABEL[s]}
-        </Tag>
-      ),
+      render: (s: UnchargedViolationStatus) => <ViolationStatusTag status={s} />,
     },
     {
       title: "撤銷",
@@ -252,12 +390,7 @@ export function UnchargedTable({
             撤銷
           </Button>
         ) : (
-          <Flex vertical style={{ lineHeight: 1.4 }}>
-            <span style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{r.revokeReason}</span>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {r.revokerName} · {r.revokedAt}
-            </Typography.Text>
-          </Flex>
+          <Revocation violation={r} />
         ),
     },
   ];
@@ -268,18 +401,7 @@ export function UnchargedTable({
       title: "次數",
       dataIndex: "count",
       width: 150,
-      render: (count: number, c) => (
-        <Flex align="center" gap={8}>
-          <Typography.Text strong={c.reachedLimit} type={c.reachedLimit ? "danger" : undefined}>
-            {`${count} 次`}
-          </Typography.Text>
-          {c.reachedLimit && (
-            <Tag color="red" variant="solid">
-              {`已達 ${UNCHARGED_MONTHLY_LIMIT} 次`}
-            </Tag>
-          )}
-        </Flex>
-      ),
+      render: (_, c) => <CountLabel row={c} />,
     },
     {
       title: "罰款收訖",
@@ -288,18 +410,7 @@ export function UnchargedTable({
       render: (_, c) =>
         c.fine ? (
           <Flex justify="space-between" align="flex-start" gap={8}>
-            <Flex vertical style={{ lineHeight: 1.4, minWidth: 0 }}>
-              <Flex align="center" gap={6} wrap>
-                <Tag color="green" variant="filled" icon={<CheckCircleOutlined />}>
-                  已收訖
-                </Tag>
-                {!c.reachedLimit && <Typography.Text type="warning">{`次數已不到 ${UNCHARGED_MONTHLY_LIMIT} 次`}</Typography.Text>}
-              </Flex>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {c.fine.markerName} · {c.fine.markedAt}
-              </Typography.Text>
-              {c.fine.note && <span style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", fontSize: 12 }}>{`備註：${c.fine.note}`}</span>}
-            </Flex>
+            <FineReceived fine={c.fine} reachedLimit={c.reachedLimit} />
             <Button size="small" onClick={() => setFineEdit({ row: c, mode: "cancel" })}>
               取消標記
             </Button>
@@ -348,33 +459,60 @@ export function UnchargedTable({
       <div style={{ opacity: pending ? 0.5 : 1, transition: "opacity .15s" }}>
         <Flex vertical gap={20}>
           <Card title={`${monthLabel(month)}每人違規次數`} variant="borderless" styles={{ body: { padding: 0 } }}>
-            <Table<CountRow>
-              rowKey="userId"
-              columns={countColumns}
-              dataSource={counts}
-              pagination={false}
-              size="small"
-              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="這個月沒有違規" /> }}
-              scroll={{ x: 640 }}
+            <ResponsiveList
+              cards={
+                <CardList
+                  items={counts}
+                  page={countPage}
+                  onPageChange={setCountPage}
+                  empty={countsEmpty}
+                  renderCard={(c) => (
+                    <CountCard
+                      key={c.userId}
+                      row={c}
+                      onMark={() => setFineEdit({ row: c, mode: "mark" })}
+                      onCancelMark={() => setFineEdit({ row: c, mode: "cancel" })}
+                    />
+                  )}
+                />
+              }
+              table={
+                <Table<CountRow>
+                  rowKey="userId"
+                  columns={countColumns}
+                  dataSource={counts}
+                  pagination={false}
+                  size="small"
+                  locale={{ emptyText: countsEmpty }}
+                  scroll={{ x: 640 }}
+                />
+              }
             />
           </Card>
 
           <Card title={`${monthLabel(month)}的違規（${violations.length} 筆）`} variant="borderless" styles={{ body: { padding: 0 } }}>
-            <Table<ViolationRow>
-              rowKey="id"
-              columns={columns}
-              dataSource={violations}
-              pagination={{ pageSize: 50, hideOnSinglePage: true }}
-              scroll={{ x: 1040 }}
-              locale={{
-                emptyText: (
-                  <Empty
-                    image={<ThunderboltOutlined style={{ fontSize: 40, color: "#cbd5e1" }} />}
-                    styles={{ image: { height: 48 } }}
-                    description="這個月沒有未充電違規"
-                  />
-                ),
-              }}
+            <ResponsiveList
+              cards={
+                <CardList
+                  items={violations}
+                  page={page}
+                  onPageChange={setPage}
+                  empty={violationsEmpty}
+                  renderCard={(v) => (
+                    <ViolationCard key={v.id} violation={v} reachedLimit={reached.has(v.userId)} onRevoke={() => setRevoking(v)} />
+                  )}
+                />
+              }
+              table={
+                <Table<ViolationRow>
+                  rowKey="id"
+                  columns={columns}
+                  dataSource={violations}
+                  pagination={{ current: page, pageSize: LIST_PAGE_SIZE, hideOnSinglePage: true, showSizeChanger: false, onChange: setPage }}
+                  scroll={{ x: 1040 }}
+                  locale={{ emptyText: violationsEmpty }}
+                />
+              }
             />
           </Card>
         </Flex>
