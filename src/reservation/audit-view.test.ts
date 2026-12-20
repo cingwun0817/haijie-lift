@@ -127,6 +127,20 @@ describe("操作紀錄的顯示", () => {
         summary: { liftId: 7, liftCode: "A-01", siteId: 1, siteName: "北廠", usageDate: "2026-12-19", userId: 3, userName: "舊名字", reason: "記錯車了" },
       }),
     ).toMatchObject({ targetLabel: "未充電違規 2026-12-19 北廠 A-01（王小明）", detail: "使用日：2026-12-19；撤銷原因：記錯車了", subjectName: "王小明" });
+    expect(
+      describe1({
+        action: "uncharged.fine_received",
+        target: { type: "uncharged_fine", id: 2 },
+        summary: { userId: 3, userName: "舊名字", month: "2026-12", monthCount: 3, note: "現金" },
+      }),
+    ).toMatchObject({ actionLabel: "標記罰款收訖", targetLabel: "罰款收訖 2026-12（王小明）", detail: "當時次數：3 次；備註：現金", subjectName: "王小明" });
+    expect(
+      describe1({
+        action: "uncharged.fine_cancelled",
+        target: { type: "uncharged_fine", id: 2 },
+        summary: { userId: 3, userName: "舊名字", month: "2026-12", note: "", reason: "按錯人了" },
+      }),
+    ).toMatchObject({ actionLabel: "取消罰款收訖", targetLabel: "罰款收訖 2026-12（王小明）", detail: "取消原因：按錯人了" });
     // 找不到目前的資料時，用紀錄當時的摘要
     expect(describe1({ action: "lift.created", target: { type: "lift", id: 99 }, summary: { siteId: 5, siteName: "舊廠", code: "Z-9", name: "九號車" } })).toMatchObject({
       targetLabel: "自走車 舊廠 Z-9",

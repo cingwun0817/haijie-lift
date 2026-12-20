@@ -275,6 +275,7 @@ describe("使用者的唯讀平台", () => {
       month: "2026-12",
       count: 1,
       violations: [{ id: expect.any(Number), usageDate: "2026-12-12", siteName: "北廠", liftCode: "3", reportedAt: now }],
+      fineReceived: false,
     });
     expect(other.uncharged.violations.map((v) => v.liftCode)).toEqual(["5"]);
   });
@@ -288,8 +289,24 @@ describe("使用者的唯讀平台", () => {
     const view = await loadUserPlatform(rules, await viewerOf(ming), {}, now);
     const adminView = await loadUserPlatform(rules, access.viewer, {}, now);
 
-    expect(view.uncharged).toEqual({ month: "2026-12", count: 0, violations: [] });
-    expect(adminView.uncharged).toEqual({ month: "2026-12", count: 0, violations: [] });
+    expect(view.uncharged).toEqual({ month: "2026-12", count: 0, violations: [], fineReceived: false });
+    expect(adminView.uncharged).toEqual({ month: "2026-12", count: 0, violations: [], fineReceived: false });
+  });
+
+  it("本月的罰款收訖：被標記後看得到已收訖，取消後看不到；別人的標記不影響", async () => {
+    const north = await site("北廠");
+    const ming = await user("王小明");
+    const hua = await user("李小華");
+    const worker = await user("陳工務", "public_works");
+    for (const code of ["3", "5", "7"]) await uncharged(worker, ming, await lift(north, code), "2026-12-12");
+    const fine = await rules.commands.markFineReceived({ ...admin, now }, { userId: ming.id, month: "2026-12" });
+    if (!fine.ok) throw new Error(fine.error.message);
+
+    expect((await loadUserPlatform(rules, await viewerOf(ming), {}, now)).uncharged).toMatchObject({ count: 3, fineReceived: true });
+    expect((await loadUserPlatform(rules, await viewerOf(hua), {}, now)).uncharged.fineReceived).toBe(false);
+
+    await rules.commands.cancelFineReceived({ ...admin, now }, fine.value.id, { reason: "按錯了" });
+    expect((await loadUserPlatform(rules, await viewerOf(ming), {}, now)).uncharged.fineReceived).toBe(false);
   });
 
   it("沒有平台權限的操作者（例如聊天室）讀不到", async () => {

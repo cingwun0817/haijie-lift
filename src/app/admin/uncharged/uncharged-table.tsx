@@ -1,18 +1,19 @@
 "use client";
 
-import { LeftOutlined, RightOutlined, RollbackOutlined, ThunderboltOutlined, WarningFilled } from "@ant-design/icons";
+import { CheckCircleOutlined, LeftOutlined, RightOutlined, RollbackOutlined, ThunderboltOutlined, WarningFilled } from "@ant-design/icons";
 import { App, Button, Card, DatePicker, Empty, Flex, Form, Input, Modal, Table, Tag, Typography, type TableColumnsType } from "antd";
 import dayjs from "dayjs";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import {
+  UNCHARGED_FINE_TEXT_MAX_LENGTH,
   UNCHARGED_MONTHLY_LIMIT,
   UNCHARGED_REVOKE_REASON_MAX_LENGTH,
   UNCHARGED_VIOLATION_STATUS_LABEL,
   type UnchargedMonthCount,
   type UnchargedViolationStatus,
 } from "@/reservation/types";
-import { revokeUnchargedAction } from "./actions";
+import { cancelFineReceivedAction, markFineReceivedAction, revokeUnchargedAction } from "./actions";
 
 /** 列表的一筆違規：只放畫面用得到的欄位，日期和時間已經轉成台灣時間的文字 */
 export type ViolationRow = {
@@ -34,7 +35,10 @@ export type ViolationRow = {
   revokeReason: string | null;
 };
 
-export type CountRow = UnchargedMonthCount;
+/** 每人次數的一列；罰款收訖的標記時間已經轉成台灣時間的文字 */
+export type CountRow = Omit<UnchargedMonthCount, "fine"> & {
+  fine: { id: number; markedAt: string; markerName: string; note: string } | null;
+};
 
 /** YYYY-MM 加減月份 */
 function shiftMonth(month: string, months: number): string {
@@ -88,6 +92,84 @@ function RevokeForm({ violation, onCancel, onSaved }: { violation: ViolationRow;
   );
 }
 
+/** 標記罰款收訖的表單：備註選填，不記金額 */
+function MarkFineForm({ row, month, onCancel, onSaved }: { row: CountRow; month: string; onCancel: () => void; onSaved: () => void }) {
+  const { message } = App.useApp();
+  const [form] = Form.useForm<{ note: string }>();
+  const [pending, startTransition] = useTransition();
+
+  const submit = ({ note }: { note: string }) =>
+    startTransition(async () => {
+      const result = await markFineReceivedAction(row.userId, month, { note: note ?? "" });
+      if (!result.ok) {
+        if (result.error.code === "invalid_input") form.setFields([{ name: "note", errors: [result.error.message] }]);
+        else message.error(result.error.message);
+        return;
+      }
+      if (result.notified) message.success(`已標記收訖，已通知 ${row.userName}`);
+      else message.warning(`已標記收訖，但通知 ${row.userName} 失敗`);
+      onSaved();
+    });
+
+  return (
+    <Form form={form} layout="vertical" initialValues={{ note: "" }} onFinish={submit} disabled={pending} style={{ marginTop: 16 }}>
+      <Typography.Paragraph type="secondary">
+        {row.userName} {monthLabel(month)}的違規 {row.count} 次。只記錄罰款已經收到，不記金額；標記後會推播通知當事人。
+      </Typography.Paragraph>
+      <Form.Item name="note" label="備註（選填）">
+        <Input.TextArea rows={3} maxLength={UNCHARGED_FINE_TEXT_MAX_LENGTH} showCount placeholder="例如 現金交給陳經理" autoFocus />
+      </Form.Item>
+      <Flex justify="flex-end" gap={8}>
+        <Button onClick={onCancel}>取消</Button>
+        <Button type="primary" htmlType="submit" loading={pending}>
+          標記收訖
+        </Button>
+      </Flex>
+    </Form>
+  );
+}
+
+/** 取消罰款收訖的表單：原因必填；取消後可以重新標記 */
+function CancelFineForm({ row, month, onCancel, onSaved }: { row: CountRow; month: string; onCancel: () => void; onSaved: () => void }) {
+  const { message } = App.useApp();
+  const [form] = Form.useForm<{ reason: string }>();
+  const [pending, startTransition] = useTransition();
+
+  const submit = ({ reason }: { reason: string }) =>
+    startTransition(async () => {
+      const result = await cancelFineReceivedAction(row.fine!.id, { reason: reason ?? "" });
+      if (!result.ok) {
+        if (result.error.code === "invalid_input") form.setFields([{ name: "reason", errors: [result.error.message] }]);
+        else message.error(result.error.message);
+        return;
+      }
+      message.success("已取消收訖標記");
+      onSaved();
+    });
+
+  return (
+    <Form form={form} layout="vertical" initialValues={{ reason: "" }} onFinish={submit} disabled={pending} style={{ marginTop: 16 }}>
+      <Typography.Paragraph type="secondary">
+        {row.userName} {monthLabel(month)}的罰款收訖（{row.fine?.markerName} · {row.fine?.markedAt}）。
+      </Typography.Paragraph>
+      <Form.Item
+        name="reason"
+        label="取消原因"
+        rules={[{ required: true, whitespace: true, message: "請填寫取消的原因" }]}
+        extra="取消後可以重新標記。取消不會推播給當事人。"
+      >
+        <Input.TextArea rows={3} maxLength={UNCHARGED_FINE_TEXT_MAX_LENGTH} showCount placeholder="例如 按錯人了" autoFocus />
+      </Form.Item>
+      <Flex justify="flex-end" gap={8}>
+        <Button onClick={onCancel}>返回</Button>
+        <Button type="primary" danger htmlType="submit" loading={pending}>
+          取消標記
+        </Button>
+      </Flex>
+    </Form>
+  );
+}
+
 export function UnchargedTable({
   month,
   thisMonth,
@@ -107,6 +189,7 @@ export function UnchargedTable({
   const go = (m: string) => startTransition(() => router.push(m === thisMonth ? pathname : `${pathname}?month=${m}`, { scroll: false }));
   const reached = new Set(counts.filter((c) => c.reachedLimit).map((c) => c.userId));
   const [revoking, setRevoking] = useState<ViolationRow | null>(null);
+  const [fineEdit, setFineEdit] = useState<{ row: CountRow; mode: "mark" | "cancel" } | null>(null);
 
   const columns: TableColumnsType<ViolationRow> = [
     {
@@ -197,6 +280,37 @@ export function UnchargedTable({
         </Flex>
       ),
     },
+    {
+      title: "罰款收訖",
+      key: "fine",
+      width: 300,
+      render: (_, c) =>
+        c.fine ? (
+          <Flex justify="space-between" align="flex-start" gap={8}>
+            <Flex vertical style={{ lineHeight: 1.4, minWidth: 0 }}>
+              <Flex align="center" gap={6} wrap>
+                <Tag color="green" variant="filled" icon={<CheckCircleOutlined />}>
+                  已收訖
+                </Tag>
+                {!c.reachedLimit && <Typography.Text type="warning">{`次數已不到 ${UNCHARGED_MONTHLY_LIMIT} 次`}</Typography.Text>}
+              </Flex>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {c.fine.markerName} · {c.fine.markedAt}
+              </Typography.Text>
+              {c.fine.note && <span style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", fontSize: 12 }}>{`備註：${c.fine.note}`}</span>}
+            </Flex>
+            <Button size="small" onClick={() => setFineEdit({ row: c, mode: "cancel" })}>
+              取消標記
+            </Button>
+          </Flex>
+        ) : c.reachedLimit ? (
+          <Button size="small" type="primary" ghost icon={<CheckCircleOutlined />} onClick={() => setFineEdit({ row: c, mode: "mark" })}>
+            標記收訖
+          </Button>
+        ) : (
+          <Typography.Text type="secondary">—</Typography.Text>
+        ),
+    },
   ];
 
   return (
@@ -207,7 +321,7 @@ export function UnchargedTable({
             未充電違規
           </Typography.Title>
           <Typography.Text type="secondary">
-            工務人員在聊天室回報的未充電違規；違規算在使用日所在的月份，每人當月達 {UNCHARGED_MONTHLY_LIMIT} 次以上會標出來；已撤銷的不算進次數
+            工務人員在聊天室回報的未充電違規；違規算在使用日所在的月份，每人當月達 {UNCHARGED_MONTHLY_LIMIT} 次以上會標出來，可以標記罰款收訖；已撤銷的不算進次數
           </Typography.Text>
         </div>
         <Flex align="center" gap={8} wrap>
@@ -240,6 +354,7 @@ export function UnchargedTable({
               pagination={false}
               size="small"
               locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="這個月沒有違規" /> }}
+              scroll={{ x: 640 }}
             />
           </Card>
 
@@ -263,6 +378,39 @@ export function UnchargedTable({
           </Card>
         </Flex>
       </div>
+
+      <Modal
+        title={fineEdit ? `${fineEdit.mode === "mark" ? "標記罰款收訖" : "取消罰款收訖"}：${fineEdit.row.userName}` : ""}
+        open={fineEdit !== null}
+        onCancel={() => setFineEdit(null)}
+        footer={null}
+        destroyOnHidden
+      >
+        {fineEdit &&
+          (fineEdit.mode === "mark" ? (
+            <MarkFineForm
+              key={`mark-${fineEdit.row.userId}`}
+              row={fineEdit.row}
+              month={month}
+              onCancel={() => setFineEdit(null)}
+              onSaved={() => {
+                setFineEdit(null);
+                router.refresh();
+              }}
+            />
+          ) : (
+            <CancelFineForm
+              key={`cancel-${fineEdit.row.fine?.id}`}
+              row={fineEdit.row}
+              month={month}
+              onCancel={() => setFineEdit(null)}
+              onSaved={() => {
+                setFineEdit(null);
+                router.refresh();
+              }}
+            />
+          ))}
+      </Modal>
 
       <Modal
         title={revoking ? `撤銷未充電違規：${revoking.lift}` : ""}

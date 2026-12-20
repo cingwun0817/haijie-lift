@@ -1,5 +1,6 @@
 // 未充電回報（#116）：誰可以回報、違規記給誰（最近一個有效預約日，往回最多 14 天）、重複回報、
 // 確認後資料變動、推播當事人本月第幾次，以及操作紀錄。撤銷違規（#119）：原因必填、不能復原、不算進次數、撤銷後可以重新成立。
+// 罰款收訖（#120）：未達 3 次不能標記、不能重複標記、取消時原因必填、撤銷違規後標記保留、推播和操作紀錄。
 import { beforeEach, describe, expect, it } from "vitest";
 import { createMemoryStore } from "./memory-store";
 import { canReportUncharged, createReservationRules, type ReservationRules } from "./rules";
@@ -518,7 +519,7 @@ describe("某月的未充電違規列表與每人次數", () => {
     const dec = await rules.queries.unchargedMonth("2026-12");
 
     expect(nov.violations.map((v) => v.usageDate)).toEqual(["2026-11-30"]);
-    expect(nov.users).toEqual([{ userId: ming.id, userName: "王小明", count: 1, reachedLimit: false }]);
+    expect(nov.users).toEqual([{ userId: ming.id, userName: "王小明", count: 1, reachedLimit: false, fine: null }]);
     expect(dec).toEqual({ month: "2026-12", violations: [], users: [] });
   });
 
@@ -536,9 +537,9 @@ describe("某月的未充電違規列表與每人次數", () => {
 
     expect(report.violations).toHaveLength(8);
     expect(report.users).toEqual([
-      { userId: ming.id, userName: "王小明", count: 4, reachedLimit: true },
-      { userId: mei.id, userName: "張小美", count: 3, reachedLimit: true },
-      { userId: hua.id, userName: "李小華", count: 1, reachedLimit: false },
+      { userId: ming.id, userName: "王小明", count: 4, reachedLimit: true, fine: null },
+      { userId: mei.id, userName: "張小美", count: 3, reachedLimit: true, fine: null },
+      { userId: hua.id, userName: "李小華", count: 1, reachedLimit: false, fine: null },
     ]);
   });
 
@@ -665,7 +666,7 @@ describe("某位使用者某月的未充電違規", () => {
 
     expect(mine.count).toBe(1);
     expect(mine.violations.map((v) => [v.userId, v.usageDate])).toEqual([[ming.id, "2026-12-12"]]);
-    expect(none).toEqual({ month: "2026-12", count: 0, violations: [] });
+    expect(none).toEqual({ month: "2026-12", count: 0, violations: [], fineReceived: false });
   });
 
   it("算在使用日所在的月份：11/30 使用、12/1 回報的只在 11 月", async () => {
@@ -681,7 +682,7 @@ describe("某位使用者某月的未充電違規", () => {
 
     expect(nov.violations.map((v) => v.usageDate)).toEqual(["2026-11-30"]);
     expect(nov.count).toBe(1);
-    expect(dec).toEqual({ month: "2026-12", count: 0, violations: [] });
+    expect(dec).toEqual({ month: "2026-12", count: 0, violations: [], fineReceived: false });
   });
 
   it("月份格式不對時丟出錯誤", async () => {
@@ -811,7 +812,7 @@ describe("撤銷未充電違規", () => {
       ["2026-12-18", "revoked", "陳經理", "記錯車了", later],
       ["2026-12-19", "active", null, null, null],
     ]);
-    expect(report.users).toEqual([{ userId: ming.id, userName: "王小明", count: 1, reachedLimit: false }]);
+    expect(report.users).toEqual([{ userId: ming.id, userName: "王小明", count: 1, reachedLimit: false, fine: null }]);
     expect((await rules.queries.userUnchargedMonth(ming.id, "2026-12")).count).toBe(1);
   });
 
@@ -935,5 +936,294 @@ describe("撤銷未充電違規", () => {
     await rules.commands.revokeUncharged(admin, violation.id, { reason: "再撤一次" });
 
     expect(await store.auditLog.list({ action: "uncharged.revoked" })).toHaveLength(1);
+  });
+});
+
+describe("罰款收訖", () => {
+  const platform = (u: User, at: Date = now): CommandContext => ({ actor: { type: "user", userId: u.id }, channel: "platform", now: at });
+  const later = new Date("2026-12-21T10:00:00+08:00");
+
+  /** 北廠 n 台車，ming 在 12/11 起每天用一台，陳工務每台各回報一次：ming 12 月有 n 次違規 */
+  async function violations(n: number, who?: User) {
+    const north = await site("北廠");
+    const ming = who ?? (await user("王小明"));
+    const worker = await user("陳工務", "public_works");
+    const ids: number[] = [];
+    for (let i = 1; i <= n; i++) {
+      const l = await lift(north, String(i));
+      await reserve(ming, l, `2026-12-${10 + i}`);
+      const r = await reportFromCard(worker, l);
+      if (!r.ok) throw new Error(r.error.message);
+      ids.push(r.value.violation.id);
+    }
+    return { ming, worker, ids };
+  }
+
+  it("違規次數達 3 次：可以標記收訖，記下使用者、月份、備註（去掉前後空白）、標記的人和時間", async () => {
+    const { ming } = await violations(3);
+
+    const result = await rules.commands.markFineReceived({ ...admin, now: later }, { userId: ming.id, month: "2026-12", note: "  現金收訖 " });
+
+    const expected = {
+      id: expect.any(Number),
+      userId: ming.id,
+      month: "2026-12",
+      note: "現金收訖",
+      markedAt: later,
+      markedBy: admin.actor,
+      cancelledAt: null,
+      cancelledBy: null,
+      cancelReason: null,
+    };
+    expect(result.ok && result.value).toEqual(expected);
+    expect(await store.unchargedFines.list()).toEqual([expected]);
+  });
+
+  it("備註選填：沒有填時存成空字串", async () => {
+    const { ming } = await violations(3);
+
+    const result = await rules.commands.markFineReceived(admin, { userId: ming.id, month: "2026-12" });
+
+    expect(result.ok && result.value.note).toBe("");
+  });
+
+  it("未達 3 次不能標記：2 次、沒有違規、已撤銷的不算；不寫入、不推播", async () => {
+    const { ming, ids } = await violations(3);
+    const hua = await user("李小華");
+    await rules.commands.revokeUncharged(admin, ids[0], { reason: "記錯了" });
+
+    const two = await rules.commands.markFineReceived(admin, { userId: ming.id, month: "2026-12" });
+    const none = await rules.commands.markFineReceived(admin, { userId: hua.id, month: "2026-12" });
+    const otherMonth = await rules.commands.markFineReceived(admin, { userId: ming.id, month: "2026-11" });
+
+    const error = { code: "fine_below_limit", message: "這個月的違規次數不到 3 次，不能標記罰款收訖" };
+    expect(two).toEqual({ ok: false, error });
+    expect(none).toEqual({ ok: false, error });
+    expect(otherMonth).toEqual({ ok: false, error });
+    expect(await store.unchargedFines.list()).toEqual([]);
+    expect(await store.auditLog.list({ action: "uncharged.fine_received" })).toEqual([]);
+  });
+
+  it("不能重複標記：同一人同一月已經標記過時被拒絕，原本的標記不變；別的月份不受影響", async () => {
+    const { ming } = await violations(3);
+    const first = await rules.commands.markFineReceived(admin, { userId: ming.id, month: "2026-12", note: "現金" });
+
+    const again = await rules.commands.markFineReceived({ ...admin, now: later }, { userId: ming.id, month: "2026-12", note: "又按了一次" });
+
+    expect(again).toEqual({ ok: false, error: { code: "fine_already_received", message: "王小明 2026 年 12 月的罰款已經標記收訖了" } });
+    expect(await store.unchargedFines.list()).toEqual([first.ok && first.value]);
+  });
+
+  it("月份格式不對、找不到使用者時被拒絕", async () => {
+    const { ming } = await violations(3);
+
+    for (const month of ["2026-13", "2026/12", ""]) {
+      const result = await rules.commands.markFineReceived(admin, { userId: ming.id, month });
+      expect(result).toEqual({ ok: false, error: { code: "invalid_input", message: "月份格式不對" } });
+    }
+    const missing = await rules.commands.markFineReceived(admin, { userId: ming.id + 1000, month: "2026-12" });
+    expect(missing.ok ? null : missing.error.code).toBe("user_not_found");
+  });
+
+  it("管理者、最高管理者、系統管理員可以標記；一般使用者（就算是工務）不行", async () => {
+    const { ming, worker } = await violations(3);
+    const manager = await withRole(await user("陳經理"), "manager");
+    const boss = await withRole(await user("林總"), "super_manager");
+
+    for (const u of [ming, worker]) {
+      const result = await rules.commands.markFineReceived(platform(u), { userId: ming.id, month: "2026-12" });
+      expect(result.ok ? null : result.error.code).toBe("forbidden");
+    }
+    expect(await store.unchargedFines.list()).toEqual([]);
+
+    for (const ctx of [platform(manager), platform(boss), admin]) {
+      const marked = await rules.commands.markFineReceived(ctx, { userId: ming.id, month: "2026-12" });
+      expect(marked.ok).toBe(true);
+      if (marked.ok) expect((await rules.commands.cancelFineReceived(ctx, marked.value.id, { reason: "按錯了" })).ok).toBe(true);
+    }
+  });
+
+  it("管理者只能標記角色是使用者的人；誰都不能標記、取消自己的", async () => {
+    const manager = await withRole(await user("陳經理"), "manager");
+    const other = await withRole(await user("張經理"), "manager");
+    await violations(3, other);
+    const north = (await store.sites.list())[0];
+    const worker = (await store.users.list()).find((u) => u.name === "陳工務")!;
+    for (let i = 1; i <= 3; i++) {
+      const l = await lift(north, `M${i}`);
+      await reserve(manager, l, `2026-12-${14 + i}`);
+      await reportFromCard(worker, l);
+    }
+
+    const own = await rules.commands.markFineReceived(platform(manager), { userId: manager.id, month: "2026-12" });
+    const peer = await rules.commands.markFineReceived(platform(manager), { userId: other.id, month: "2026-12" });
+    expect(own).toEqual({ ok: false, error: { code: "forbidden", message: "不能標記自己的罰款收訖" } });
+    expect(peer).toEqual({ ok: false, error: { code: "forbidden", message: "管理者只能處理角色為使用者的人，張經理是管理者" } });
+
+    const marked = await rules.commands.markFineReceived(admin, { userId: manager.id, month: "2026-12" });
+    if (!marked.ok) throw new Error(marked.error.message);
+    const cancelOwn = await rules.commands.cancelFineReceived(platform(manager), marked.value.id, { reason: "按錯了" });
+    expect(cancelOwn).toEqual({ ok: false, error: { code: "forbidden", message: "不能取消自己的罰款收訖" } });
+    expect((await store.unchargedFines.list({ cancelled: false })).map((f) => f.userId)).toEqual([manager.id]);
+  });
+
+  it("取消：原因必填（去掉前後空白）；記下取消的人、時間和原因；取消之後可以重新標記", async () => {
+    const { ming } = await violations(3);
+    const marked = await rules.commands.markFineReceived(admin, { userId: ming.id, month: "2026-12" });
+    if (!marked.ok) throw new Error(marked.error.message);
+
+    for (const reason of ["", "   "]) {
+      const result = await rules.commands.cancelFineReceived(admin, marked.value.id, { reason });
+      expect(result).toEqual({ ok: false, error: { code: "invalid_input", message: "請填寫取消的原因" } });
+    }
+    expect((await store.unchargedFines.findById(marked.value.id))?.cancelledAt).toBeNull();
+
+    const cancelled = await rules.commands.cancelFineReceived({ ...admin, now: later }, marked.value.id, { reason: " 按錯人了 " });
+    expect(cancelled.ok && cancelled.value).toEqual({ ...marked.value, cancelledAt: later, cancelledBy: admin.actor, cancelReason: "按錯人了" });
+    expect(cancelled.ok && cancelled.notifications).toEqual([]);
+
+    const again = await rules.commands.markFineReceived({ ...admin, now: later }, { userId: ming.id, month: "2026-12", note: "重新標記" });
+    expect(again.ok && again.value).toMatchObject({ userId: ming.id, month: "2026-12", note: "重新標記", cancelledAt: null });
+  });
+
+  it("已取消的標記再取消一次、找不到的標記：回覆沒有收訖標記可以取消", async () => {
+    const { ming } = await violations(3);
+    const marked = await rules.commands.markFineReceived(admin, { userId: ming.id, month: "2026-12" });
+    if (!marked.ok) throw new Error(marked.error.message);
+    await rules.commands.cancelFineReceived(admin, marked.value.id, { reason: "按錯了" });
+
+    const again = await rules.commands.cancelFineReceived({ ...admin, now: later }, marked.value.id, { reason: "再取消一次" });
+    const missing = await rules.commands.cancelFineReceived(admin, marked.value.id + 1000, { reason: "按錯了" });
+
+    const error = { code: "fine_not_found", message: "這筆罰款收訖已經取消了，或找不到" };
+    expect(again).toEqual({ ok: false, error });
+    expect(missing).toEqual({ ok: false, error });
+    expect(await store.unchargedFines.findById(marked.value.id)).toMatchObject({ cancelledAt: now, cancelReason: "按錯了" });
+  });
+
+  it("每人次數上顯示收訖標記：標記的人、時間和備註；系統管理員標記的顯示「系統管理員」；取消的不顯示", async () => {
+    const { ming } = await violations(3);
+    const manager = await withRole(await user("陳經理"), "manager");
+    const marked = await rules.commands.markFineReceived(platform(manager, later), { userId: ming.id, month: "2026-12", note: "現金" });
+    if (!marked.ok) throw new Error(marked.error.message);
+
+    expect((await rules.queries.unchargedMonth("2026-12")).users).toEqual([
+      { userId: ming.id, userName: "王小明", count: 3, reachedLimit: true, fine: { id: marked.value.id, markedAt: later, markerName: "陳經理", note: "現金" } },
+    ]);
+
+    await rules.commands.cancelFineReceived(admin, marked.value.id, { reason: "按錯了" });
+    expect((await rules.queries.unchargedMonth("2026-12")).users.map((u) => u.fine)).toEqual([null]);
+
+    const byAdmin = await rules.commands.markFineReceived(admin, { userId: ming.id, month: "2026-12" });
+    expect((await rules.queries.unchargedMonth("2026-12")).users.map((u) => u.fine?.markerName)).toEqual(["系統管理員"]);
+    expect(byAdmin.ok).toBe(true);
+    expect((await rules.queries.unchargedMonth("2026-11")).users).toEqual([]);
+  });
+
+  it("撤銷違規後標記保留：次數不到 3 次時照樣列出標記，系統不自動取消；全部撤銷、次數 0 次時也照樣列出", async () => {
+    const { ming, ids } = await violations(3);
+    const marked = await rules.commands.markFineReceived(admin, { userId: ming.id, month: "2026-12" });
+    if (!marked.ok) throw new Error(marked.error.message);
+
+    await rules.commands.revokeUncharged(admin, ids[0], { reason: "記錯了" });
+    expect((await rules.queries.unchargedMonth("2026-12")).users).toEqual([
+      { userId: ming.id, userName: "王小明", count: 2, reachedLimit: false, fine: expect.objectContaining({ id: marked.value.id }) },
+    ]);
+
+    await rules.commands.revokeUncharged(admin, ids[1], { reason: "記錯了" });
+    await rules.commands.revokeUncharged(admin, ids[2], { reason: "記錯了" });
+    expect((await rules.queries.unchargedMonth("2026-12")).users).toEqual([
+      { userId: ming.id, userName: "王小明", count: 0, reachedLimit: false, fine: expect.objectContaining({ id: marked.value.id }) },
+    ]);
+    expect(await store.unchargedFines.findById(marked.value.id)).toMatchObject({ cancelledAt: null });
+    expect((await rules.queries.userUnchargedMonth(ming.id, "2026-12")).fineReceived).toBe(true);
+  });
+
+  it("推播給當事人「<年月> 的未充電罰款已收訖」；當事人已停用時不推播", async () => {
+    const { ming } = await violations(3);
+
+    const result = await rules.commands.markFineReceived(admin, { userId: ming.id, month: "2026-12" });
+    expect(result.ok && result.notifications).toEqual([{ userId: ming.id, kind: "uncharged.fine_received", month: "2026-12" }]);
+
+    if (result.ok) await rules.commands.cancelFineReceived(admin, result.value.id, { reason: "按錯了" });
+    await rules.commands.disableUser(admin, ming.id);
+    const disabled = await rules.commands.markFineReceived(admin, { userId: ming.id, month: "2026-12" });
+    expect(disabled.ok && disabled.notifications).toEqual([]);
+  });
+
+  it("標記和取消都寫進操作紀錄：操作的人、角色、管道、時間，對象是哪位使用者哪個月，以及備註和原因", async () => {
+    const { ming } = await violations(3);
+    const boss = await withRole(await user("林總"), "super_manager");
+
+    const marked = await rules.commands.markFineReceived(platform(boss), { userId: ming.id, month: "2026-12", note: "現金" });
+    if (!marked.ok) throw new Error(marked.error.message);
+    await rules.commands.cancelFineReceived({ ...admin, now: later }, marked.value.id, { reason: "按錯了" });
+    // 被拒絕的標記和取消不寫
+    await rules.commands.markFineReceived(admin, { userId: ming.id, month: "2026-11" });
+    await rules.commands.cancelFineReceived(admin, marked.value.id, { reason: "再取消" });
+
+    const target = { type: "uncharged_fine", id: marked.value.id };
+    expect(await store.auditLog.list({ action: "uncharged.fine_received" })).toEqual([
+      {
+        id: expect.any(Number),
+        occurredAt: now,
+        actor: { type: "user", userId: boss.id },
+        actorRole: "super_manager",
+        channel: "platform",
+        action: "uncharged.fine_received",
+        target,
+        summary: { userId: ming.id, userName: "王小明", month: "2026-12", monthCount: 3, note: "現金" },
+      },
+    ]);
+    expect(await store.auditLog.list({ action: "uncharged.fine_cancelled" })).toEqual([
+      {
+        id: expect.any(Number),
+        occurredAt: later,
+        actor: admin.actor,
+        actorRole: "system_admin",
+        channel: "platform",
+        action: "uncharged.fine_cancelled",
+        target,
+        summary: { userId: ming.id, userName: "王小明", month: "2026-12", note: "現金", reason: "按錯了" },
+      },
+    ]);
+    expect((await store.auditLog.list({ userId: ming.id })).map((e) => e.action).slice(0, 2)).toEqual(["uncharged.fine_cancelled", "uncharged.fine_received"]);
+  });
+
+  it("標記的交易先鎖住當事人，才計算次數、寫入（和同一個人的未充電回報、撤銷輪流算次數）", async () => {
+    const { ming } = await violations(3);
+    const calls: string[] = [];
+    const wrapped: Store = {
+      ...store,
+      transaction: (fn) =>
+        store.transaction((tx) =>
+          fn({
+            ...tx,
+            users: { ...tx.users, lock: (id) => (calls.push(`user ${id}`), tx.users.lock(id)) },
+            unchargedViolations: { ...tx.unchargedViolations, list: (f) => (calls.push("count"), tx.unchargedViolations.list(f)) },
+            unchargedFines: { ...tx.unchargedFines, insert: (f) => (calls.push("insert"), tx.unchargedFines.insert(f)) },
+          }),
+        ),
+    };
+
+    const result = await createReservationRules(wrapped).commands.markFineReceived(admin, { userId: ming.id, month: "2026-12" });
+
+    expect(result.ok).toBe(true);
+    expect(calls).toEqual([`user ${ming.id}`, "count", "insert"]);
+  });
+
+  it("使用者某月的違規帶著是否已標記收訖：標記後是 true，取消後是 false；別人的標記不算", async () => {
+    const { ming } = await violations(3);
+    const hua = await user("李小華");
+    expect((await rules.queries.userUnchargedMonth(ming.id, "2026-12")).fineReceived).toBe(false);
+
+    const marked = await rules.commands.markFineReceived(admin, { userId: ming.id, month: "2026-12" });
+    if (!marked.ok) throw new Error(marked.error.message);
+    expect((await rules.queries.userUnchargedMonth(ming.id, "2026-12")).fineReceived).toBe(true);
+    expect((await rules.queries.userUnchargedMonth(ming.id, "2026-11")).fineReceived).toBe(false);
+    expect((await rules.queries.userUnchargedMonth(hua.id, "2026-12")).fineReceived).toBe(false);
+
+    await rules.commands.cancelFineReceived(admin, marked.value.id, { reason: "按錯了" });
+    expect((await rules.queries.userUnchargedMonth(ming.id, "2026-12")).fineReceived).toBe(false);
   });
 });

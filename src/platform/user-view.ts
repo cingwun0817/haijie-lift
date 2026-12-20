@@ -1,4 +1,4 @@
-// 使用者的唯讀平台（docs/spec.md 5.1）：某天車況、我的預約（今天以後）與自己本月的未充電違規。
+// 使用者的唯讀平台（docs/spec.md 5.1）：某天車況、我的預約（今天以後）與自己本月的未充電違規和罰款收訖狀態。
 // 只把畫面需要的欄位帶出來：不含預約人的電話、工種、別人預約的備註，不含報修內容、操作紀錄或過去的預約。
 
 import { isDateString, taipeiDate, taipeiMonth } from "@/lib/taipei-time";
@@ -57,8 +57,8 @@ export type UserPlatformView = {
   sites: { id: number; name: string }[];
   days: UserLiftDay[];
   mine: UserReservation[];
-  /** 自己本月（台灣時間的自然月，依使用日）未撤銷的未充電違規和次數；看不到別人的 */
-  uncharged: { month: string; count: number; violations: UserUnchargedViolation[] };
+  /** 自己本月（台灣時間的自然月，依使用日）未撤銷的未充電違規和次數，以及本月是否已標記罰款收訖；看不到別人的 */
+  uncharged: { month: string; count: number; violations: UserUnchargedViolation[]; fineReceived: boolean };
 };
 
 /**
@@ -91,7 +91,7 @@ export async function loadUserPlatform(
     userId === null ? Promise.resolve([]) : rules.queries.myReservations(userId, now),
     rules.queries.openRepairCounts(),
     // 系統管理員不是使用者，沒有自己的違規
-    userId === null ? Promise.resolve({ month, count: 0, violations: [] }) : rules.queries.userUnchargedMonth(userId, month),
+    userId === null ? Promise.resolve({ month, count: 0, violations: [], fineReceived: false }) : rules.queries.userUnchargedMonth(userId, month),
   ]);
   return {
     window: reservationWindow(now),
@@ -131,6 +131,7 @@ export async function loadUserPlatform(
         liftCode: v.liftCode,
         reportedAt: v.reportedAt,
       })),
+      fineReceived: uncharged.fineReceived,
     },
   };
 }
