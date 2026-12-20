@@ -1,4 +1,4 @@
-// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後的段不在列表範圍時的篩選條件（#127）、補登失敗時的說明、連帶取消的日子（#74）。
+// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、連帶取消的日子（#74）。
 import { describe, expect, it } from "vitest";
 import type { Lift, Reservation, ReservationListItem, Site } from "@/reservation/types";
 import { cancelledDaysItems, compareByCreatedAt, compareByDateRange, reservationRow, reserveErrorView, revealFilter, segmentsOf, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
@@ -243,6 +243,32 @@ describe("處理後的段不在目前的列表範圍內", () => {
     expect(revealFilter(filter({ user: 7, lift: lift3.id }), [seg(9, "2026-12-22", "2026-12-23", { liftId: lift5.id, siteId: south.id }, lift5, south)])).toEqual({
       hidden: 1,
       filter: filter({ user: 7, lift: null }),
+    });
+  });
+
+  describe("補登後補好的那段（#128）", () => {
+    it("補登的動作回傳的那段：只列出補好的那一筆，有效的日子、車、廠區、使用者照預約", () => {
+      const reserved = item(reservation({ id: 21, startDate: "2026-11-10", endDate: "2026-11-12", activeRange: { from: "2026-11-10", to: "2026-11-12" }, activeDays: 3, liftId: lift5.id, siteId: south.id, liftCode: "5", liftSerialNumber: "SN-5" }), lift5, south);
+      const other = item(reservation({ id: 4, startDate: "2026-11-11", endDate: "2026-11-11", activeRange: { from: "2026-11-11", to: "2026-11-11" }, activeDays: 1 }));
+
+      expect(segmentsOf([other, reserved], [21], TODAY).map((s) => [s.id, s.activeFrom, s.activeTo, s.liftId, s.siteId, s.liftLabel, s.userId])).toEqual([
+        [21, "2026-11-10", "2026-11-12", lift5.id, south.id, "南廠 5", 7],
+      ]);
+    });
+
+    it("補登上個月：在目前日期範圍以外，提示並把範圍往前擴大到涵蓋它", () => {
+      expect(revealFilter(filter(), [seg(21, "2026-11-10", "2026-11-12")])).toEqual({ hidden: 1, filter: filter({ from: "2026-11-10" }) });
+    });
+
+    it("補登的車、廠區和篩選的不同：清掉車和廠區的篩選，使用者篩選保留", () => {
+      expect(revealFilter(filter({ site: north.id, lift: lift3.id, user: 7 }), [seg(21, "2026-12-22", "2026-12-23", { liftId: lift5.id, siteId: south.id }, lift5, south)])).toEqual({
+        hidden: 1,
+        filter: filter({ site: null, lift: null, user: 7 }),
+      });
+    });
+
+    it("補好的那段已經在列表上：不提示", () => {
+      expect(revealFilter(filter({ site: north.id, lift: lift3.id, user: 7 }), [seg(21, "2026-12-22", "2026-12-23")])).toBeNull();
     });
   });
 });

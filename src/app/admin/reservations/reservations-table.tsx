@@ -86,7 +86,7 @@ export function ReservationsTable({
     setDialogOpen(false);
     router.refresh();
   };
-  // 處理後的段不在列表範圍內時，「顯示這段」換成看得到它們的篩選條件；換網址會重新讀取列表
+  // 處理後（取消、改派、補登）的段不在列表範圍內時，「顯示這段」換成看得到它們的篩選條件；換網址會重新讀取列表
   const reveal = (next: ReservationFilterValues) => {
     setDialogOpen(false);
     go(next);
@@ -318,6 +318,7 @@ export function ReservationsTable({
             initial={{ date: today, siteId: filter.site !== null && reserveSites.some((s) => s.id === filter.site) ? filter.site : undefined }}
             users={reserveUsers}
             sites={reserveSites}
+            list={{ filter, onReveal: reveal }}
             onCancel={() => setDialogOpen(false)}
             onDone={done}
           />

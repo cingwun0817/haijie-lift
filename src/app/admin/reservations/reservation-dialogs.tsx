@@ -71,12 +71,14 @@ const toDate = (d: Dayjs) => d.format("YYYY-MM-DD");
  * 再選廠區、那段日期整段可以預約的車，然後選使用者、填備註。
  * 有一天卡住時整段不成立，日期欄位列出原因和卡住的日期。
  * 從車況表點空格子開啟時，自走車已經決定（fixed），開始日預設是那一格。
+ * 從預約列表開啟（list）、補好的那段不在列表範圍內時，列出那段並提示，可一鍵顯示；看得到時直接關掉。
  */
 export function ReserveForm({
   initial,
   fixed,
   users,
   sites,
+  list,
   onCancel,
   onDone,
 }: {
@@ -87,6 +89,8 @@ export function ReserveForm({
   users: UserOption[];
   /** 使用中的廠區 */
   sites: SiteOption[];
+  /** 從預約列表開啟時：補好的那段不在列表範圍內就提示（車況表不給） */
+  list?: ListContext;
   onCancel: () => void;
   onDone: () => void;
 }) {
@@ -94,6 +98,8 @@ export function ReserveForm({
   const done = useDoneMessage();
   const [form] = Form.useForm<ReserveValues>();
   const [pending, startTransition] = useTransition();
+  // 補好的那段不在列表範圍內時才有值：改成列出那段和提示
+  const [reserved, setReserved] = useState<ReservationRow[] | null>(null);
   const dates = Form.useWatch("dates", form);
   const siteId = Form.useWatch("siteId", form);
   const from = dates?.[0] ? toDate(dates[0]) : null;
@@ -120,8 +126,11 @@ export function ReserveForm({
         return;
       }
       done(result, "已補登預約");
-      onDone();
+      if (list && revealFilter(list.filter, result.segments)) setReserved(result.segments);
+      else onDone();
     });
+
+  if (reserved) return <Segments heading="補好的這段：" segments={reserved} list={list} onDone={onDone} />;
 
   return (
     <Form<ReserveValues>
@@ -204,10 +213,13 @@ export type ListContext = { filter: ReservationFilterValues; onReveal: (filter: 
  * 「顯示這段」把列表的篩選條件改成看得到全部的段（onReveal）
  */
 function Segments({
+  heading,
   segments,
   list,
   onDone,
 }: {
+  /** 列出各段前的說明；沒給時是「處理後這段預約是以下 N 段：」 */
+  heading?: string;
   segments: ReservationRow[];
   list?: ListContext;
   onDone: () => void;
@@ -216,7 +228,7 @@ function Segments({
   return (
     <Flex vertical gap={16} style={{ marginTop: 20 }}>
       <Typography.Text>
-        {segments.length === 0 ? "這段預約已經沒有有效的日子。" : `處理後這段預約是以下 ${segments.length} 段：`}
+        {segments.length === 0 ? "這段預約已經沒有有效的日子。" : (heading ?? `處理後這段預約是以下 ${segments.length} 段：`)}
       </Typography.Text>
       {segments.length > 0 && (
         <Flex vertical style={{ border: "1px solid #e5e7eb", borderRadius: 8 }}>
