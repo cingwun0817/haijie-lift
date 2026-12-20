@@ -530,6 +530,8 @@ export function BoardView({
               userName: dialog.cell.userName ?? "",
               note: dialog.cell.note,
             }}
+            today={today}
+            clickedDate={dialog.cell.date}
             onClose={() => setDialogOpen(false)}
             onDone={done}
           />

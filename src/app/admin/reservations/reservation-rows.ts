@@ -172,6 +172,17 @@ export function revealFilter(
   return { hidden, filter: { ...filter, from, to, site, lift, user } };
 }
 
+/** 「取消／改派」打開時預設處理的日子：從車況表點某一格進來時只有那一天（clicked），沒有點特定日期時是整段有效的日子（#151） */
+export function defaultManageDays(reservation: Pick<ManagedReservation, "activeFrom" | "activeTo">, clicked?: string): DateRange {
+  return clicked === undefined ? { from: reservation.activeFrom, to: reservation.activeTo } : { from: clicked, to: clicked };
+}
+
+/** 選的日子裡已經過去的那幾天（早於台灣時間的今天，今天不算過去）；沒有時是 null（#151） */
+export function pastDays(days: DateRange, today: string): DateRange | null {
+  if (days.from >= today) return null;
+  return { from: days.from, to: days.to < today ? days.to : addDaysToDate(today, -1) };
+}
+
 /** 補登表單上要標示錯誤的欄位；null 表示不對應任何欄位，用提示訊息顯示 */
 export type ReserveErrorField = "dates" | "userId" | "liftId" | null;
 
