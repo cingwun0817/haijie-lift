@@ -1,38 +1,17 @@
 "use client";
 
-import { DownloadOutlined, EnvironmentOutlined, HistoryOutlined } from "@ant-design/icons";
+import { DownloadOutlined, EnvironmentOutlined, FilterOutlined, HistoryOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, DatePicker, Empty, Flex, Select, Table, Tag, Typography, type TableColumnsType } from "antd";
 import dayjs from "dayjs";
 import { usePathname, useRouter } from "next/navigation";
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import { CHANNEL_LABEL, type ActorRole, type AuditAction, type Channel } from "@/reservation/types";
+import { CardList, ListCard, ResponsiveList } from "../card-list/card-list";
+import cardStyles from "../card-list/card-list.module.css";
+import { filterToggleLabel, type AuditFilterValues, type AuditRow } from "./audit-log-rows";
+import styles from "./audit-log.module.css";
 
-/** 列表的一列：只放畫面用得到的欄位，時間已經轉成台灣時間的文字 */
-export type AuditRow = {
-  id: number;
-  occurredAt: string;
-  actorName: string;
-  isSystemAdmin: boolean;
-  actorRole: ActorRole;
-  actorRoleLabel: string;
-  channel: Channel;
-  channelLabel: string;
-  actionLabel: string;
-  targetLabel: string;
-  detail: string;
-};
-
-/** 目前的篩選條件；null 是不篩選。日期是台灣時間的 YYYY-MM-DD */
-export type AuditFilterValues = {
-  from: string | null;
-  to: string | null;
-  user: number | null;
-  lift: number | null;
-  site: number | null;
-  action: AuditAction | null;
-  role: ActorRole | null;
-  channel: Channel | null;
-};
+export type { AuditFilterValues, AuditRow } from "./audit-log-rows";
 
 type Option<T> = { value: T; label: string };
 
@@ -73,6 +52,43 @@ function useFilterNavigation(filter: AuditFilterValues) {
   return { go, pending };
 }
 
+/** 操作者的角色和管道標籤；系統管理員的名字就是角色，不再重複。表格和卡片共用 */
+function ActorTags({ row }: { row: AuditRow }) {
+  return (
+    <Flex gap={4} wrap>
+      {!row.isSystemAdmin && (
+        <Tag color={ROLE_COLOR[row.actorRole]} style={{ marginInlineEnd: 0 }}>
+          {row.actorRoleLabel}
+        </Tag>
+      )}
+      <Tag color={row.channel === "chat" ? "green" : "geekblue"} variant="outlined" style={{ marginInlineEnd: 0 }}>
+        {row.channelLabel}
+      </Tag>
+    </Flex>
+  );
+}
+
+/** 手機的操作紀錄卡片（#144）：第一行動作和時間，往下是操作者（含角色、管道）、對象，有內容才顯示內容 */
+function AuditCard({ row }: { row: AuditRow }) {
+  return (
+    <ListCard
+      title={<div className={cardStyles.cardTitle}>{row.actionLabel}</div>}
+      tag={
+        <Typography.Text type="secondary" className={styles.cardTime}>
+          {row.occurredAt}
+        </Typography.Text>
+      }
+    >
+      <Flex gap={6} align="center" wrap>
+        <Typography.Text strong={!row.isSystemAdmin}>{row.actorName}</Typography.Text>
+        <ActorTags row={row} />
+      </Flex>
+      <div className={styles.cardTarget}>{row.targetLabel}</div>
+      {row.detail && <div className={styles.cardDetail}>{row.detail}</div>}
+    </ListCard>
+  );
+}
+
 export function AuditLogTable({
   rows,
   truncated,
@@ -96,6 +112,24 @@ export function AuditLogTable({
 }) {
   const { go, pending } = useFilterNavigation(filter);
   const filtered = Object.values(filter).some((v) => v !== null);
+  // 手機上日期範圍以外的篩選收在「篩選」按鈕裡，按了才展開；桌機一律顯示
+  const [moreOpen, setMoreOpen] = useState(false);
+  // 手機的卡片清單自己分頁；改篩選條件後回到第 1 頁（跟表格一樣）
+  const filterKey = JSON.stringify(filter);
+  const [cardPage, setCardPage] = useState(1);
+  const [cardPageFilter, setCardPageFilter] = useState(filterKey);
+  if (cardPageFilter !== filterKey) {
+    setCardPageFilter(filterKey);
+    setCardPage(1);
+  }
+  // 沒有紀錄時的提示；表格和卡片清單共用
+  const empty = (
+    <Empty
+      image={<HistoryOutlined style={{ fontSize: 40, color: "#cbd5e1" }} />}
+      styles={{ image: { height: 48 } }}
+      description={filtered ? "沒有符合條件的操作紀錄" : "還沒有操作紀錄"}
+    />
+  );
 
   const columns: TableColumnsType<AuditRow> = [
     {
@@ -113,17 +147,7 @@ export function AuditLogTable({
           <Typography.Text strong={!r.isSystemAdmin} ellipsis>
             {r.actorName}
           </Typography.Text>
-          <Flex gap={4} wrap>
-            {/* 系統管理員的名字就是角色，不再重複 */}
-            {!r.isSystemAdmin && (
-              <Tag color={ROLE_COLOR[r.actorRole]} style={{ marginInlineEnd: 0 }}>
-                {r.actorRoleLabel}
-              </Tag>
-            )}
-            <Tag color={r.channel === "chat" ? "green" : "geekblue"} variant="outlined" style={{ marginInlineEnd: 0 }}>
-              {r.channelLabel}
-            </Tag>
-          </Flex>
+          <ActorTags row={r} />
         </Flex>
       ),
     },
@@ -152,80 +176,98 @@ export function AuditLogTable({
         </Button>
       </Flex>
 
-      <Flex gap={8} wrap>
-        <DatePicker.RangePicker
-          aria-label="篩選日期範圍"
-          allowEmpty={[true, true]}
-          value={[filter.from ? dayjs(filter.from) : null, filter.to ? dayjs(filter.to) : null]}
-          onChange={(range) =>
-            go({ from: range?.[0]?.format("YYYY-MM-DD") ?? null, to: range?.[1]?.format("YYYY-MM-DD") ?? null })
-          }
-          placeholder={["開始日期", "結束日期"]}
-          style={{ width: 260 }}
-        />
-        <Select<number>
-          aria-label="篩選使用者"
-          placeholder="全部使用者"
-          allowClear
-          showSearch={{ optionFilterProp: "label" }}
-          value={filter.user ?? undefined}
-          onChange={(v) => go({ user: v ?? null })}
-          options={options.users}
-          style={{ width: 160 }}
-        />
-        <Select<number>
-          aria-label="篩選自走車"
-          placeholder="全部自走車"
-          allowClear
-          showSearch={{ optionFilterProp: "label" }}
-          value={filter.lift ?? undefined}
-          onChange={(v) => go({ lift: v ?? null })}
-          options={options.lifts}
-          style={{ width: 170 }}
-        />
-        <Select<number>
-          aria-label="篩選廠區"
-          placeholder="全部廠區"
-          allowClear
-          prefix={<EnvironmentOutlined style={{ color: "#94a3b8" }} />}
-          value={filter.site ?? undefined}
-          onChange={(v) => go({ site: v ?? null })}
-          options={options.sites}
-          style={{ width: 160 }}
-        />
-        <Select<AuditAction>
-          aria-label="篩選動作"
-          placeholder="全部動作"
-          allowClear
-          showSearch={{ optionFilterProp: "label" }}
-          value={filter.action ?? undefined}
-          onChange={(v) => go({ action: v ?? null })}
-          options={options.actions}
-          style={{ width: 160 }}
-        />
-        <Select<ActorRole>
-          aria-label="篩選角色"
-          placeholder="全部角色"
-          allowClear
-          value={filter.role ?? undefined}
-          onChange={(v) => go({ role: v ?? null })}
-          options={options.roles}
-          style={{ width: 140 }}
-        />
-        <Select<Channel>
-          aria-label="篩選操作管道"
-          placeholder="全部管道"
-          allowClear
-          value={filter.channel ?? undefined}
-          onChange={(v) => go({ channel: v ?? null })}
-          options={[
-            { value: "chat", label: CHANNEL_LABEL.chat },
-            { value: "platform", label: CHANNEL_LABEL.platform },
-          ]}
-          style={{ width: 130 }}
-        />
-        {filtered && <Button onClick={() => go(EMPTY_FILTER)}>清除篩選</Button>}
-      </Flex>
+      {/* 手機：第一行日期範圍和「篩選」按鈕，其他篩選按了才展開；桌機：全部排成整齊的格子（#144） */}
+      <div className={styles.filters}>
+        <div className={styles.primary}>
+          <DatePicker.RangePicker
+            aria-label="篩選日期範圍"
+            allowEmpty={[true, true]}
+            value={[filter.from ? dayjs(filter.from) : null, filter.to ? dayjs(filter.to) : null]}
+            onChange={(range) =>
+              go({ from: range?.[0]?.format("YYYY-MM-DD") ?? null, to: range?.[1]?.format("YYYY-MM-DD") ?? null })
+            }
+            placeholder={["開始日期", "結束日期"]}
+            className={styles.range}
+          />
+          <Button
+            className={styles.toggle}
+            icon={<FilterOutlined />}
+            aria-expanded={moreOpen}
+            aria-controls="audit-log-more-filters"
+            onClick={() => setMoreOpen((v) => !v)}
+          >
+            {filterToggleLabel(filter)}
+          </Button>
+        </div>
+        <div id="audit-log-more-filters" className={moreOpen ? `${styles.more} ${styles.open}` : styles.more}>
+          <Select<number>
+            aria-label="篩選使用者"
+            placeholder="全部使用者"
+            allowClear
+            showSearch={{ optionFilterProp: "label" }}
+            value={filter.user ?? undefined}
+            onChange={(v) => go({ user: v ?? null })}
+            options={options.users}
+            className={styles.select}
+          />
+          <Select<number>
+            aria-label="篩選自走車"
+            placeholder="全部自走車"
+            allowClear
+            showSearch={{ optionFilterProp: "label" }}
+            value={filter.lift ?? undefined}
+            onChange={(v) => go({ lift: v ?? null })}
+            options={options.lifts}
+            className={styles.select}
+          />
+          <Select<number>
+            aria-label="篩選廠區"
+            placeholder="全部廠區"
+            allowClear
+            prefix={<EnvironmentOutlined style={{ color: "#94a3b8" }} />}
+            value={filter.site ?? undefined}
+            onChange={(v) => go({ site: v ?? null })}
+            options={options.sites}
+            className={styles.select}
+          />
+          <Select<AuditAction>
+            aria-label="篩選動作"
+            placeholder="全部動作"
+            allowClear
+            showSearch={{ optionFilterProp: "label" }}
+            value={filter.action ?? undefined}
+            onChange={(v) => go({ action: v ?? null })}
+            options={options.actions}
+            className={styles.select}
+          />
+          <Select<ActorRole>
+            aria-label="篩選角色"
+            placeholder="全部角色"
+            allowClear
+            value={filter.role ?? undefined}
+            onChange={(v) => go({ role: v ?? null })}
+            options={options.roles}
+            className={styles.select}
+          />
+          <Select<Channel>
+            aria-label="篩選操作管道"
+            placeholder="全部管道"
+            allowClear
+            value={filter.channel ?? undefined}
+            onChange={(v) => go({ channel: v ?? null })}
+            options={[
+              { value: "chat", label: CHANNEL_LABEL.chat },
+              { value: "platform", label: CHANNEL_LABEL.platform },
+            ]}
+            className={styles.select}
+          />
+          {filtered && (
+            <Button className={styles.clear} onClick={() => go(EMPTY_FILTER)}>
+              清除篩選
+            </Button>
+          )}
+        </div>
+      </div>
 
       {truncated && (
         <Alert
@@ -237,21 +279,26 @@ export function AuditLogTable({
 
       <Card variant="borderless" styles={{ body: { padding: 0 } }}>
         <div style={{ opacity: pending ? 0.5 : 1, transition: "opacity .15s" }}>
-          <Table<AuditRow>
-            rowKey="id"
-            columns={columns}
-            dataSource={rows}
-            pagination={{ pageSize: 50, hideOnSinglePage: true, showSizeChanger: false }}
-            scroll={{ x: 960 }}
-            locale={{
-              emptyText: (
-                <Empty
-                  image={<HistoryOutlined style={{ fontSize: 40, color: "#cbd5e1" }} />}
-                  styles={{ image: { height: 48 } }}
-                  description={filtered ? "沒有符合條件的操作紀錄" : "還沒有操作紀錄"}
-                />
-              ),
-            }}
+          <ResponsiveList
+            cards={
+              <CardList
+                items={rows}
+                page={cardPage}
+                onPageChange={setCardPage}
+                empty={empty}
+                renderCard={(r) => <AuditCard key={r.id} row={r} />}
+              />
+            }
+            table={
+              <Table<AuditRow>
+                rowKey="id"
+                columns={columns}
+                dataSource={rows}
+                pagination={{ pageSize: 50, hideOnSinglePage: true, showSizeChanger: false }}
+                scroll={{ x: 960 }}
+                locale={{ emptyText: empty }}
+              />
+            }
           />
         </div>
       </Card>
