@@ -149,7 +149,7 @@ function StatusConfirm({
       {to === "retired" && (
         <Typography.Paragraph style={{ margin: 0 }}>
           除役後這台車不再出現在 LINE 車況卡片和車況表上，<Typography.Text strong>而且不能復原</Typography.Text>
-          。過去的預約和操作紀錄會保留。
+          。過去的預約和操作紀錄會保留。除役後只能改備註，車號和出廠序號仍然占用；要改請先改好再除役。
         </Typography.Paragraph>
       )}
       {to === "available" && (

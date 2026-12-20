@@ -76,8 +76,10 @@ function fail(error: RuleError): { ok: false; error: RuleError } {
   return { ok: false, error };
 }
 
-function liftCodeTaken(site: Site, code: string): RuleError {
-  return { code: "lift_code_taken", message: `${site.name}已經有車號「${code}」的自走車` };
+/** 同一廠區已經有這個車號（包括已除役的車）；holder 是目前用這個車號的車 */
+function liftCodeTaken(site: Site, code: string, holder: Lift | null): RuleError {
+  const retired = holder?.status === "retired" ? `（${LIFT_STATUS_LABEL.retired}）` : "";
+  return { code: "lift_code_taken", message: `${site.name}已經有車號「${code}」的自走車${retired}` };
 }
 
 /** 出廠序號已經用在別台車（包括已除役的） */
@@ -734,7 +736,8 @@ export function createReservationRules(store: Store) {
       return { code: "lift_serial_taken", message: `出廠序號「${lift.serialNumber}」已經用在別台自走車` };
     }
     const site = await store.sites.findById(siteId);
-    return liftCodeTaken(site ?? { id: siteId, name: "", status: "active" }, lift.code ?? "");
+    const holder = lift.code === null ? null : await store.lifts.findByCode(siteId, lift.code);
+    return liftCodeTaken(site ?? { id: siteId, name: "", status: "active" }, lift.code ?? "", holder);
   }
 
   /**
@@ -892,7 +895,8 @@ export function createReservationRules(store: Store) {
           const site = await tx.sites.lock(raw.siteId);
           if (!site) return siteNotFound();
           if (site.status !== "active") return siteDisabled(site);
-          if (input.code !== null && (await tx.lifts.findByCode(site.id, input.code))) return liftCodeTaken(site, input.code);
+          const codeHolder = input.code === null ? null : await tx.lifts.findByCode(site.id, input.code);
+          if (input.code !== null && codeHolder) return liftCodeTaken(site, input.code, codeHolder);
           const holder = await tx.lifts.findBySerialNumber(input.serialNumber);
           if (holder) return liftSerialTaken(input.serialNumber, holder, await tx.sites.findById(holder.siteId));
           // 廠區鎖讓同一個廠區的新增、換入排隊，所以這裡數到的車包含先完成的那幾筆
@@ -962,7 +966,8 @@ export function createReservationRules(store: Store) {
           const from = before.siteId === to.id ? to : await tx.sites.findById(before.siteId);
           if (before.siteId === to.id) return invalid(`自走車 ${labelOf(before, from)} 已經在${to.name}`);
           if (to.status !== "active") return siteDisabled(to);
-          if (code.code !== null && (await tx.lifts.findByCode(to.id, code.code))) return liftCodeTaken(to, code.code);
+          const codeHolder = code.code === null ? null : await tx.lifts.findByCode(to.id, code.code);
+          if (code.code !== null && codeHolder) return liftCodeTaken(to, code.code, codeHolder);
           const full = checkSiteHasRoom(to, await tx.lifts.list());
           if (full) return full;
           if (upcoming.length > 0 && !input.confirmed) {
@@ -1033,7 +1038,7 @@ export function createReservationRules(store: Store) {
           }
           if (nextCode !== null && nextCode !== before.code) {
             const taken = await tx.lifts.findByCode(before.siteId, nextCode);
-            if (taken && taken.id !== liftId) return liftCodeTaken(site ?? { id: before.siteId, name: "", status: "active" }, nextCode);
+            if (taken && taken.id !== liftId) return liftCodeTaken(site ?? { id: before.siteId, name: "", status: "active" }, nextCode, taken);
           }
           const after = await tx.lifts.update(liftId, { name, note, code: nextCode });
           if (!after) return liftNotFound();
