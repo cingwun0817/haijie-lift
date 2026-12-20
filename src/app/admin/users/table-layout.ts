@@ -9,8 +9,10 @@ import type { User } from "@/reservation/types";
 export const USER_COLUMN_WIDTH = {
   name: 104,
   status: 90,
-  role: 160,
-  phone: 140,
+  // 角色下拉選單寬 116px；「待確認」放不下時換到下一行
+  role: 152,
+  // 放得下最長的 +886 國際格式（13 碼）加複製圖示
+  phone: 156,
   trade: 90,
   reservationDays: 100,
   note: 120,
