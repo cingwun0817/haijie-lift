@@ -584,7 +584,7 @@ export type Notification =
   | { userId: number; kind: "user.activated" }
   /** 未充電違規成立：usageDate 那天使用的 lift（回報當時的廠區和車號）未充電，monthCount 是使用日所在月份的違規次數（含這筆） */
   | { userId: number; kind: "uncharged.recorded"; usageDate: string; lift: NotifiedLift; monthCount: number }
-  /** 未充電違規被撤銷：usageDate、lift 同 uncharged.recorded，reason 是撤銷的原因，monthCount 是撤銷後使用日所在月份的違規次數 */
+  /** 未充電違規被撤銷：usageDate、lift 同 uncharged.recorded，reason 是撤銷的原因，monthCount 是撤銷後使用日所在月份（不一定是本月）的違規次數 */
   | { userId: number; kind: "uncharged.revoked"; usageDate: string; lift: NotifiedLift; reason: string; monthCount: number }
   /** 違規次數達 UNCHARGED_MONTHLY_LIMIT 以上：month 是 YYYY-MM，monthCount 是那個月目前的次數 */
   | { userId: number; kind: "uncharged.limit_reached"; violator: { id: number; name: string }; month: string; monthCount: number }

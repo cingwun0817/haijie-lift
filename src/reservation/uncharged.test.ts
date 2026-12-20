@@ -752,6 +752,33 @@ describe("撤銷未充電違規", () => {
     expect((await rules.commands.revokeUncharged(admin, ids[2], { reason: "記錯了" })).ok).toBe(true);
   });
 
+  it("管理者只能撤銷角色是使用者的人的違規；誰都不能撤銷自己的違規；最高管理者、系統管理員可以撤銷管理者的", async () => {
+    const north = await site("北廠");
+    const worker = await user("陳工務", "public_works");
+    const manager = await withRole(await user("陳經理"), "manager");
+    const other = await withRole(await user("張經理"), "manager");
+    const boss = await withRole(await user("林總"), "super_manager");
+    const ids = new Map<User, number>();
+    for (const [i, u] of [manager, boss, other].entries()) {
+      const l = await lift(north, String(i + 1));
+      await reserve(u, l, "2026-12-20");
+      const r = await reportFromCard(worker, l);
+      if (!r.ok) throw new Error(r.error.message);
+      ids.set(u, r.value.violation.id);
+    }
+
+    const own = await rules.commands.revokeUncharged(platform(manager), ids.get(manager)!, { reason: "記錯了" });
+    const peer = await rules.commands.revokeUncharged(platform(manager), ids.get(other)!, { reason: "記錯了" });
+    const bossOwn = await rules.commands.revokeUncharged(platform(boss), ids.get(boss)!, { reason: "記錯了" });
+
+    expect(own).toEqual({ ok: false, error: { code: "forbidden", message: "不能撤銷自己的違規" } });
+    expect(peer).toEqual({ ok: false, error: { code: "forbidden", message: "管理者只能處理角色為使用者的人，張經理是管理者" } });
+    expect(bossOwn).toEqual({ ok: false, error: { code: "forbidden", message: "不能撤銷自己的違規" } });
+    expect(await store.unchargedViolations.list({ revoked: true })).toEqual([]);
+    expect((await rules.commands.revokeUncharged(platform(boss), ids.get(manager)!, { reason: "記錯了" })).ok).toBe(true);
+    expect((await rules.commands.revokeUncharged(admin, ids.get(boss)!, { reason: "記錯了" })).ok).toBe(true);
+  });
+
   it("撤銷不能復原：已撤銷的違規再撤銷一次被拒絕，原本的撤銷紀錄不變；找不到的違規也被拒絕", async () => {
     const { violation } = await recorded();
     await rules.commands.revokeUncharged(admin, violation.id, { reason: "記錯車了" });
@@ -874,6 +901,31 @@ describe("撤銷未充電違規", () => {
         },
       },
     ]);
+  });
+
+  it("撤銷的交易先鎖住當事人，才撤銷和計算次數（和同一個人的未充電回報輪流算次數）", async () => {
+    const { ming, violation } = await recorded();
+    const calls: string[] = [];
+    const wrapped: Store = {
+      ...store,
+      transaction: (fn) =>
+        store.transaction((tx) =>
+          fn({
+            ...tx,
+            users: { ...tx.users, lock: (id) => (calls.push(`user ${id}`), tx.users.lock(id)) },
+            unchargedViolations: {
+              ...tx.unchargedViolations,
+              revoke: (id, r) => (calls.push(`revoke ${id}`), tx.unchargedViolations.revoke(id, r)),
+              list: (f) => (calls.push("count"), tx.unchargedViolations.list(f)),
+            },
+          }),
+        ),
+    };
+
+    const result = await createReservationRules(wrapped).commands.revokeUncharged(admin, violation.id, { reason: "記錯了" });
+
+    expect(result.ok).toBe(true);
+    expect(calls).toEqual([`user ${ming.id}`, `revoke ${violation.id}`, "count"]);
   });
 
   it("被拒絕的撤銷（原因空白、已撤銷）不寫操作紀錄", async () => {

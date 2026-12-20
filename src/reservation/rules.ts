@@ -2076,6 +2076,7 @@ export function createReservationRules(store: Store) {
 
     /**
      * 管理者、最高管理者、系統管理員撤銷一筆記錯的未充電違規（GLOSSARY.md「未充電違規」），原因必填。
+     * 和其他管理動作一樣，管理者只能處理角色為使用者的人（cannotManage）；誰都不能撤銷自己的違規。
      * 撤銷不能復原，已撤銷的再撤銷一次回覆「已經撤銷過了」；撤銷後不算進違規次數，同一台車、同一個使用日可以重新回報成立。
      * 寫操作紀錄，並推播給當事人使用日、車、原因和本月目前的次數（當事人已停用時不推播）。
      */
@@ -2094,7 +2095,14 @@ export function createReservationRules(store: Store) {
         store.sites.findById(before.siteId),
         store.users.findById(before.userId),
       ]);
+      if (violator) {
+        if (ctx.actor.type === "user" && ctx.actor.userId === violator.id) return fail(forbidden("不能撤銷自己的違規"));
+        const denied = cannotManage(op, violator);
+        if (denied) return fail(denied);
+      }
       const outcome = await store.transaction(async (tx) => {
+        // 先鎖住當事人：未充電回報也先鎖住當事人才計數，兩邊輪流算次數，推播的次數才不會漏算另一邊的變動
+        await tx.users.lock(before.userId);
         const violation = await tx.unchargedViolations.revoke(before.id, { at: ctx.now, by: ctx.actor, reason });
         if (!violation) return null;
         const monthCount = (await tx.unchargedViolations.list({ userId: violation.userId, ...monthRangeOf(violation.usageDate), revoked: false })).length;

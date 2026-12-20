@@ -1704,7 +1704,7 @@ describe("維修中與除役", () => {
 });
 
 describe("撤銷未充電違規的推播", () => {
-  it("推播給當事人：使用日、車、撤銷原因和本月目前的違規次數", async () => {
+  it("推播給當事人：使用日、車、撤銷原因和使用日那個月目前的違規次數", async () => {
     const a01 = await createLift("A-01", "一號車");
     const ming = await activeUser("U2", "王小明");
     const worker = await activeUser("U1", "陳工務");
@@ -1727,11 +1727,11 @@ describe("撤銷未充電違規的推播", () => {
       {
         kind: "push",
         to: "U2",
-        messages: [expect.objectContaining({ type: "flex", altText: "12/12 使用的 北廠 A-01 未充電違規已撤銷，本月目前 0 次" })],
+        messages: [expect.objectContaining({ type: "flex", altText: "12/12 使用的 北廠 A-01 未充電違規已撤銷，12 月目前 0 次" })],
       },
     ]);
     expect(bubbles(pushes[0].messages)[0].texts).toEqual(
-      expect.arrayContaining(["未充電違規已撤銷", "使用日", "12/12（六）", "自走車", "北廠 A-01（一號車）", "撤銷原因", "那天有充電", "本月次數", "0 次"]),
+      expect.arrayContaining(["未充電違規已撤銷", "使用日", "12/12（六）", "自走車", "北廠 A-01（一號車）", "撤銷原因", "那天有充電", "12 月次數", "0 次"]),
     );
   });
 });
