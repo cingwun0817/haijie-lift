@@ -222,6 +222,19 @@ describe("出廠序號與車號", () => {
     });
   });
 
+  it("車號被已除役的車占用時，新增、改車號、換廠區的說明都標出已除役", async () => {
+    const old = await lift({ serialNumber: "SN-0001", code: "A-01" });
+    await rules.commands.setLiftStatus(admin, old.id, "retired");
+    const south = (await store.sites.insert({ name: "南廠", status: "active" })).id;
+    const pending = await lift({ serialNumber: "SN-0002" });
+    const southern = await lift({ serialNumber: "SN-0003", site: south });
+    const taken = { ok: false, error: { code: "lift_code_taken", message: "北廠已經有車號「A-01」的自走車（已除役）" } };
+
+    expect(await rules.commands.createLift(admin, { siteId, serialNumber: "SN-0004", code: "A-01", name: "車", note: "" })).toEqual(taken);
+    expect(await rules.commands.updateLift(admin, pending.id, { name: "車", note: "", code: "A-01" })).toEqual(taken);
+    expect(await rules.commands.moveLift(admin, southern.id, { siteId, code: "A-01" })).toEqual(taken);
+  });
+
   it("管理者可以給進場檢查中的車車號，寫進操作紀錄；和同廠區的車號重複時擋下", async () => {
     const pending = await lift({ serialNumber: "SN-0001" });
     await lift({ serialNumber: "SN-0002", code: "A-02" });

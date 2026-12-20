@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { FieldHint } from "./field-hint";
-import { liftCodeHint, RESERVE_DATES_HINT, REASSIGN_LIFT_HINT, MANAGE_DAYS_HINT, serialNumberHint } from "./field-hints";
+import { LIFT_CODE_RETIRED_HINT, liftCodeHint, RESERVE_DATES_HINT, REASSIGN_LIFT_HINT, MANAGE_DAYS_HINT, serialNumberHint } from "./field-hints";
 
 describe("欄位旁的 ⓘ 提示說明", () => {
   it("新增自走車的出廠序號：出廠就有、全系統不能重複，已除役的車也算", () => {
@@ -20,6 +20,11 @@ describe("欄位旁的 ⓘ 提示說明", () => {
 
   it("已經有車號時：不能清空，換廠區時才會清空", () => {
     expect(liftCodeHint("A-01")).toBe("進場檢查完的編號，同一廠區內不能重複；不能清空，換廠區時才會清空");
+  });
+
+  it("已除役的車：出廠序號和車號的說明都寫不能修改，不提修正、換廠區或填上車號", () => {
+    expect(serialNumberHint("retired")).toBe("車子出廠就有的編號；已除役的車不能修改");
+    expect(LIFT_CODE_RETIRED_HINT).toBe("進場檢查完的編號；已除役的車不能修改");
   });
 
   it("補登的日期：開始日不限，每段最多 14 天", () => {

@@ -138,8 +138,8 @@ describe("自走車的操作項目", () => {
     ]);
   });
 
-  it("已除役的車只有編輯、換廠區，沒有狀態變更項目", () => {
-    expect(liftActions({ status: "retired" })).toEqual([{ kind: "edit" }, { kind: "move" }]);
+  it("已除役的車只有編輯，沒有換廠區和狀態變更項目", () => {
+    expect(liftActions({ status: "retired" })).toEqual([{ kind: "edit" }]);
   });
 });
 
@@ -150,7 +150,7 @@ describe("手機卡片的「⋯」選單", () => {
     ]);
   });
 
-  it("已除役的車只有編輯、換廠區，沒有分隔線", () => {
-    expect(liftMenuEntries({ status: "retired" })).toEqual([{ kind: "edit" }, { kind: "move" }]);
+  it("已除役的車只有編輯，沒有換廠區和分隔線", () => {
+    expect(liftMenuEntries({ status: "retired" })).toEqual([{ kind: "edit" }]);
   });
 });
