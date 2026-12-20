@@ -1,0 +1,74 @@
+/* 預約管理的篩選列和手機卡片；卡片清單共用的樣式和 768px 的切換在 ../card-list */
+
+/* 篩選列：桌機排成一行（放不下時換行），兩個 .filterRow 不產生框，裡面的欄位直接排在 .filters 裡 */
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.filterRow {
+  display: contents;
+}
+
+.range {
+  width: 260px;
+}
+
+.site {
+  width: 160px;
+}
+
+.lift {
+  width: 170px;
+}
+
+.user {
+  width: 160px;
+}
+
+/* 桌機的「清除篩選」排在最後 */
+.clear {
+  order: 1;
+}
+
+/* 手機篩選最多兩行（#141）：第一行日期範圍和「清除篩選」，第二行廠區、自走車、使用者三個下拉平分 */
+@media (max-width: 767.98px) {
+  .filters {
+    flex-direction: column;
+  }
+
+  .filterRow {
+    display: flex;
+    gap: 8px;
+  }
+
+  .filterRow > * {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+  }
+
+  .filterRow > .clear {
+    flex: none;
+  }
+}
+
+/* 已取消的預約淡一點，跟表格的列一樣（#141） */
+.cancelled {
+  opacity: 0.6;
+}
+
+/* 卡片的一項：左邊是項目名稱，右邊是內容 */
+.field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.cardActions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
