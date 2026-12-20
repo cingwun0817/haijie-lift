@@ -5,6 +5,9 @@ import { App, Button, Card, Empty, Flex, Form, Modal, Select, Table, Tag, Typogr
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState, useTransition } from "react";
 import { REPAIR_STATUS_LABEL, REPAIR_TEXT_MAX_LENGTH, type RepairStatus } from "@/reservation/types";
+import { CardList, ListCard, ResponsiveList } from "../card-list/card-list";
+import cardStyles from "../card-list/card-list.module.css";
+import { LIST_PAGE_SIZE } from "../card-list/paging";
 import { CountedTextArea } from "../counted-text-area";
 import { resolveRepairAction } from "./actions";
 
@@ -81,6 +84,60 @@ function ResolveForm({ repair, onCancel, onSaved }: { repair: RepairRow; onCance
   );
 }
 
+function RepairStatusTag({ status }: { status: RepairStatus }) {
+  return (
+    <Tag color={status === "open" ? "red" : "success"} variant="filled">
+      {REPAIR_STATUS_LABEL[status]}
+    </Tag>
+  );
+}
+
+/** 使用者和管理者填的長文字：保留換行，太長的字串也會折行 */
+function LongText({ children }: { children: string }) {
+  return <span style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{children}</span>;
+}
+
+/** 已處理的報修：處理說明、處理的人和時間 */
+function Resolution({ repair }: { repair: RepairRow }) {
+  return (
+    <Flex vertical style={{ lineHeight: 1.4 }}>
+      {repair.resolution ? <LongText>{repair.resolution}</LongText> : <Typography.Text type="secondary">（沒有處理說明）</Typography.Text>}
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        {repair.resolverName} · {repair.resolvedAt}
+      </Typography.Text>
+    </Flex>
+  );
+}
+
+/** 手機的報修卡片：第一行自走車和狀態標籤，往下是序號、報修人和時間、故障描述；待處理的可以直接按「標記已處理」 */
+function RepairCard({ repair, onResolve }: { repair: RepairRow; onResolve: () => void }) {
+  return (
+    <ListCard title={<div className={cardStyles.cardTitle}>{repair.label}</div>} tag={<RepairStatusTag status={repair.status} />}>
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        {repair.serialNumber}　{repair.liftName}
+      </Typography.Text>
+      {repair.reportedAtSite && (
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          報修時在{repair.reportedAtSite}
+        </Typography.Text>
+      )}
+      <Typography.Text type="secondary">
+        {repair.reporterName} · {repair.reportedAt}
+      </Typography.Text>
+      <LongText>{repair.description}</LongText>
+      {repair.status === "open" ? (
+        <Button block icon={<CheckOutlined />} onClick={onResolve} aria-label={`標記已處理：${repair.label}`} style={{ marginTop: 8 }}>
+          標記已處理
+        </Button>
+      ) : (
+        <div style={{ marginTop: 4, paddingTop: 8, borderTop: "1px solid #f0f0f0" }}>
+          <Resolution repair={repair} />
+        </div>
+      )}
+    </ListCard>
+  );
+}
+
 export function RepairsTable({
   repairs,
   status,
@@ -96,6 +153,22 @@ export function RepairsTable({
   const router = useRouter();
   const { go, pending } = useFilterNavigation();
   const [resolving, setResolving] = useState<RepairRow | null>(null);
+  // 表格和手機的卡片清單共用同一個頁碼；篩選改變時（包含按上一頁回來）回到第 1 頁
+  const [page, setPage] = useState(1);
+  const filterKey = `${status}/${site ?? "all"}`;
+  const [pageFilterKey, setPageFilterKey] = useState(filterKey);
+  if (pageFilterKey !== filterKey) {
+    setPageFilterKey(filterKey);
+    setPage(1);
+  }
+
+  const empty = (
+    <Empty
+      image={<ToolOutlined style={{ fontSize: 40, color: "#cbd5e1" }} />}
+      styles={{ image: { height: 48 } }}
+      description={status === "open" ? "沒有待處理的報修" : "沒有符合條件的報修"}
+    />
+  );
 
   const columns: TableColumnsType<RepairRow> = [
     {
@@ -128,17 +201,13 @@ export function RepairsTable({
     {
       title: "故障描述",
       dataIndex: "description",
-      render: (d: string) => <span style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{d}</span>,
+      render: (d: string) => <LongText>{d}</LongText>,
     },
     {
       title: "狀態",
       dataIndex: "status",
       width: 90,
-      render: (s: RepairStatus) => (
-        <Tag color={s === "open" ? "red" : "success"} variant="filled">
-          {REPAIR_STATUS_LABEL[s]}
-        </Tag>
-      ),
+      render: (s: RepairStatus) => <RepairStatusTag status={s} />,
     },
     {
       title: "處理",
@@ -150,16 +219,7 @@ export function RepairsTable({
             標記已處理
           </Button>
         ) : (
-          <Flex vertical style={{ lineHeight: 1.4 }}>
-            {r.resolution ? (
-              <span style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{r.resolution}</span>
-            ) : (
-              <Typography.Text type="secondary">（沒有處理說明）</Typography.Text>
-            )}
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {r.resolverName} · {r.resolvedAt}
-            </Typography.Text>
-          </Flex>
+          <Resolution repair={r} />
         ),
     },
   ];
@@ -200,21 +260,26 @@ export function RepairsTable({
 
       <Card variant="borderless" styles={{ body: { padding: 0 } }}>
         <div style={{ opacity: pending ? 0.5 : 1, transition: "opacity .15s" }}>
-          <Table<RepairRow>
-            rowKey="id"
-            columns={columns}
-            dataSource={repairs}
-            pagination={{ pageSize: 20, hideOnSinglePage: true }}
-            scroll={{ x: 900 }}
-            locale={{
-              emptyText: (
-                <Empty
-                  image={<ToolOutlined style={{ fontSize: 40, color: "#cbd5e1" }} />}
-                  styles={{ image: { height: 48 } }}
-                  description={status === "open" ? "沒有待處理的報修" : "沒有符合條件的報修"}
-                />
-              ),
-            }}
+          <ResponsiveList
+            cards={
+              <CardList
+                items={repairs}
+                page={page}
+                onPageChange={setPage}
+                empty={empty}
+                renderCard={(r) => <RepairCard key={r.id} repair={r} onResolve={() => setResolving(r)} />}
+              />
+            }
+            table={
+              <Table<RepairRow>
+                rowKey="id"
+                columns={columns}
+                dataSource={repairs}
+                pagination={{ current: page, pageSize: LIST_PAGE_SIZE, hideOnSinglePage: true, showSizeChanger: false, onChange: setPage }}
+                scroll={{ x: 900 }}
+                locale={{ emptyText: empty }}
+              />
+            }
           />
         </div>
       </Card>

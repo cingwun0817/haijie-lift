@@ -55,8 +55,8 @@ export function CardList<T>({
   );
 }
 
-/** 一張卡片：第一行是標題、狀態標籤和右上角的「⋯」，其他內容由 children 往下排 */
-export function ListCard({ title, tag, more, children }: { title: ReactNode; tag: ReactNode; more: ReactNode; children: ReactNode }) {
+/** 一張卡片：第一行是標題、狀態標籤和右上角的「⋯」（沒有選單的列表不用給），其他內容由 children 往下排 */
+export function ListCard({ title, tag, more, children }: { title: ReactNode; tag: ReactNode; more?: ReactNode; children: ReactNode }) {
   return (
     <div className={styles.card}>
       <div className={styles.cardHead}>
