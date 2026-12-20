@@ -51,8 +51,10 @@ import {
   liftCodeText,
   liftDisplayStatus,
   liftMenuEntries,
+  liftStats,
   type LiftAction,
   type LiftFilter,
+  type LiftStat,
 } from "./lift-rows";
 import styles from "./lifts.module.css";
 import {
@@ -65,7 +67,7 @@ import {
   type LiftActionResult,
 } from "./actions";
 
-/** 顯示狀態（含進場檢查中）的標籤顏色和統計卡片的圓點 */
+/** 顯示狀態（含進場檢查中）的標籤顏色和狀態統計的圓點 */
 const STATUS: Record<LiftDisplayStatus, { label: string; color: string; dot: string }> = {
   available: { label: LIFT_DISPLAY_STATUS_LABEL.available, color: "success", dot: "#22c55e" },
   pending_check: { label: LIFT_DISPLAY_STATUS_LABEL.pending_check, color: "processing", dot: "#3b82f6" },
@@ -244,17 +246,39 @@ function labelOf(lift: Lift, sites: Map<number, Site>): string {
   return liftLabel(sites.get(lift.siteId)?.name ?? "", lift.code);
 }
 
-function StatCard({ label, value, dot }: { label: string; value: number; dot?: string }) {
+/** 統計的狀態圓點；「全部」沒有圓點 */
+function StatDot({ stat }: { stat: LiftStat }) {
+  if (stat.key === "all") return null;
+  return <span className={styles.statDot} style={{ background: STATUS[stat.key].dot }} />;
+}
+
+/** 電腦版的統計卡片 */
+function StatCard({ stat }: { stat: LiftStat }) {
   return (
     <Card variant="borderless" styles={{ body: { padding: "16px 20px" } }}>
       <Flex align="center" gap={8}>
-        {dot && <span style={{ width: 8, height: 8, borderRadius: "50%", background: dot }} />}
-        <Typography.Text type="secondary">{label}</Typography.Text>
+        <StatDot stat={stat} />
+        <Typography.Text type="secondary">{stat.label}</Typography.Text>
       </Flex>
       <Typography.Title level={3} style={{ margin: "6px 0 0" }}>
-        {value}
+        {stat.value}
       </Typography.Title>
     </Card>
+  );
+}
+
+/** 手機的統計：全部收成一行，放不下時橫向捲動 */
+function StatLine({ stats }: { stats: LiftStat[] }) {
+  return (
+    <div className={styles.statLine} data-lift-stats role="group" aria-label="自走車狀態統計" tabIndex={0}>
+      {stats.map((stat) => (
+        <span key={stat.key} className={styles.statItem}>
+          <StatDot stat={stat} />
+          <Typography.Text type="secondary">{stat.label}</Typography.Text>
+          <Typography.Text strong>{stat.value}</Typography.Text>
+        </span>
+      ))}
+    </div>
   );
 }
 
@@ -656,11 +680,7 @@ export function LiftsTable({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [openCount, setOpenCount] = useState(0);
 
-  const counts = useMemo(() => {
-    const c: Record<LiftDisplayStatus, number> = { available: 0, pending_check: 0, maintenance: 0, retired: 0 };
-    for (const lift of lifts) c[liftDisplayStatus(lift)]++;
-    return c;
-  }, [lifts]);
+  const stats = useMemo(() => liftStats(lifts), [lifts]);
 
   // 依廠區排列；可以篩選廠區、狀態，用廠區、車號、出廠序號、名稱或備註搜尋
   const visible = useMemo(() => filterLifts(lifts, sites, filter), [lifts, sites, filter]);
@@ -819,17 +839,19 @@ export function LiftsTable({
         />
       )}
 
-      <Row gutter={[16, 16]}>
-        {/* 全部加上四個顯示狀態，桌機一行五張 */}
-        <Col xs={12} md={{ flex: "20%" }}>
-          <StatCard label="全部" value={lifts.length} />
-        </Col>
-        {LIFT_DISPLAY_STATUS_ORDER.map((s) => (
-          <Col xs={12} md={{ flex: "20%" }} key={s}>
-            <StatCard label={STATUS[s].label} value={counts[s]} dot={STATUS[s].dot} />
-          </Col>
-        ))}
-      </Row>
+      <ResponsiveList
+        cards={<StatLine stats={stats} />}
+        table={
+          <Row gutter={[16, 16]}>
+            {/* 全部加上四個顯示狀態，一行五張 */}
+            {stats.map((stat) => (
+              <Col md={{ flex: "20%" }} key={stat.key}>
+                <StatCard stat={stat} />
+              </Col>
+            ))}
+          </Row>
+        }
+      />
 
       <Card variant="borderless" styles={{ body: { padding: 0 } }}>
         <ResponsiveList

@@ -16,7 +16,7 @@ export function liftDisplayStatus(lift: Pick<Lift, "status" | "code">): LiftDisp
   return lift.status;
 }
 
-/** 顯示狀態的排列順序：統計卡片、狀態篩選和狀態說明都依這個順序 */
+/** 顯示狀態的排列順序：狀態統計、狀態篩選和狀態說明都依這個順序 */
 export const LIFT_DISPLAY_STATUS_ORDER: readonly LiftDisplayStatus[] = ["available", "pending_check", "maintenance", "retired"];
 
 const LIFT_DISPLAY_STATUS_TEXT: Record<LiftDisplayStatus, string> = {
@@ -29,6 +29,19 @@ const LIFT_DISPLAY_STATUS_TEXT: Record<LiftDisplayStatus, string> = {
 /** 狀態欄 ⓘ 的說明，每個狀態一行；桌機的表頭和手機的狀態篩選共用 */
 export const LIFT_DISPLAY_STATUS_HELP: readonly { status: LiftDisplayStatus; label: string; text: string }[] =
   LIFT_DISPLAY_STATUS_ORDER.map((status) => ({ status, label: LIFT_DISPLAY_STATUS_LABEL[status], text: LIFT_DISPLAY_STATUS_TEXT[status] }));
+
+/** 狀態統計的一項：全部，或某個顯示狀態的台數 */
+export type LiftStat = { key: "all" | LiftDisplayStatus; label: string; value: number };
+
+/** 自走車頁上方的狀態統計：全部加上四個顯示狀態的台數；電腦版的統計卡片和手機的一行統計共用 */
+export function liftStats(lifts: Pick<Lift, "status" | "code">[]): LiftStat[] {
+  const counts: Record<LiftDisplayStatus, number> = { available: 0, pending_check: 0, maintenance: 0, retired: 0 };
+  for (const lift of lifts) counts[liftDisplayStatus(lift)]++;
+  return [
+    { key: "all", label: "全部", value: lifts.length },
+    ...LIFT_DISPLAY_STATUS_ORDER.map((status) => ({ key: status, label: LIFT_DISPLAY_STATUS_LABEL[status], value: counts[status] })),
+  ];
+}
 
 /** 列表上的車號；進場檢查中（還沒有車號）時是「進場檢查中」 */
 export function liftCodeText(lift: Pick<Lift, "code">): string {
