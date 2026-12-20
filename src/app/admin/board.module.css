@@ -10,6 +10,26 @@
   white-space: nowrap;
 }
 
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 16px;
+  font-size: 12px;
+}
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.swatch {
+  width: 12px;
+  height: 12px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: 3px;
+}
+
 @media (max-width: 767.98px) {
   .board {
     --board-lift-width: 104px;
@@ -43,17 +63,25 @@
     display: none;
   }
 
-  /* 「自走車」欄：廠區和車號可以換行，不顯示出廠序號和名稱 */
+  /* 「自走車」欄：只顯示車號和名稱，不顯示出廠序號。
+     一般長度的車號放得下，不會斷行；整欄都放不下的長車號才換行，不截掉，才分得出是哪一台 */
   .board.board .liftLabel {
     overflow: visible;
     white-space: normal;
     overflow-wrap: anywhere;
   }
-  .board.board .liftMeta {
+  .liftSerial {
     display: none;
   }
   .board.board .repairTag {
     padding-inline: 3px;
+  }
+  /* 圖例收成一行 */
+  .legend {
+    gap: 12px;
+  }
+  .legendExtra {
+    display: none;
   }
   .siteRow {
     flex-wrap: wrap;
