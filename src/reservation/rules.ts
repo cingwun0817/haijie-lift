@@ -323,10 +323,8 @@ export function checkReservationRange(range: DateRange): RuleError | null {
   return null;
 }
 
-/** 開始日選好後，結束日可以選的範圍：開始日到開始日 + RESERVATION_MAX_DAYS - 1 天（含頭尾） */
-export function endDateWindow(startDate: string): DateRange {
-  return { from: startDate, to: addDaysToDate(startDate, RESERVATION_MAX_DAYS - 1) };
-}
+// 結束日可以選的範圍放在 reservation-days（不依賴 store，畫面也能用），這裡沿用原本的匯出
+export { endDateWindow } from "./reservation-days";
 
 /** 使用者能不能預約這段日期：日期本身沒問題，而且開始日在今天到 USER_START_WINDOW_DAYS 天後 */
 export function checkUserReservableRange(now: Date, range: DateRange): RuleError | null {

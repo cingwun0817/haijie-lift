@@ -1,7 +1,7 @@
-// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、連帶取消的日子（#74）。
+// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、補登時日期選擇器不能點的日子（#140）、連帶取消的日子（#74）。
 import { describe, expect, it } from "vitest";
 import type { Lift, Reservation, ReservationListItem, Site } from "@/reservation/types";
-import { cancelledDaysItems, compareByCreatedAt, compareByDateRange, reservationRow, reserveErrorView, revealFilter, segmentsOf, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
+import { cancelledDaysItems, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, reservationRow, reserveErrorView, revealFilter, segmentsOf, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
 
 const north: Site = { id: 1, name: "北廠", status: "active" };
 const south: Site = { id: 2, name: "南廠", status: "active" };
@@ -338,5 +338,28 @@ describe("連帶取消的預約", () => {
       { id: 2, date: "2026-12-15", endDate: "2026-12-15", userName: "李小華", liftLabel: "北廠 3" },
       { id: 3, date: "2026-12-18", endDate: "2026-12-19", userName: "李小華", liftLabel: "南廠 5" },
     ]);
+  });
+});
+
+describe("補登時日期選擇器不能點的日子（#140）", () => {
+  it("選好開始日後，結束日只能選開始日到開始日 + 13 天", () => {
+    const picking = { active: "end", other: "2026-12-20" } as const;
+    expect(isReserveDateDisabled("2026-12-20", picking)).toBe(false);
+    expect(isReserveDateDisabled("2027-01-02", picking)).toBe(false);
+    expect(isReserveDateDisabled("2027-01-03", picking)).toBe(true);
+    expect(isReserveDateDisabled("2026-12-19", picking)).toBe(true);
+  });
+
+  it("先選結束日再選開始日：開始日只能選結束日前 13 天到結束日", () => {
+    const picking = { active: "start", other: "2027-01-02" } as const;
+    expect(isReserveDateDisabled("2026-12-20", picking)).toBe(false);
+    expect(isReserveDateDisabled("2027-01-02", picking)).toBe(false);
+    expect(isReserveDateDisabled("2026-12-19", picking)).toBe(true);
+    expect(isReserveDateDisabled("2027-01-03", picking)).toBe(true);
+  });
+
+  it("還沒有另一端的日子時都能點：開始日不限制，包括過去", () => {
+    expect(isReserveDateDisabled("2020-01-01", { active: "start", other: null })).toBe(false);
+    expect(isReserveDateDisabled("2030-12-31", { active: "end", other: null })).toBe(false);
   });
 });

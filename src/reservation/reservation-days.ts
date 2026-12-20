@@ -1,10 +1,15 @@
 // 預約和預約日之間共用的計算：兩種儲存實作都用這裡從每一天的列算出預約的有效範圍、天數和狀態。
 
 import { addDaysToDate } from "@/lib/taipei-time";
-import type { Actor, DateRange, Reservation, ReservationDay } from "./types";
+import { RESERVATION_MAX_DAYS, type Actor, type DateRange, type Reservation, type ReservationDay } from "./types";
 
 /** 預約主表上存的欄位；其餘欄位（狀態、有效範圍、天數、取消資訊）從每一天的列算出來 */
 export type ReservationHeader = Omit<Reservation, "status" | "activeRange" | "activeDays" | "endedEarly" | "cancelledAt" | "cancelledBy">;
+
+/** 開始日選好後，結束日可以選的範圍：開始日到開始日 + RESERVATION_MAX_DAYS - 1 天（含頭尾） */
+export function endDateWindow(startDate: string): DateRange {
+  return { from: startDate, to: addDaysToDate(startDate, RESERVATION_MAX_DAYS - 1) };
+}
 
 /** from 到 to（含）的每一天 */
 export function datesOf(range: DateRange): string[] {
