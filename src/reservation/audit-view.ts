@@ -305,6 +305,9 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
     case "uncharged.reported":
       detail = str(s.usageDate) ? `使用日：${str(s.usageDate)}` : "";
       break;
+    case "uncharged.revoked":
+      detail = [str(s.usageDate) && `使用日：${str(s.usageDate)}`, str(s.reason) && `撤銷原因：${str(s.reason)}`].filter(Boolean).join("；");
+      break;
     case "audit_log.exported": {
       const names = {
         user: (userId: number) => userName(userId),

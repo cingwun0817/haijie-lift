@@ -1703,6 +1703,39 @@ describe("維修中與除役", () => {
   });
 });
 
+describe("撤銷未充電違規的推播", () => {
+  it("推播給當事人：使用日、車、撤銷原因和本月目前的違規次數", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const ming = await activeUser("U2", "王小明");
+    const worker = await activeUser("U1", "陳工務");
+    await store.users.update(worker.id, { trade: "public_works" });
+    const reserved = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: a01.id, startDate: "2026-12-12", endDate: "2026-12-12" });
+    if (!reserved.ok) throw new Error("setup failed");
+    const reported = await rules.commands.reportUncharged(
+      { actor: { type: "user", userId: worker.id }, channel: "chat", now },
+      { liftId: a01.id, usageDate: "2026-12-12", userId: ming.id },
+    );
+    if (!reported.ok) throw new Error(`setup failed: ${reported.error.message}`);
+    const result = await rules.commands.revokeUncharged(admin, reported.value.violation.id, { reason: "那天有充電" });
+    if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
+    client.sent.length = 0;
+
+    expect(await line.deliverNotifications(result.notifications)).toEqual({ delivered: 1, failed: 0 });
+
+    const pushes = client.sent.filter((s) => s.kind === "push");
+    expect(pushes).toEqual([
+      {
+        kind: "push",
+        to: "U2",
+        messages: [expect.objectContaining({ type: "flex", altText: "12/12 使用的 北廠 A-01 未充電違規已撤銷，本月目前 0 次" })],
+      },
+    ]);
+    expect(bubbles(pushes[0].messages)[0].texts).toEqual(
+      expect.arrayContaining(["未充電違規已撤銷", "使用日", "12/12（六）", "自走車", "北廠 A-01（一號車）", "撤銷原因", "那天有充電", "本月次數", "0 次"]),
+    );
+  });
+});
+
 describe("管理者取消與改派的推播", () => {
   it("管理者取消預約時，推播給預約的使用者本人，寫出日期和自走車", async () => {
     const a01 = await createLift("A-01", "一號車");

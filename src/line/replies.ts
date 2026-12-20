@@ -698,6 +698,25 @@ export const replies = {
     );
   },
 
+  /** 推播：當事人的一筆未充電違規被管理者撤銷；monthCount 是撤銷後使用日所在月份的違規次數 */
+  unchargedRevokedNotice: (usageDate: string, lift: NotifiedLift, reason: string, monthCount: number): FlexMessage =>
+    flex(
+      `${formatMonthDay(usageDate)} 使用的 ${liftLabel(lift.siteName, lift.code)} 未充電違規已撤銷，本月目前 ${monthCount} 次`,
+      card({
+        title: "未充電違規已撤銷",
+        subtitle: `${formatMonthDay(usageDate)} 使用的 ${liftLabel(lift.siteName, lift.code)} 的未充電違規已撤銷`,
+        color: COLOR.ok,
+        body: [
+          field("使用日", formatDateLabel(usageDate)),
+          field("自走車", fullLiftLabel(lift.siteName, lift.code, lift.name)),
+          field("撤銷原因", reason),
+          field("本月次數", `${monthCount} 次`),
+          { type: "separator", margin: "md" },
+          { type: "text", text: "這筆違規不再算進本月的違規次數。", size: "xs", color: COLOR.muted, wrap: true },
+        ],
+      }),
+    ),
+
   /** 推播給管理者：violator 在 month（YYYY-MM）的未充電違規次數達 UNCHARGED_MONTHLY_LIMIT 次以上；有平台網址時附「查看違規」按鈕 */
   unchargedLimitReachedNotice: (violator: { name: string }, month: string, monthCount: number, platformUrl: string | null): FlexMessage => {
     const [year, mm] = month.split("-");

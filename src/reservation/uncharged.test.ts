@@ -1,5 +1,5 @@
 // 未充電回報（#116）：誰可以回報、違規記給誰（最近一個有效預約日，往回最多 14 天）、重複回報、
-// 確認後資料變動、推播當事人本月第幾次，以及操作紀錄。
+// 確認後資料變動、推播當事人本月第幾次，以及操作紀錄。撤銷違規（#119）：原因必填、不能復原、不算進次數、撤銷後可以重新成立。
 import { beforeEach, describe, expect, it } from "vitest";
 import { createMemoryStore } from "./memory-store";
 import { canReportUncharged, createReservationRules, type ReservationRules } from "./rules";
@@ -687,5 +687,201 @@ describe("某位使用者某月的未充電違規", () => {
   it("月份格式不對時丟出錯誤", async () => {
     const ming = await user("王小明");
     await expect(rules.queries.userUnchargedMonth(ming.id, "2026-13")).rejects.toThrow();
+  });
+});
+
+describe("撤銷未充電違規", () => {
+  const platform = (u: User, at: Date = now): CommandContext => ({ actor: { type: "user", userId: u.id }, channel: "platform", now: at });
+  const later = new Date("2026-12-21T10:00:00+08:00");
+
+  /** 北廠 3 號車 12/20 王小明用過，陳工務回報成立一筆違規 */
+  async function recorded() {
+    const north = await site("北廠");
+    const l = await lift(north, "3");
+    const ming = await user("王小明");
+    const worker = await user("陳工務", "public_works");
+    await reserve(ming, l, "2026-12-20");
+    const result = await reportFromCard(worker, l);
+    if (!result.ok) throw new Error(result.error.message);
+    return { north, l, ming, worker, violation: result.value.violation };
+  }
+
+  it("撤銷後記下撤銷的人、時間和原因（去掉前後空白）", async () => {
+    const { violation } = await recorded();
+
+    const result = await rules.commands.revokeUncharged({ ...admin, now: later }, violation.id, { reason: "  記錯車了 " });
+
+    const revoked = { ...violation, revokedAt: later, revokedBy: admin.actor, revokeReason: "記錯車了" };
+    expect(result.ok && result.value).toEqual({ violation: revoked, monthCount: 0 });
+    expect(await store.unchargedViolations.findById(violation.id)).toEqual(revoked);
+  });
+
+  it("原因必填：空白的原因被拒絕，違規沒有被撤銷", async () => {
+    const { violation } = await recorded();
+
+    for (const reason of ["", "   "]) {
+      const result = await rules.commands.revokeUncharged(admin, violation.id, { reason });
+      expect(result).toEqual({ ok: false, error: { code: "invalid_input", message: "請填寫撤銷的原因" } });
+    }
+    expect((await store.unchargedViolations.findById(violation.id))?.revokedAt).toBeNull();
+  });
+
+  it("管理者、最高管理者、系統管理員可以撤銷；一般使用者（就算是工務）不行", async () => {
+    const north = await site("北廠");
+    const ming = await user("王小明");
+    const worker = await user("陳工務", "public_works");
+    const manager = await withRole(await user("陳經理"), "manager");
+    const boss = await withRole(await user("林總"), "super_manager");
+    const ids: number[] = [];
+    for (const code of ["3", "5", "7"]) {
+      const l = await lift(north, code);
+      await reserve(ming, l, "2026-12-20");
+      const r = await reportFromCard(worker, l);
+      if (!r.ok) throw new Error(r.error.message);
+      ids.push(r.value.violation.id);
+    }
+
+    for (const u of [ming, worker]) {
+      const result = await rules.commands.revokeUncharged(platform(u), ids[0], { reason: "記錯了" });
+      expect(result.ok ? null : result.error.code).toBe("forbidden");
+    }
+    expect((await store.unchargedViolations.findById(ids[0]))?.revokedAt).toBeNull();
+
+    expect((await rules.commands.revokeUncharged(platform(manager), ids[0], { reason: "記錯了" })).ok).toBe(true);
+    expect((await rules.commands.revokeUncharged(platform(boss), ids[1], { reason: "記錯了" })).ok).toBe(true);
+    expect((await rules.commands.revokeUncharged(admin, ids[2], { reason: "記錯了" })).ok).toBe(true);
+  });
+
+  it("撤銷不能復原：已撤銷的違規再撤銷一次被拒絕，原本的撤銷紀錄不變；找不到的違規也被拒絕", async () => {
+    const { violation } = await recorded();
+    await rules.commands.revokeUncharged(admin, violation.id, { reason: "記錯車了" });
+
+    const again = await rules.commands.revokeUncharged({ ...admin, now: later }, violation.id, { reason: "再撤一次" });
+    const missing = await rules.commands.revokeUncharged(admin, violation.id + 1000, { reason: "記錯了" });
+
+    expect(again).toEqual({ ok: false, error: { code: "uncharged_already_revoked", message: "這筆違規已經撤銷過了，撤銷不能復原" } });
+    expect(missing).toEqual({ ok: false, error: { code: "uncharged_not_found", message: "找不到這筆未充電違規" } });
+    expect(await store.unchargedViolations.findById(violation.id)).toMatchObject({ revokedAt: now, revokeReason: "記錯車了" });
+  });
+
+  it("列表上顯示已撤銷、撤銷的人和原因；不算進違規次數", async () => {
+    const north = await site("北廠");
+    const a = await lift(north, "3");
+    const b = await lift(north, "5");
+    const ming = await user("王小明");
+    const worker = await user("陳工務", "public_works");
+    const manager = await withRole(await user("陳經理"), "manager");
+    await reserve(ming, a, "2026-12-18");
+    await reserve(ming, b, "2026-12-19");
+    const first = await reportFromCard(worker, a);
+    await reportFromCard(worker, b);
+    if (!first.ok) throw new Error(first.error.message);
+
+    await rules.commands.revokeUncharged(platform(manager, later), first.value.violation.id, { reason: "記錯車了" });
+
+    const report = await rules.queries.unchargedMonth("2026-12");
+    expect(report.violations.map((v) => [v.usageDate, v.status, v.revokerName, v.revokeReason, v.revokedAt])).toEqual([
+      ["2026-12-18", "revoked", "陳經理", "記錯車了", later],
+      ["2026-12-19", "active", null, null, null],
+    ]);
+    expect(report.users).toEqual([{ userId: ming.id, userName: "王小明", count: 1, reachedLimit: false }]);
+    expect((await rules.queries.userUnchargedMonth(ming.id, "2026-12")).count).toBe(1);
+  });
+
+  it("系統管理員撤銷的，撤銷的人顯示「系統管理員」", async () => {
+    const { violation } = await recorded();
+    await rules.commands.revokeUncharged(admin, violation.id, { reason: "記錯車了" });
+
+    expect((await rules.queries.unchargedMonth("2026-12")).violations.map((v) => v.revokerName)).toEqual(["系統管理員"]);
+  });
+
+  it("撤銷後，同一台車、同一個使用日可以重新回報並成立，選車列表上也不再標成已回報", async () => {
+    const { l, ming, worker, violation } = await recorded();
+    expect(await rules.queries.reportedUnchargedLiftIds(now)).toEqual([l.id]);
+
+    await rules.commands.revokeUncharged(admin, violation.id, { reason: "記錯了" });
+
+    expect(await rules.queries.reportedUnchargedLiftIds(now)).toEqual([]);
+    const again = await reportFromCard(worker, l, later);
+    expect(again.ok && again.value).toEqual({
+      violation: expect.objectContaining({ liftId: l.id, usageDate: "2026-12-20", userId: ming.id, revokedAt: null }),
+      monthCount: 1,
+    });
+    expect(await rules.queries.reportedUnchargedLiftIds(later)).toEqual([l.id]);
+  });
+
+  it("推播給當事人：使用日、車、撤銷原因和本月目前的違規次數", async () => {
+    const north = await site("北廠");
+    const a = await lift(north, "3");
+    const b = await lift(north, "5");
+    const ming = await user("王小明");
+    const worker = await user("陳工務", "public_works");
+    await reserve(ming, a, "2026-12-19");
+    await reserve(ming, b, "2026-12-20");
+    const first = await reportFromCard(worker, a);
+    await reportFromCard(worker, b);
+    if (!first.ok) throw new Error(first.error.message);
+
+    const result = await rules.commands.revokeUncharged(admin, first.value.violation.id, { reason: "那天有充電" });
+
+    expect(result.ok && result.notifications).toEqual([
+      {
+        userId: ming.id,
+        kind: "uncharged.revoked",
+        usageDate: "2026-12-19",
+        lift: { id: a.id, code: "3", name: "3 號車", siteName: "北廠" },
+        reason: "那天有充電",
+        monthCount: 1,
+      },
+    ]);
+  });
+
+  it("當事人已停用：照樣撤銷，但不推播給他", async () => {
+    const { ming, violation } = await recorded();
+    await rules.commands.disableUser(admin, ming.id);
+
+    const result = await rules.commands.revokeUncharged(admin, violation.id, { reason: "記錯了" });
+
+    expect(result.ok && result.notifications).toEqual([]);
+    expect((await store.unchargedViolations.findById(violation.id))?.revokeReason).toBe("記錯了");
+  });
+
+  it("寫進操作紀錄：撤銷的人、角色、管道（平台）、時間和原因", async () => {
+    const { north, l, ming, violation } = await recorded();
+    const boss = await withRole(await user("林總"), "super_manager");
+
+    await rules.commands.revokeUncharged(platform(boss, later), violation.id, { reason: "記錯車了" });
+
+    expect(await store.auditLog.list({ action: "uncharged.revoked" })).toEqual([
+      {
+        id: expect.any(Number),
+        occurredAt: later,
+        actor: { type: "user", userId: boss.id },
+        actorRole: "super_manager",
+        channel: "platform",
+        action: "uncharged.revoked",
+        target: { type: "uncharged_violation", id: violation.id },
+        summary: {
+          liftId: l.id,
+          liftCode: "3",
+          liftSerialNumber: l.serialNumber,
+          siteId: north.id,
+          siteName: "北廠",
+          usageDate: "2026-12-20",
+          userId: ming.id,
+          userName: "王小明",
+          reason: "記錯車了",
+        },
+      },
+    ]);
+  });
+
+  it("被拒絕的撤銷（原因空白、已撤銷）不寫操作紀錄", async () => {
+    const { violation } = await recorded();
+    await rules.commands.revokeUncharged(admin, violation.id, { reason: " " });
+    await rules.commands.revokeUncharged(admin, violation.id, { reason: "記錯了" });
+    await rules.commands.revokeUncharged(admin, violation.id, { reason: "再撤一次" });
+
+    expect(await store.auditLog.list({ action: "uncharged.revoked" })).toHaveLength(1);
   });
 });

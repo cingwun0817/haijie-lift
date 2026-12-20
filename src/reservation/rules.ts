@@ -58,6 +58,7 @@ import {
   type Site,
   UNCHARGED_LOOKBACK_DAYS,
   UNCHARGED_MONTHLY_LIMIT,
+  UNCHARGED_REVOKE_REASON_MAX_LENGTH,
   type UnchargedMonthReport,
   type UnchargedViolationView,
   type UnchargedViolation,
@@ -563,6 +564,12 @@ export type ReportUnchargedInput = { liftId: number; usageDate: string; userId: 
 /** 未充電違規成立：違規，和當事人在使用日所在月份的違規次數（含這筆） */
 export type UnchargedReported = { violation: UnchargedViolation; monthCount: number };
 
+/** 撤銷違規：原因必填 */
+export type RevokeUnchargedInput = { reason: string };
+
+/** 撤銷後的違規；monthCount 是撤銷後當事人在使用日所在月份的違規次數 */
+export type UnchargedRevoked = { violation: UnchargedViolation; monthCount: number };
+
 /** 某個日期所在月份（自然月）的第一天到最後一天 */
 export function monthRangeOf(date: string): DateRange {
   const from = `${date.slice(0, 7)}-01`;
@@ -578,6 +585,8 @@ function unchargedLookback(now: Date): DateRange {
 const UNCHARGED_ALREADY_REPORTED: RuleError = { code: "uncharged_already_reported", message: "已有人回報" };
 const UNCHARGED_CHANGED: RuleError = { code: "uncharged_changed", message: "資料已變動，請重新回報" };
 const NO_RECENT_USAGE: RuleError = { code: "no_recent_usage", message: `最近 ${UNCHARGED_LOOKBACK_DAYS} 天沒有使用紀錄，無法記違規` };
+const UNCHARGED_NOT_FOUND: RuleError = { code: "uncharged_not_found", message: "找不到這筆未充電違規" };
+const UNCHARGED_ALREADY_REVOKED: RuleError = { code: "uncharged_already_revoked", message: "這筆違規已經撤銷過了，撤銷不能復原" };
 const UNCHARGED_LIFT_GONE: RuleError = { code: "lift_unavailable", message: "找不到這台自走車，或它已經除役" };
 
 export type SiteInput = { name: string };
@@ -2064,6 +2073,67 @@ export function createReservationRules(store: Store) {
       }
       return { ok: true, value: { violation, monthCount }, notifications };
     },
+
+    /**
+     * 管理者、最高管理者、系統管理員撤銷一筆記錯的未充電違規（GLOSSARY.md「未充電違規」），原因必填。
+     * 撤銷不能復原，已撤銷的再撤銷一次回覆「已經撤銷過了」；撤銷後不算進違規次數，同一台車、同一個使用日可以重新回報成立。
+     * 寫操作紀錄，並推播給當事人使用日、車、原因和本月目前的次數（當事人已停用時不推播）。
+     */
+    async revokeUncharged(ctx: CommandContext, violationId: number, input: RevokeUnchargedInput): Promise<CommandResult<UnchargedRevoked>> {
+      const op = await authorize(ctx, "platform.manage");
+      if ("code" in op) return fail(op);
+      const reason = String(input?.reason ?? "").trim();
+      if (!reason) return fail(invalid("請填寫撤銷的原因"));
+      if ([...reason].length > UNCHARGED_REVOKE_REASON_MAX_LENGTH) return fail(invalid(`撤銷的原因最多 ${UNCHARGED_REVOKE_REASON_MAX_LENGTH} 個字`));
+      // 違規的車、使用日和使用者建立後不會改變，可以在交易外先讀；撤銷的並發由 revoke 的條件把關
+      const before = await store.unchargedViolations.findById(Number(violationId));
+      if (!before) return fail(UNCHARGED_NOT_FOUND);
+      if (before.revokedAt !== null) return fail(UNCHARGED_ALREADY_REVOKED);
+      const [lift, site, violator] = await Promise.all([
+        store.lifts.findById(before.liftId),
+        store.sites.findById(before.siteId),
+        store.users.findById(before.userId),
+      ]);
+      const outcome = await store.transaction(async (tx) => {
+        const violation = await tx.unchargedViolations.revoke(before.id, { at: ctx.now, by: ctx.actor, reason });
+        if (!violation) return null;
+        const monthCount = (await tx.unchargedViolations.list({ userId: violation.userId, ...monthRangeOf(violation.usageDate), revoked: false })).length;
+        await tx.auditLog.append({
+          occurredAt: ctx.now,
+          ...auditActor(op),
+          action: "uncharged.revoked",
+          target: { type: "uncharged_violation", id: violation.id },
+          summary: {
+            liftId: violation.liftId,
+            liftCode: violation.liftCode,
+            liftSerialNumber: lift?.serialNumber ?? "",
+            siteId: violation.siteId,
+            siteName: site?.name ?? "",
+            usageDate: violation.usageDate,
+            userId: violation.userId,
+            userName: violator?.name ?? "",
+            reason,
+          },
+        });
+        return { violation, monthCount };
+      });
+      if (!outcome) return fail(UNCHARGED_ALREADY_REVOKED);
+      const { violation, monthCount } = outcome;
+      const notifications: Notification[] =
+        !violator || violator.status === "disabled"
+          ? []
+          : [
+              {
+                userId: violator.id,
+                kind: "uncharged.revoked",
+                usageDate: violation.usageDate,
+                lift: { id: violation.liftId, code: violation.liftCode, name: lift?.name ?? "", siteName: site?.name ?? "" },
+                reason,
+                monthCount,
+              },
+            ];
+      return { ok: true, value: { violation, monthCount }, notifications };
+    },
   };
 
   /** 顯示操作紀錄用的目前資料（使用者、自走車、廠區目前的名字） */
@@ -2433,6 +2503,7 @@ export function createReservationRules(store: Store) {
         serialNumber: liftsById.get(v.liftId)?.serialNumber ?? "",
         userName: usersById.get(v.userId)?.name ?? "",
         reporterName: usersById.get(v.reporterId)?.name ?? "",
+        revokerName: v.revokedBy === null ? null : v.revokedBy.type === "admin" ? ACTOR_ROLE_LABEL.system_admin : (usersById.get(v.revokedBy.userId)?.name ?? ""),
       }));
       const counts = new Map<number, number>();
       for (const v of views) if (v.status === "active") counts.set(v.userId, (counts.get(v.userId) ?? 0) + 1);
