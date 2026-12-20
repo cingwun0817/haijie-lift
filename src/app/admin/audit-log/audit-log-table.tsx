@@ -168,7 +168,7 @@ export function AuditLogTable({
           <Typography.Title level={3} style={{ margin: 0 }}>
             操作紀錄
           </Typography.Title>
-          <Typography.Text type="secondary">每個動作的紀錄，最新的在最前面；紀錄只能查看，不能修改或刪除</Typography.Text>
+          <Typography.Text type="secondary">紀錄只能查看，不能修改</Typography.Text>
         </div>
         {/* 依目前的篩選條件下載符合的全部紀錄（不受一次列出的筆數限制）；下載本身也會留下一筆操作紀錄 */}
         <Button icon={<DownloadOutlined />} href={`/admin/audit-log/export${searchOf(filter)}`} download>

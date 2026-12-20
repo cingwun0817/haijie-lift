@@ -149,7 +149,7 @@ export function ReserveForm({
       <Form.Item
         name="dates"
         label="開始日 – 結束日"
-        extra={`開始日不限制，包括過去；每段最多 ${RESERVATION_MAX_DAYS} 天，要更長請分兩段`}
+        extra={`可以補登過去；每段最多 ${RESERVATION_MAX_DAYS} 天`}
         rules={[{ required: true, message: "請選擇開始日和結束日" }]}
       >
         <DatePicker.RangePicker
@@ -375,7 +375,7 @@ export function ManageReservation({
           )}
         </Flex>
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          {whole ? "預設處理整段；可以只挑其中連續的幾天" : "只處理其中幾天時，這段預約會依剩下的日子拆成幾段，都是同一位使用者"}
+          {whole ? "預設處理整段；可以只挑其中連續的幾天" : "前後剩下的日子會各自成一段預約"}
         </Typography.Text>
       </div>
       <div>
@@ -404,7 +404,7 @@ export function ManageReservation({
           </Button>
         </Flex>
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          改派後會推播通知 {reservation.userName}，訊息寫出原本和新的廠區、車號；被改派的日子記成新車所在的廠區
+          改派後會通知 {reservation.userName}
         </Typography.Text>
       </div>
       <Divider style={{ margin: 0 }} />

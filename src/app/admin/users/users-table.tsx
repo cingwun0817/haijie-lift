@@ -655,7 +655,7 @@ export function UsersTable({
         <Typography.Title level={3} style={{ margin: 0 }}>
           使用者
         </Typography.Title>
-        <Typography.Text type="secondary">透過 LINE 加入的使用者；啟用後才能預約自走車</Typography.Text>
+        <Typography.Text type="secondary">啟用後才能預約</Typography.Text>
       </div>
 
       <Card variant="borderless" styles={{ body: { padding: 0 } }}>

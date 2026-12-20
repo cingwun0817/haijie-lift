@@ -71,7 +71,7 @@ function ResolveForm({ repair, onCancel, onSaved }: { repair: RepairRow; onCance
       <Typography.Paragraph type="secondary" style={{ whiteSpace: "pre-wrap" }}>
         {repair.reporterName} 回報：{repair.description}
       </Typography.Paragraph>
-      <Form.Item name="resolution" label="處理說明（選填）" extra="不會通知報修的人；自走車的狀態也不會改變，要設成維修中請到「自走車」頁面。">
+      <Form.Item name="resolution" label="處理說明（選填）" extra="不會通知報修人，也不會改自走車狀態">
         <CountedTextArea rows={3} maxLength={REPAIR_TEXT_MAX_LENGTH} placeholder="例如 已更換電池" autoFocus />
       </Form.Item>
       <Flex justify="flex-end" gap={8}>
@@ -231,7 +231,7 @@ export function RepairsTable({
           <Typography.Title level={3} style={{ margin: 0 }}>
             報修
           </Typography.Title>
-          <Typography.Text type="secondary">使用者在聊天室回報的故障；報修不會改變自走車的狀態</Typography.Text>
+          <Typography.Text type="secondary">聊天室回報的故障</Typography.Text>
         </div>
         <Flex gap={8} wrap>
           <Select<StatusFilter>
