@@ -134,10 +134,12 @@ export function revealFilter(
   const tos = active.map((s) => s.activeTo!);
   const from = filter.from === null ? null : froms.reduce((a, b) => (b < a ? b : a), filter.from);
   const to = filter.to === null ? null : tos.reduce((a, b) => (b > a ? b : a), filter.to);
-  // 車、廠區：有任何一段不符合就清成不限；使用者保留（處理前後都是同一位使用者的預約）
+  // 車、廠區、使用者：有任何一段不符合就清成不限，符合時保留。
+  // 取消、改派前後是同一位使用者，所以使用者篩選會保留；補登可以替別的使用者預約，不同時才清掉
   const site = active.every((s) => s.siteId === filter.site) ? filter.site : null;
   const lift = active.every((s) => s.liftId === filter.lift) ? filter.lift : null;
-  return { hidden, filter: { ...filter, from, to, site, lift } };
+  const user = active.every((s) => s.userId === filter.user) ? filter.user : null;
+  return { hidden, filter: { ...filter, from, to, site, lift, user } };
 }
 
 /** 補登表單上要標示錯誤的欄位；null 表示不對應任何欄位，用提示訊息顯示 */

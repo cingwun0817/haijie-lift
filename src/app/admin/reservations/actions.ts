@@ -12,7 +12,7 @@ export type ReservationActionResult =
       ok: true;
       /** 推播失敗的通知則數；預約的變更已經成立，不因推播失敗撤回 */
       notifyFailed: number;
-      /** 取消或改派之後，這段預約拆成的各段（還有有效日子的，依日期排序）；補登時是補好的那段 */
+      /** 取消或改派之後，這段預約拆成的各段（還有有效日子的，依日期排序）；補登時是補好的那段（讀不到時是空陣列） */
       segments: ReservationRow[];
     }
   | { ok: false; error: RuleError };
@@ -61,7 +61,9 @@ export async function adminReserveAction(input: {
   if (!result.ok) return result;
   revalidatePath("/admin", "layout");
   const reserved = result.value;
-  return { ok: true, notifyFailed: 0, segments: await segmentsAfter(reserved.userId, { from: reserved.startDate, to: reserved.endDate }, [reserved.id]) };
+  // 預約已經成立：讀補好的那段失敗時不當成補登失敗，回傳空陣列（畫面照舊關掉對話框、不提示）
+  const segments = await segmentsAfter(reserved.userId, { from: reserved.startDate, to: reserved.endDate }, [reserved.id]).catch(() => []);
+  return { ok: true, notifyFailed: 0, segments };
 }
 
 /** 管理者取消預約的整段或其中連續的幾天（days）：推播給預約的使用者 */

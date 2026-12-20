@@ -267,6 +267,10 @@ describe("處理後的段不在目前的列表範圍內", () => {
       });
     });
 
+    it("補登給篩選以外的使用者：清掉使用者篩選", () => {
+      expect(revealFilter(filter({ user: 9 }), [seg(21, "2026-12-22", "2026-12-23")])).toEqual({ hidden: 1, filter: filter({ user: null }) });
+    });
+
     it("補好的那段已經在列表上：不提示", () => {
       expect(revealFilter(filter({ site: north.id, lift: lift3.id, user: 7 }), [seg(21, "2026-12-22", "2026-12-23")])).toBeNull();
     });
