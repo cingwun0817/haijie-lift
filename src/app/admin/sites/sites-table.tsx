@@ -196,6 +196,17 @@ export function SitesTable({ sites }: { sites: SiteRow[] }) {
       runAction(site, action);
       return;
     }
+    // 還有自走車：只說明原因，只有「知道了」，不停用；按下去重新抓資料，台數過時（車已移走）時下次就能停用
+    if (confirm.blocked) {
+      modal.info({
+        centered: true,
+        title: confirm.title,
+        content: confirm.description,
+        okText: confirm.okText,
+        onOk: () => router.refresh(),
+      });
+      return;
+    }
     modal.confirm({
       centered: true,
       title: confirm.title,
@@ -274,8 +285,10 @@ export function SitesTable({ sites }: { sites: SiteRow[] }) {
                   description={confirm.description}
                   okText={confirm.okText}
                   okButtonProps={{ danger: confirm.danger }}
+                  // 還有自走車時只有「知道了」：按下去關掉確認框、重新抓資料，不停用
+                  showCancel={!confirm.blocked}
                   cancelText="取消"
-                  onConfirm={() => runAction(site, action)}
+                  onConfirm={confirm.blocked ? () => router.refresh() : () => runAction(site, action)}
                 >
                   {button}
                 </Popconfirm>
