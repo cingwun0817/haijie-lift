@@ -43,6 +43,8 @@ import { LIFT_DISPLAY_STATUS_LABEL, liftLabel, type Lift, type LiftDisplayStatus
 import { CardList, ListCard, MoreMenu, ResponsiveList } from "../card-list/card-list";
 import cardStyles from "../card-list/card-list.module.css";
 import { LIST_PAGE_SIZE } from "../card-list/paging";
+import { formItemHint } from "../field-hint";
+import { liftCodeHint, serialNumberHint } from "../field-hints";
 import {
   LIFT_DISPLAY_STATUS_HELP,
   LIFT_DISPLAY_STATUS_ORDER,
@@ -386,13 +388,7 @@ function LiftForm({
       <Form.Item
         name="serialNumber"
         label="出廠序號"
-        extra={
-          isEdit
-            ? canCorrectSerial
-              ? "只在填錯時修正；全系統不能重複"
-              : "不能修改；填錯時請最高管理者修正"
-            : "出廠就有的編號，全系統不能重複"
-        }
+        tooltip={formItemHint("出廠序號", serialNumberHint(!isEdit ? "create" : canCorrectSerial ? "correct" : "readonly"))}
         rules={[{ required: true, whitespace: true, message: "請輸入出廠序號" }]}
       >
         <Input maxLength={64} placeholder="例如 SN-20261217-001" disabled={isEdit && !canCorrectSerial} />
@@ -400,11 +396,7 @@ function LiftForm({
       <Form.Item
         name="code"
         label="車號"
-        extra={
-          isEdit && editing.lift.code !== null
-            ? "同一廠區內不能重複；換廠區時才會清空"
-            : "可以先空著；空著時不能被預約"
-        }
+        tooltip={formItemHint("車號", liftCodeHint(isEdit ? editing.lift.code : null))}
         rules={isEdit && editing.lift.code !== null ? [{ required: true, whitespace: true, message: "車號不能清空" }] : []}
       >
         <Input maxLength={64} placeholder="例如 A-01，可以先空著" />
@@ -560,7 +552,7 @@ function MoveForm({
           <Form.Item name="siteId" label="換到哪個廠區" rules={[{ required: true, message: "請選擇廠區" }]}>
             <Select placeholder="選擇廠區" options={siteOptions(targets)} showSearch={{ optionFilterProp: "label" }} />
           </Form.Item>
-          <Form.Item name="code" label="新廠區的車號" extra="可以先空著；空著時不能被預約">
+          <Form.Item name="code" label="新廠區的車號" tooltip={formItemHint("新廠區的車號", liftCodeHint(null))}>
             <Input maxLength={64} placeholder="例如 B-03" />
           </Form.Item>
         </>
