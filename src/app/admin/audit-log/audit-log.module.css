@@ -1,0 +1,88 @@
+/* 操作紀錄的篩選列和手機卡片；卡片清單共用的樣式和 768px 的切換在 ../card-list */
+
+/*
+ * 篩選列（#144）。桌機：七個篩選加「清除篩選」排成整齊的格子，寬螢幕兩行各四格，窄一點四行各兩格，
+ * 不會只剩一個掉到下一行；.primary 和 .more 不產生框，裡面的欄位直接排在格子裡。
+ */
+.filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (min-width: 1200px) {
+  .filters {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.primary,
+.more {
+  display: contents;
+}
+
+.filters .range,
+.filters .select {
+  width: 100%;
+}
+
+/* 「篩選」按鈕只在手機出現；寫兩層 class，蓋過 antd 按鈕本身的 display */
+.primary > .toggle {
+  display: none;
+}
+
+/* 清除篩選不撐滿格子，靠左 */
+.clear {
+  justify-self: start;
+}
+
+/* 手機：只直接顯示日期範圍和「篩選」按鈕，其他篩選按了才展開，展開後兩個一行 */
+@media (max-width: 767.98px) {
+  .filters {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .primary {
+    display: flex;
+    gap: 8px;
+  }
+
+  .primary > .range {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .primary > .toggle {
+    display: inline-flex;
+    flex: none;
+  }
+
+  .more {
+    display: none;
+  }
+
+  .more.open {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+}
+
+/* 卡片右上角的時間 */
+.cardTime {
+  flex: none;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.cardTarget {
+  overflow-wrap: anywhere;
+}
+
+/* 內容完整顯示、保留換行 */
+.cardDetail {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: rgba(0, 0, 0, 0.65);
+}
