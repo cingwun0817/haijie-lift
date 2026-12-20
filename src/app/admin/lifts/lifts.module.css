@@ -1,4 +1,4 @@
-/* 自走車卡片和手機篩選列；卡片清單共用的樣式和 768px 的切換在 ../card-list */
+/* 自走車卡片、手機篩選列和狀態統計；卡片清單共用的樣式和 768px 的切換在 ../card-list */
 
 /* 整張卡片可以點：車號的連結用 ::after 撐滿整張卡片，「⋯」按鈕疊在上面，點它不會進入詳細頁 */
 .cardLink {
@@ -44,4 +44,30 @@
 .mobileFilterRow > * {
   flex: 1;
   min-width: 0;
+}
+
+.statDot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+/* 手機的狀態統計：一行小字，放不下時橫向捲動，不換行 */
+.statLine {
+  display: flex;
+  gap: 16px;
+  padding: 10px 16px;
+  overflow-x: auto;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 13px;
+}
+
+.statItem {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
 }
