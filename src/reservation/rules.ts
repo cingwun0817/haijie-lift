@@ -1978,9 +1978,18 @@ export function createReservationRules(store: Store) {
       const who = await unchargedReporter(store, ctx);
       if ("code" in who) return fail(who);
       const { op, reporter } = who;
+      // 上鎖計畫（見 lockMissing）：取消、提早結束、改派、設成維修中都會先鎖住那台車，
+      // 所以先依「廠區 → 自走車 → 使用者」的順序鎖住，再讀那台車的預約日，確認時才不會記到正在被取消的日子
+      const planned = await store.lifts.findById(Number(input.liftId));
+      if (!planned) return fail(UNCHARGED_LIFT_GONE);
+      const userIds = [reporter.id, Number(input.userId)].filter((id) => Number.isInteger(id) && id > 0);
       let outcome: (UnchargedReported & { target: UnchargedTarget }) | RuleError;
       try {
         outcome = await store.transaction(async (tx) => {
+          await tx.sites.lock(planned.siteId);
+          const current = await tx.lifts.lock(planned.id);
+          if (current && current.siteId !== planned.siteId) await tx.sites.lock(current.siteId);
+          for (const id of ascendingIds(userIds)) await tx.users.lock(id);
           const target = await unchargedTargetOf(tx, Number(input.liftId), ctx.now);
           if ("code" in target) return target.code === "lift_unavailable" ? target : UNCHARGED_CHANGED;
           if (target.usageDate !== input.usageDate || target.user.id !== Number(input.userId)) return UNCHARGED_CHANGED;

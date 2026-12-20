@@ -420,3 +420,34 @@ describe("選車列表上的已回報", () => {
     expect(await rules.queries.reportedUnchargedLiftIds(now)).toEqual([a.id]);
   });
 });
+
+describe("確認時的上鎖順序", () => {
+  it("按確認的交易先依廠區、自走車、使用者（由小到大）的順序上鎖，才讀那台車的預約日", async () => {
+    const north = await site("北廠");
+    const l = await lift(north);
+    const ming = await user("王小明");
+    const worker = await user("陳工務", "public_works");
+    await reserve(ming, l, "2026-12-20");
+    // 記下交易裡的上鎖和讀取預約日的順序
+    const calls: string[] = [];
+    const recorded: Store = {
+      ...store,
+      transaction: (fn) =>
+        store.transaction((tx) =>
+          fn({
+            ...tx,
+            sites: { ...tx.sites, lock: (id) => (calls.push(`site ${id}`), tx.sites.lock(id)) },
+            lifts: { ...tx.lifts, lock: (id) => (calls.push(`lift ${id}`), tx.lifts.lock(id)) },
+            users: { ...tx.users, lock: (id) => (calls.push(`user ${id}`), tx.users.lock(id)) },
+            reservations: { ...tx.reservations, listActiveDays: (range) => (calls.push("days"), tx.reservations.listActiveDays(range)) },
+          }),
+        ),
+    };
+
+    const result = await createReservationRules(recorded).commands.reportUncharged(chat(worker), { liftId: l.id, usageDate: "2026-12-20", userId: ming.id });
+
+    expect(result.ok).toBe(true);
+    const [first, second] = [ming.id, worker.id].sort((a, b) => a - b);
+    expect(calls).toEqual([`site ${north.id}`, `lift ${l.id}`, `user ${first}`, `user ${second}`, "days"]);
+  });
+});
