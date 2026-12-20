@@ -1,7 +1,7 @@
-// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、補登時日期選擇器不能點的日子（#140）、連帶取消的日子（#74）。
+// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、補登時日期選擇器不能點的日子（#140）、連帶取消的日子（#74）、手機卡片（#141）。
 import { describe, expect, it } from "vitest";
 import type { Lift, Reservation, ReservationListItem, Site } from "@/reservation/types";
-import { cancelledDaysItems, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, reservationRow, reserveErrorView, revealFilter, segmentsOf, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
+import { activeRangeNote, cancelledDaysItems, cardOrder, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, manageTarget, reservationRow, reserveErrorView, revealFilter, segmentsOf, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
 
 const north: Site = { id: 1, name: "北廠", status: "active" };
 const south: Site = { id: 2, name: "南廠", status: "active" };
@@ -356,5 +356,44 @@ describe("補登時日期選擇器不能點的日子（#140）", () => {
   it("還沒有另一端的日子時都能點：開始日不限制，包括過去", () => {
     expect(isReserveDateDisabled("2020-01-01", null)).toBe(false);
     expect(isReserveDateDisabled("2030-12-31", null)).toBe(false);
+  });
+});
+
+describe("手機的預約卡片（#141）", () => {
+  it("卡片依建立時間由新到舊排，跟表格預設的排序一樣；建立時間相同時預約編號大的在前", () => {
+    const older = rowOf(item(reservation({ id: 1, createdAt: new Date("2026-12-10T02:00:00Z") })));
+    const newer = rowOf(item(reservation({ id: 2, createdAt: new Date("2026-12-18T02:00:00Z") })));
+    const sameTime = rowOf(item(reservation({ id: 3, createdAt: new Date("2026-12-18T02:00:00Z") })));
+    const rows = [older, newer, sameTime];
+    expect(cardOrder(rows).map((r) => r.id)).toEqual([3, 2, 1]);
+    expect(rows.map((r) => r.id)).toEqual([1, 2, 3]);
+  });
+
+  it("有效的日子和整段不同時（取消或提早結束過），寫出還有效的日子；相同或整段取消時不寫", () => {
+    const partly = rowOf(item(reservation({ activeRange: { from: "2026-12-22", to: "2026-12-25" }, activeDays: 4 })));
+    expect(activeRangeNote(partly)).toMatch(/^有效：/);
+    expect(activeRangeNote(rowOf(item(reservation({}))))).toBeNull();
+    const cancelled = rowOf(item(reservation({ status: "cancelled", activeRange: null, activeDays: 0 })));
+    expect(activeRangeNote(cancelled)).toBeNull();
+  });
+
+  it("「取消／改派」：還有有效日子的預約帶出有效的日子、車和預約人；車寫成「廠區＋車號（名稱）」", () => {
+    const row = rowOf(item(reservation({ id: 9, activeRange: { from: "2026-12-22", to: "2026-12-25" }, note: "外牆" })));
+    expect(manageTarget(row)).toEqual({
+      id: 9,
+      date: "2026-12-20",
+      endDate: "2026-12-25",
+      activeFrom: "2026-12-22",
+      activeTo: "2026-12-25",
+      liftId: lift3.id,
+      liftLabel: `${row.liftLabel}（三號車）`,
+      userName: "王小明",
+      note: "外牆",
+    });
+  });
+
+  it("已取消的預約沒有「取消／改派」", () => {
+    const cancelled = rowOf(item(reservation({ status: "cancelled", activeRange: null, activeDays: 0 })));
+    expect(manageTarget(cancelled)).toBeNull();
   });
 });

@@ -4,14 +4,91 @@ import { EnvironmentOutlined, FileTextOutlined, PlusOutlined } from "@ant-design
 import { Alert, Button, Card, DatePicker, Empty, Flex, Modal, Select, Table, Tag, Typography, type TableColumnsType } from "antd";
 import dayjs from "dayjs";
 import { usePathname, useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useState, useTransition, type ReactNode } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
 import type { DateRange } from "@/reservation/types";
 import { ManageReservation, ReserveForm, type ManagedReservation, type SiteOption, type UserOption } from "./reservation-dialogs";
-import { compareByCreatedAt, compareByDateRange, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
+import { CardList, ListCard, ResponsiveList } from "../card-list/card-list";
+import cardStyles from "../card-list/card-list.module.css";
+import {
+  activeRangeNote,
+  cardOrder,
+  compareByCreatedAt,
+  compareByDateRange,
+  manageTarget,
+  type ReservationFilterValues,
+  type ReservationRow,
+} from "./reservation-rows";
+import styles from "./reservations.module.css";
 
 export type { ReservationFilterValues, ReservationRow } from "./reservation-rows";
 
+function StatusTag({ row }: { row: ReservationRow }) {
+  return (
+    <Tag color={row.statusColor} style={{ marginInlineEnd: 0, width: "fit-content" }}>
+      {row.statusLabel}
+    </Tag>
+  );
+}
+
+/** 狀態下面的小字：誰建立的，已取消時是誰取消的 */
+function statusByline(row: ReservationRow): string | null {
+  if (row.status === "cancelled") return row.cancelledByName ? `由 ${row.cancelledByName} 取消` : null;
+  return `由 ${row.createdByName} 建立`;
+}
+
+function CardField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className={styles.field}>
+      <Typography.Text type="secondary">{label}</Typography.Text>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * 手機的預約卡片（#141）：第一行日期範圍和狀態標籤，往下是有效的日子（跟整段不同時）、自走車、預約人、
+ * 有效天數、建立時間，有備註才顯示備註；還有有效日子的預約最下面直接有「取消／改派」。已取消的整張淡一點。
+ */
+function ReservationCard({ row, onManage }: { row: ReservationRow; onManage: (() => void) | null }) {
+  const active = activeRangeNote(row);
+  const byline = statusByline(row);
+  return (
+    <div className={row.status === "cancelled" ? styles.cancelled : undefined}>
+      <ListCard
+        title={<div className={cardStyles.cardTitle}>{formatRangeLabel({ from: row.date, to: row.endDate })}</div>}
+        tag={<StatusTag row={row} />}
+        more={null}
+      >
+        {active && <Typography.Text type="secondary">{active}</Typography.Text>}
+        <CardField label="自走車">
+          <span>
+            <Typography.Text strong>{row.liftLabel}</Typography.Text>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              　{row.liftSerialNumber}　{row.liftName}
+            </Typography.Text>
+          </span>
+        </CardField>
+        <CardField label="預約人">{row.userName}</CardField>
+        <CardField label="有效天數">{row.activeDays} 天</CardField>
+        <CardField label="建立時間">
+          <span>
+            {row.createdAtLabel}
+            {byline && <Typography.Text type="secondary">　{byline}</Typography.Text>}
+          </span>
+        </CardField>
+        {row.note && <div className={cardStyles.note}>{row.note}</div>}
+        {onManage && (
+          <div className={styles.cardActions}>
+            <Button size="small" onClick={onManage}>
+              取消／改派
+            </Button>
+          </div>
+        )}
+      </ListCard>
+    </div>
+  );
+}
 
 type Option<T> = { value: T; label: string };
 
@@ -91,6 +168,21 @@ export function ReservationsTable({
     setDialogOpen(false);
     go(next);
   };
+  // 「取消／改派」：已取消的預約沒有這個操作；表格和卡片共用
+  const manageHandler = (r: ReservationRow) => {
+    const reservation = manageTarget(r);
+    return reservation ? () => open({ kind: "manage", reservation }) : null;
+  };
+  // 手機的卡片清單自己分頁；改篩選條件後回到第 1 頁（跟表格一樣）
+  const filterKey = JSON.stringify(filter);
+  const [cardPage, setCardPage] = useState(1);
+  const [cardPageFilter, setCardPageFilter] = useState(filterKey);
+  if (cardPageFilter !== filterKey) {
+    setCardPageFilter(filterKey);
+    setCardPage(1);
+  }
+  // 沒有預約時的提示；表格和卡片清單共用
+  const empty = <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={filtered ? "沒有符合條件的預約" : "這段期間還沒有預約"} />;
   // 選了廠區時，自走車選單只列出那個廠區的車
   const liftOptions = filter.site === null ? options.lifts : options.lifts.filter((l) => l.siteId === filter.site);
 
@@ -106,9 +198,9 @@ export function ReservationsTable({
         <Flex vertical gap={2}>
           <span style={{ whiteSpace: "nowrap" }}>{formatRangeLabel({ from: r.date, to: r.endDate })}</span>
           {/* 有日子被取消或提早結束釋出時，另外寫出還有效的日子 */}
-          {r.activeFrom && r.activeTo && (r.activeFrom !== r.date || r.activeTo !== r.endDate) && (
+          {activeRangeNote(r) && (
             <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
-              有效：{formatRangeLabel({ from: r.activeFrom, to: r.activeTo })}
+              {activeRangeNote(r)}
             </Typography.Text>
           )}
         </Flex>
@@ -166,12 +258,10 @@ export function ReservationsTable({
       width: 170,
       render: (_, r) => (
         <Flex vertical gap={2}>
-          <Tag color={r.statusColor} style={{ marginInlineEnd: 0, width: "fit-content" }}>
-            {r.statusLabel}
-          </Tag>
-          {(r.status !== "cancelled" || r.cancelledByName) && (
+          <StatusTag row={r} />
+          {statusByline(r) && (
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {r.status === "cancelled" ? `由 ${r.cancelledByName} 取消` : `由 ${r.createdByName} 建立`}
+              {statusByline(r)}
             </Typography.Text>
           )}
         </Flex>
@@ -181,30 +271,14 @@ export function ReservationsTable({
       title: "操作",
       key: "actions",
       width: 120,
-      render: (_, r) =>
-        r.status !== "cancelled" && r.activeFrom && r.activeTo ? (
-          <Button
-            size="small"
-            onClick={() =>
-              open({
-                kind: "manage",
-                reservation: {
-                  id: r.id,
-                  date: r.date,
-                  endDate: r.endDate,
-                  activeFrom: r.activeFrom!,
-                  activeTo: r.activeTo!,
-                  liftId: r.liftId,
-                  liftLabel: `${r.liftLabel}（${r.liftName}）`,
-                  userName: r.userName,
-                  note: r.note,
-                },
-              })
-            }
-          >
+      render: (_, r) => {
+        const onManage = manageHandler(r);
+        return onManage ? (
+          <Button size="small" onClick={onManage}>
             取消／改派
           </Button>
-        ) : null,
+        ) : null;
+      },
     },
   ];
 
@@ -222,58 +296,63 @@ export function ReservationsTable({
         </Button>
       </Flex>
 
-      <Flex gap={8} wrap>
-        <DatePicker.RangePicker
-          aria-label="篩選日期範圍"
-          allowEmpty={[true, true]}
-          value={[filter.from ? dayjs(filter.from) : null, filter.to ? dayjs(filter.to) : null]}
-          onChange={(range) =>
-            go({ from: range?.[0]?.format("YYYY-MM-DD") ?? null, to: range?.[1]?.format("YYYY-MM-DD") ?? null })
-          }
-          placeholder={["不限", "不限"]}
-          style={{ width: 260 }}
-        />
-        <Select<number>
-          aria-label="篩選廠區"
-          placeholder="全部廠區"
-          allowClear
-          prefix={<EnvironmentOutlined style={{ color: "#94a3b8" }} />}
-          value={filter.site ?? undefined}
-          onChange={(v) => {
-            const site = v ?? null;
-            // 換廠區時，不屬於新廠區的自走車條件一併拿掉
-            const keepLift = site === null || options.lifts.some((l) => l.value === filter.lift && l.siteId === site);
-            go({ site, lift: keepLift ? filter.lift : null });
-          }}
-          options={options.sites}
-          style={{ width: 160 }}
-        />
-        <Select<number>
-          aria-label="篩選自走車"
-          placeholder="全部自走車"
-          allowClear
-          showSearch={{ optionFilterProp: "label" }}
-          value={filter.lift ?? undefined}
-          onChange={(v) => go({ lift: v ?? null })}
-          options={liftOptions}
-          style={{ width: 170 }}
-        />
-        <Select<number>
-          aria-label="篩選使用者"
-          placeholder="全部使用者"
-          allowClear
-          showSearch={{ optionFilterProp: "label" }}
-          value={filter.user ?? undefined}
-          onChange={(v) => go({ user: v ?? null })}
-          options={options.users}
-          style={{ width: 160 }}
-        />
-        {filtered && (
-          <Button onClick={() => go({ from: defaultRange.from, to: defaultRange.to, site: null, lift: null, user: null })}>
-            清除篩選
-          </Button>
-        )}
-      </Flex>
+      <div className={styles.filters}>
+        {/* 手機上第一行日期範圍和清除篩選，第二行三個下拉；桌機排成一行 */}
+        <div className={styles.filterRow}>
+          <DatePicker.RangePicker
+            aria-label="篩選日期範圍"
+            allowEmpty={[true, true]}
+            value={[filter.from ? dayjs(filter.from) : null, filter.to ? dayjs(filter.to) : null]}
+            onChange={(range) =>
+              go({ from: range?.[0]?.format("YYYY-MM-DD") ?? null, to: range?.[1]?.format("YYYY-MM-DD") ?? null })
+            }
+            placeholder={["不限", "不限"]}
+            className={styles.range}
+          />
+          {filtered && (
+            <Button className={styles.clear} onClick={() => go({ from: defaultRange.from, to: defaultRange.to, site: null, lift: null, user: null })}>
+              清除篩選
+            </Button>
+          )}
+        </div>
+        <div className={styles.filterRow}>
+          <Select<number>
+            aria-label="篩選廠區"
+            placeholder="全部廠區"
+            allowClear
+            prefix={<EnvironmentOutlined style={{ color: "#94a3b8" }} />}
+            value={filter.site ?? undefined}
+            onChange={(v) => {
+              const site = v ?? null;
+              // 換廠區時，不屬於新廠區的自走車條件一併拿掉
+              const keepLift = site === null || options.lifts.some((l) => l.value === filter.lift && l.siteId === site);
+              go({ site, lift: keepLift ? filter.lift : null });
+            }}
+            options={options.sites}
+            className={styles.site}
+          />
+          <Select<number>
+            aria-label="篩選自走車"
+            placeholder="全部自走車"
+            allowClear
+            showSearch={{ optionFilterProp: "label" }}
+            value={filter.lift ?? undefined}
+            onChange={(v) => go({ lift: v ?? null })}
+            options={liftOptions}
+            className={styles.lift}
+          />
+          <Select<number>
+            aria-label="篩選使用者"
+            placeholder="全部使用者"
+            allowClear
+            showSearch={{ optionFilterProp: "label" }}
+            value={filter.user ?? undefined}
+            onChange={(v) => go({ user: v ?? null })}
+            options={options.users}
+            className={styles.user}
+          />
+        </div>
+      </div>
 
       {truncated && (
         <Alert
@@ -285,21 +364,30 @@ export function ReservationsTable({
 
       <Card variant="borderless" styles={{ body: { padding: 0 } }}>
         <div style={{ opacity: pending ? 0.5 : 1, transition: "opacity .15s" }}>
-          <Table<ReservationRow>
-            // 改篩選條件後排序和分頁回到預設；排序只重排已載入的資料，不記在網址上
-            key={JSON.stringify(filter)}
-            rowKey="id"
-            columns={columns}
-            dataSource={rows}
-            pagination={{ pageSize: 50, hideOnSinglePage: true, showSizeChanger: false }}
-            scroll={{ x: 1040 }}
-            // 已取消的預約淡一點，一眼分得出來
-            onRow={(r) => (r.status === "cancelled" ? { style: { opacity: 0.6 } } : {})}
-            locale={{
-              emptyText: (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={filtered ? "沒有符合條件的預約" : "這段期間還沒有預約"} />
-              ),
-            }}
+          <ResponsiveList
+            cards={
+              <CardList
+                items={cardOrder(rows)}
+                page={cardPage}
+                onPageChange={setCardPage}
+                empty={empty}
+                renderCard={(r) => <ReservationCard key={r.id} row={r} onManage={manageHandler(r)} />}
+              />
+            }
+            table={
+              <Table<ReservationRow>
+                // 改篩選條件後排序和分頁回到預設；排序只重排已載入的資料，不記在網址上
+                key={JSON.stringify(filter)}
+                rowKey="id"
+                columns={columns}
+                dataSource={rows}
+                pagination={{ pageSize: 50, hideOnSinglePage: true, showSizeChanger: false }}
+                scroll={{ x: 1040 }}
+                // 已取消的預約淡一點，一眼分得出來
+                onRow={(r) => (r.status === "cancelled" ? { style: { opacity: 0.6 } } : {})}
+                locale={{ emptyText: empty }}
+              />
+            }
           />
         </div>
       </Card>
