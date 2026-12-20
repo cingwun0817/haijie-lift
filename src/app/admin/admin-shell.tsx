@@ -8,6 +8,7 @@ import { useState, useTransition } from "react";
 import { BrandMark } from "../brand-mark";
 import { SiteFooter } from "../site-footer";
 import { logoutAction } from "../session-actions";
+import { DESKTOP_CONTENT_PADDING_X, SIDER_WIDTH } from "./layout-size";
 
 function navItems(pendingUsers: number, openRepairs: number, canManageSites: boolean) {
   return [
@@ -107,7 +108,7 @@ export function AdminShell({
   const screens = Grid.useBreakpoint();
   const isDesktop = screens.lg ?? true;
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const padding = isDesktop ? "28px 32px" : "16px";
+  const padding = isDesktop ? `28px ${DESKTOP_CONTENT_PADDING_X}px` : "16px";
 
   const nav = (
     <Menu
@@ -123,7 +124,7 @@ export function AdminShell({
     <Layout style={{ minHeight: "100vh" }}>
       {/* 大螢幕：固定的側邊欄；小螢幕：從頂端列的選單按鈕打開抽屜 */}
       {isDesktop ? (
-        <Layout.Sider width={232} style={{ borderRight: `1px solid ${token.colorBorderSecondary}` }}>
+        <Layout.Sider width={SIDER_WIDTH} style={{ borderRight: `1px solid ${token.colorBorderSecondary}` }}>
           <Brand />
           {nav}
         </Layout.Sider>
