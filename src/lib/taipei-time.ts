@@ -31,6 +31,16 @@ export function isDateString(s: string): boolean {
   return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === s;
 }
 
+/** 月份字串（YYYY-MM）是否合法 */
+export function isMonthString(s: string): boolean {
+  return /^\d{4}-\d{2}$/.test(s) && isDateString(`${s}-01`);
+}
+
+/** 台灣時間的月份（YYYY-MM） */
+export function taipeiMonth(at: Date | string | number): string {
+  return taipeiDate(at).slice(0, 7);
+}
+
 /** 日期（YYYY-MM-DD）加上天數 */
 export function addDaysToDate(date: string, days: number): string {
   return new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);

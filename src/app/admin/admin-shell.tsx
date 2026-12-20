@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarOutlined, CarOutlined, DownOutlined, EnvironmentOutlined, HistoryOutlined, LogoutOutlined, MenuOutlined, MessageOutlined, ScheduleOutlined, TeamOutlined, ToolOutlined } from "@ant-design/icons";
+import { CalendarOutlined, CarOutlined, DownOutlined, EnvironmentOutlined, HistoryOutlined, LogoutOutlined, MenuOutlined, MessageOutlined, ScheduleOutlined, TeamOutlined, ThunderboltOutlined, ToolOutlined } from "@ant-design/icons";
 import { Avatar, Badge, Button, Drawer, Dropdown, Flex, Grid, Layout, Menu, Tag, Tooltip, Typography, theme } from "antd";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -30,6 +30,7 @@ function navItems(pendingUsers: number, openRepairs: number, canManageSites: boo
         </Link>
       ),
     },
+    { key: "/admin/uncharged", icon: <ThunderboltOutlined />, label: <Link href="/admin/uncharged">未充電違規</Link> },
     // 廠區清單只有最高管理者和系統管理員能維護
     ...(canManageSites
       ? [{ key: "/admin/sites", icon: <EnvironmentOutlined />, label: <Link href="/admin/sites">廠區</Link> }]

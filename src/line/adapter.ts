@@ -339,6 +339,8 @@ function notificationMessages(notification: Notification, platformUrl: string | 
       return [replies.reassigned(notification.range, notification.from, notification.to)];
     case "uncharged.recorded":
       return [replies.unchargedRecordedNotice(notification.usageDate, notification.lift, notification.monthCount)];
+    case "uncharged.limit_reached":
+      return [replies.unchargedLimitReachedNotice(notification.violator, notification.month, notification.monthCount, platformUrl)];
   }
 }
 

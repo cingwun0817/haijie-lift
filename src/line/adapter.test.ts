@@ -2207,6 +2207,36 @@ describe("未充電回報", () => {
     expect(client.sent.filter((s) => s.kind === "push")).toEqual([]);
     expect(await store.unchargedViolations.list()).toHaveLength(1);
   });
+
+  it("當月第 3 次：當事人的推播加上「本月已達 3 次」；每一位已啟用的管理者、最高管理者各收到一則，有使用者和本月次數", async () => {
+    const pushesOf = () => client.sent.flatMap((s) => (s.kind === "push" ? [s] : []));
+    const ming = await activeUser("U2", "王小明");
+    await worker("U1", "陳工務");
+    const manager = await activeUser("U5", "陳經理");
+    await store.users.update(manager.id, { role: "manager" });
+    const boss = await activeUser("U6", "林總");
+    await store.users.update(boss.id, { role: "super_manager" });
+    for (const [i, date] of ["2026-12-10", "2026-12-11", "2026-12-12"].entries()) {
+      const l = await createLift(`A-0${i + 1}`, `${i + 1} 號車`);
+      await reserveFor(ming.id, l.id, date);
+    }
+    await send(postback("U1", confirmButton(await pickUnchargedLift("U1", "A-01"))));
+    await send(postback("U1", confirmButton(await pickUnchargedLift("U1", "A-02"))));
+    expect(pushesOf().map((s) => s.to)).toEqual(["U2", "U2"]);
+    expect(bubbles(pushesOf()[1].messages)[0].texts).not.toContain("本月已達 3 次");
+    client.sent.length = 0;
+
+    await send(postback("U1", confirmButton(await pickUnchargedLift("U1", "A-03"))));
+
+    const pushes = pushesOf();
+    expect(pushes.map((s) => [s.to, s.messages.map((m) => (m.type === "flex" ? m.altText : m.text))])).toEqual([
+      ["U2", ["12/12 使用的 北廠 A-03 未充電，本月第 3 次，本月已達 3 次"]],
+      ["U5", ["王小明 12 月的未充電違規已達 3 次（目前 3 次）"]],
+      ["U6", ["王小明 12 月的未充電違規已達 3 次（目前 3 次）"]],
+    ]);
+    expect(bubbles(pushes[0].messages)[0].texts).toEqual(expect.arrayContaining(["本月次數", "第 3 次", "本月已達 3 次"]));
+    expect(bubbles(pushes[1].messages)[0].texts).toEqual(expect.arrayContaining(["使用者", "王小明", "月份", "2026 年 12 月", "本月次數", "3 次"]));
+  });
 });
 
 describe("車號與出廠序號", () => {
