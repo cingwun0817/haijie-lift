@@ -133,7 +133,7 @@ describe("未除役的車不受影響", () => {
     { title: "可用", status: "available" as const, code: "A-01" },
     { title: "維修中", status: "maintenance" as const, code: "A-01" },
     { title: "進場檢查中", status: "available" as const, code: null },
-  ])("$title的車照樣可以編輯、修正出廠序號、換廠區", async ({ status, code }) => {
+  ])("$title 的車照樣可以編輯、修正出廠序號、換廠區", async ({ status, code }) => {
     const car = await lift(status, code);
 
     expect(await rules.commands.updateLift(admin, car.id, { name: "新名稱", note: "新備註", code: "A-02" })).toMatchObject({ ok: true });
