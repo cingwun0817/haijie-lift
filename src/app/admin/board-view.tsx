@@ -5,9 +5,9 @@ import {
   CarOutlined,
   EnvironmentOutlined,
   FileTextOutlined,
+  InfoCircleOutlined,
   LeftOutlined,
   RightOutlined,
-  ToolOutlined,
   WarningOutlined,
 } from "@ant-design/icons";
 import {
@@ -17,6 +17,7 @@ import {
   Empty,
   Flex,
   Modal,
+  Popover,
   Select,
   Table,
   Tag,
@@ -30,12 +31,19 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState, useTransition } from "react";
 import { formatDateLabel, formatMonthDay, formatRangeLabel, weekdayOf } from "@/lib/taipei-time";
-import { LIFT_PENDING_CHECK_LABEL, LIFT_STATUS_LABEL, liftLabel, type LiftDayState } from "@/reservation/types";
+import { LIFT_DISPLAY_STATUS_LABEL, liftCodeLabel, liftLabel, type LiftDayState } from "@/reservation/types";
+import { blockedCellLabel, isBlocked, type BlockedState } from "./board-rows";
 import { ManageReservation, ReserveForm, type UserOption } from "./reservations/reservation-dialogs";
 import styles from "./board.module.css";
 
 /** 有待處理報修的車，在車況表上的標示 */
 const REPAIR_REPORTED_LABEL = "已有人報修";
+
+/** 不能預約的格子的淡色底和字色；圖例用同一組顏色 */
+const BLOCKED_STYLE: Record<BlockedState, { background: string; color: string }> = {
+  maintenance: { background: "#ffedd5", color: "#c2410c" },
+  pending_check: { background: "#e2e8f0", color: "#475569" },
+};
 
 /** code 是車號，沒有車號（進場檢查中）時是 null */
 type LiftSummary = { id: number; code: string | null; serialNumber: string; name: string; siteId: number; siteName: string };
@@ -100,9 +108,19 @@ function useFilterNavigation() {
 /** 點格子開啟的對話框：空格子補登，有預約的格子取消或改派 */
 type CellDialog = { kind: "reserve"; lift: LiftSummary; date: string } | { kind: "manage"; lift: LiftSummary; cell: Cell };
 
-/** 格子包成按鈕：可預約的格子補登，有預約的格子管理；維修中和進場檢查中的格子不能點 */
-function CellButton({ cell, label, onClick }: { cell: Cell; label: string; onClick: () => void }) {
-  if (cell.state === "maintenance" || cell.state === "pending_check") return <CellView cell={cell} />;
+/** 格子包成按鈕：可預約的格子補登，有預約的格子管理；維修中和進場檢查中的格子不能點，blockedLabel 是這一格要寫的字（不寫時是 null） */
+function CellButton({
+  cell,
+  blockedLabel,
+  label,
+  onClick,
+}: {
+  cell: Cell;
+  blockedLabel: string | null;
+  label: string;
+  onClick: () => void;
+}) {
+  if (isBlocked(cell.state)) return <BlockedCell state={cell.state} label={blockedLabel} />;
   return (
     <button
       type="button"
@@ -115,23 +133,14 @@ function CellButton({ cell, label, onClick }: { cell: Cell; label: string; onCli
   );
 }
 
+/** 不能預約的格子：底色由表格的格子（onCell）上，這裡只寫字；不寫字的格子留給報讀軟體的說明 */
+function BlockedCell({ state, label }: { state: BlockedState; label: string | null }) {
+  if (label === null) return <span role="img" aria-label={LIFT_DISPLAY_STATUS_LABEL[state]} />;
+  const text = <span style={{ fontSize: 12, whiteSpace: "nowrap", color: BLOCKED_STYLE[state].color }}>{label}</span>;
+  return state === "pending_check" ? <Tooltip title="還沒有車號，進場檢查完填上車號後才能預約">{text}</Tooltip> : text;
+}
+
 function CellView({ cell }: { cell: Cell }) {
-  if (cell.state === "pending_check") {
-    return (
-      <Tooltip title="還沒有車號，進場檢查完填上車號後才能預約">
-        <Tag variant="filled" style={{ marginInlineEnd: 0 }}>
-          {LIFT_PENDING_CHECK_LABEL}
-        </Tag>
-      </Tooltip>
-    );
-  }
-  if (cell.state === "maintenance") {
-    return (
-      <Tag icon={<ToolOutlined />} color="orange" variant="filled" style={{ marginInlineEnd: 0 }}>
-        {LIFT_STATUS_LABEL.maintenance}
-      </Tag>
-    );
-  }
   if (cell.state === "reserved") {
     return (
       <Tooltip
@@ -246,6 +255,45 @@ function PageNav({ page, lastPage }: { page: number; lastPage: number }) {
   );
 }
 
+function LegendItem({ background, label }: { background: string; label: string }) {
+  return (
+    <span className={styles.legendItem}>
+      <span className={styles.swatch} style={{ background }} />
+      {label}
+    </span>
+  );
+}
+
+/** 圖例：手機上只留三種底色，排成一行；其餘的說明和操作方式收在 ⓘ 裡，點一下顯示（手機沒有滑過） */
+function Legend() {
+  const { token } = theme.useToken();
+  return (
+    <div className={styles.legend} data-board-legend style={{ color: token.colorTextSecondary }}>
+      <LegendItem background={token.blue1} label="已預約" />
+      <LegendItem background={BLOCKED_STYLE.maintenance.background} label={LIFT_DISPLAY_STATUS_LABEL.maintenance} />
+      <LegendItem background={BLOCKED_STYLE.pending_check.background} label={LIFT_DISPLAY_STATUS_LABEL.pending_check} />
+      <span className={`${styles.legendItem} ${styles.legendExtra}`}>
+        <span style={{ color: "#cbd5e1" }}>·</span>
+        {LIFT_DISPLAY_STATUS_LABEL.available}
+      </span>
+      <Popover
+        trigger="click"
+        placement="bottomRight"
+        content={
+          <Flex vertical gap={4} style={{ maxWidth: 260, fontSize: 13 }}>
+            <div>點空格子（·）補登一段日期。</div>
+            <div>點預約可以整段或其中幾天取消、改派。</div>
+            <div>整排有底色的車（{LIFT_DISPLAY_STATUS_LABEL.maintenance}、{LIFT_DISPLAY_STATUS_LABEL.pending_check}）不能預約。</div>
+            <div>「{REPAIR_REPORTED_LABEL}」是有待處理報修的車，仍可預約。</div>
+          </Flex>
+        }
+      >
+        <Button type="text" size="small" icon={<InfoCircleOutlined />} aria-label="車況表說明" style={{ color: "#94a3b8" }} />
+      </Popover>
+    </div>
+  );
+}
+
 function SiteFilter({ site, sites }: { site: number | null; sites: SiteSummary[] }) {
   const { go, pending } = useFilterNavigation();
   return (
@@ -321,10 +369,11 @@ export function BoardView({
         ) : (
           <Flex vertical style={{ lineHeight: 1.3, minWidth: 0 }}>
             <Typography.Text strong ellipsis className={styles.liftLabel}>
-              {liftLabel(row.lift.siteName, row.lift.code)}
+              {liftCodeLabel(row.lift.code)}
             </Typography.Text>
-            <Typography.Text type="secondary" ellipsis className={styles.liftMeta} style={{ fontSize: 12 }}>
-              {row.lift.serialNumber}　{row.lift.name}
+            <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
+              <span className={styles.liftSerial}>{row.lift.serialNumber}　</span>
+              {row.lift.name}
             </Typography.Text>
             {row.openRepairs > 0 && (
               <Link href={`/admin/repairs?site=${row.lift.siteId}`} style={{ width: "fit-content" }}>
@@ -362,9 +411,12 @@ export function BoardView({
         width: 96,
         align: "center" as const,
         onHeaderCell: () => ({ style: isToday ? { background: token.colorPrimaryBg } : {} }),
-        onCell: (row: TableRow) => ({
-          style: row.kind === "site" ? groupStyle : isToday ? { background: "#f5f8ff" } : {},
-        }),
+        onCell: (row: TableRow) => {
+          if (row.kind === "site") return { style: groupStyle };
+          const { state } = row.cells[i];
+          if (isBlocked(state)) return { style: { background: BLOCKED_STYLE[state].background } };
+          return { style: isToday ? { background: "#f5f8ff" } : {} };
+        },
         render: (_: unknown, row: TableRow) => {
           if (row.kind !== "lift") return null;
           const cell = row.cells[i];
@@ -372,6 +424,7 @@ export function BoardView({
           return (
             <CellButton
               cell={cell}
+              blockedLabel={blockedCellLabel(row.cells.map((c) => c.state), i)}
               label={cell.state === "reserved" ? `管理 ${formatDateLabel(d)} ${label} 的預約` : `補登 ${formatDateLabel(d)} ${label}`}
               onClick={() =>
                 open(cell.state === "reserved" ? { kind: "manage", lift: row.lift, cell } : { kind: "reserve", lift: row.lift, date: d })
@@ -416,30 +469,7 @@ export function BoardView({
         styles={{ header: { paddingBlock: 12 }, body: { padding: 0 } }}
       >
         {/* 圖例放在內容第一列：放在標題列右側時，窄螢幕會把標題擠掉 */}
-        <Flex gap={16} wrap style={{ padding: "10px 16px", fontSize: 12, color: token.colorTextSecondary }}>
-          <Flex align="center" gap={6}>
-            <Tag color="blue" variant="filled" style={{ marginInlineEnd: 0 }}>
-              名字
-            </Tag>
-            已被預約
-          </Flex>
-          <Flex align="center" gap={6}>
-            <Tag icon={<ToolOutlined />} color="orange" variant="filled" style={{ marginInlineEnd: 0 }}>
-              {LIFT_STATUS_LABEL.maintenance}
-            </Tag>
-          </Flex>
-          <Flex align="center" gap={6}>
-            <span style={{ color: "#cbd5e1" }}>·</span>
-            {LIFT_STATUS_LABEL.available}
-          </Flex>
-          <Flex align="center" gap={6}>
-            <Tag icon={<WarningOutlined />} color="red" variant="filled" style={{ marginInlineEnd: 0 }}>
-              {REPAIR_REPORTED_LABEL}
-            </Tag>
-            有待處理報修（仍可預約）
-          </Flex>
-          <span>點空格子補登一段日期，點預約整段或其中幾天取消、改派</span>
-        </Flex>
+        <Legend />
         <Table<TableRow>
           rowKey="key"
           columns={columns}
