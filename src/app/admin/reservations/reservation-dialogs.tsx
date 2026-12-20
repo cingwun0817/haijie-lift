@@ -5,7 +5,9 @@ import { Alert, App, Button, DatePicker, Descriptions, Divider, Flex, Form, Inpu
 import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useState, useTransition } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
-import { liftLabel, RESERVATION_MAX_DAYS, RESERVATION_NOTE_MAX_LENGTH, type DateRange } from "@/reservation/types";
+import { liftLabel, RESERVATION_NOTE_MAX_LENGTH, type DateRange } from "@/reservation/types";
+import { FieldHint, formItemHint } from "../field-hint";
+import { MANAGE_DAYS_HINT, REASSIGN_LIFT_HINT, RESERVE_DATES_HINT } from "../field-hints";
 import {
   adminCancelReservationAction,
   adminReserveAction,
@@ -149,7 +151,7 @@ export function ReserveForm({
       <Form.Item
         name="dates"
         label="開始日 – 結束日"
-        extra={`開始日不限制，包括過去；每段最多 ${RESERVATION_MAX_DAYS} 天，要更長請分兩段`}
+        tooltip={formItemHint("開始日 – 結束日", RESERVE_DATES_HINT)}
         rules={[{ required: true, message: "請選擇開始日和結束日" }]}
       >
         <DatePicker.RangePicker
@@ -352,7 +354,10 @@ export function ManageReservation({
       />
       <Divider style={{ margin: 0 }} />
       <div>
-        <Typography.Text strong>要處理的日子</Typography.Text>
+        <Flex gap={4} align="center">
+          <Typography.Text strong>要處理的日子</Typography.Text>
+          <FieldHint label="要處理的日子" text={MANAGE_DAYS_HINT} />
+        </Flex>
         <Flex gap={8} align="center" wrap style={{ marginTop: 8 }}>
           <DatePicker.RangePicker
             aria-label="要處理的日子"
@@ -374,12 +379,12 @@ export function ManageReservation({
             </Button>
           )}
         </Flex>
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          {whole ? "預設處理整段；可以只挑其中連續的幾天" : "只處理其中幾天時，這段預約會依剩下的日子拆成幾段，都是同一位使用者"}
-        </Typography.Text>
       </div>
       <div>
-        <Typography.Text strong>改派到這幾天都空著的另一台車（可以是別的廠區）</Typography.Text>
+        <Flex gap={4} align="center">
+          <Typography.Text strong>改派到另一台車</Typography.Text>
+          <FieldHint label="改派到另一台車" text={REASSIGN_LIFT_HINT} />
+        </Flex>
         <Flex gap={8} style={{ marginTop: 8 }}>
           <Select<number>
             aria-label="改派到"
@@ -403,9 +408,6 @@ export function ManageReservation({
             改派{whole ? "" : "這幾天"}
           </Button>
         </Flex>
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          改派後會推播通知 {reservation.userName}，訊息寫出原本和新的廠區、車號；被改派的日子記成新車所在的廠區
-        </Typography.Text>
       </div>
       <Divider style={{ margin: 0 }} />
       <Flex justify="space-between" gap={8}>
