@@ -44,7 +44,7 @@ import { CardList, ListCard, MoreMenu, ResponsiveList } from "../card-list/card-
 import cardStyles from "../card-list/card-list.module.css";
 import { LIST_PAGE_SIZE } from "../card-list/paging";
 import { formItemHint } from "../field-hint";
-import { liftCodeHint, serialNumberHint } from "../field-hints";
+import { LIFT_CODE_RETIRED_HINT, liftCodeHint, serialNumberHint } from "../field-hints";
 import {
   LIFT_DISPLAY_STATUS_HELP,
   LIFT_DISPLAY_STATUS_ORDER,
@@ -306,6 +306,8 @@ function LiftForm({
   const [form] = Form.useForm<LiftFormValues>();
   const [pending, startTransition] = useTransition();
   const isEdit = editing.mode === "edit";
+  // 已除役的車只能改備註，其他欄位唯讀（伺服器端也會擋）
+  const retired = isEdit && editing.lift.status === "retired";
   // 目前存在資料庫裡的出廠序號：修正成功、但其他欄位存檔失敗時，重送不會再修正一次
   const [savedSerial, setSavedSerial] = useState(isEdit ? editing.lift.serialNumber : "");
   const activeSites = sites.filter((s) => s.status === "active");
@@ -374,7 +376,7 @@ function LiftForm({
       <Form.Item
         name="siteId"
         label="所屬廠區"
-        extra={isEdit ? "要換廠區，請用列表上的「換廠區」" : undefined}
+        extra={retired ? "已除役的車只能改備註" : isEdit ? "要換廠區，請用列表上的「換廠區」" : undefined}
         rules={[{ required: true, message: "請選擇廠區" }]}
       >
         <Select
@@ -388,25 +390,25 @@ function LiftForm({
       <Form.Item
         name="serialNumber"
         label="出廠序號"
-        tooltip={formItemHint("出廠序號", serialNumberHint(!isEdit ? "create" : canCorrectSerial ? "correct" : "readonly"))}
+        tooltip={formItemHint("出廠序號", serialNumberHint(!isEdit ? "create" : retired ? "retired" : canCorrectSerial ? "correct" : "readonly"))}
         rules={[{ required: true, whitespace: true, message: "請輸入出廠序號" }]}
       >
-        <Input maxLength={64} placeholder="例如 SN-20261217-001" disabled={isEdit && !canCorrectSerial} />
+        <Input maxLength={64} placeholder="例如 SN-20261217-001" disabled={pending || retired || (isEdit && !canCorrectSerial)} />
       </Form.Item>
       <Form.Item
         name="code"
         label="車號"
-        tooltip={formItemHint("車號", liftCodeHint(isEdit ? editing.lift.code : null))}
+        tooltip={formItemHint("車號", retired ? LIFT_CODE_RETIRED_HINT : liftCodeHint(isEdit ? editing.lift.code : null))}
         rules={isEdit && editing.lift.code !== null ? [{ required: true, whitespace: true, message: "車號不能清空" }] : []}
       >
-        <Input maxLength={64} placeholder="例如 A-01，可以先空著" />
+        <Input maxLength={64} placeholder={retired ? "沒有車號" : "例如 A-01，可以先空著"} disabled={pending || retired} />
       </Form.Item>
       <Form.Item
         name="name"
         label="名稱或描述"
         rules={[{ required: true, whitespace: true, message: "請輸入名稱或描述" }]}
       >
-        <Input maxLength={255} placeholder="例如 一號自走車" />
+        <Input maxLength={255} placeholder="例如 一號自走車" disabled={pending || retired} />
       </Form.Item>
       <Form.Item name="note" label="備註">
         <Input.TextArea rows={3} placeholder="選填，例如停放位置" />

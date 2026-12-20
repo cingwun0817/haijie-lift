@@ -4,8 +4,8 @@ import { RESERVATION_MAX_DAYS } from "@/reservation/types";
  * 規則比較多的欄位，標籤旁 ⓘ 的說明文字（#149）。簡單的欄位（名字、電話、備註等）不加。
  */
 
-/** 出廠序號：新增（create）、編輯時能修正（correct）、編輯時不能修正（readonly） */
-export function serialNumberHint(mode: "create" | "correct" | "readonly"): string {
+/** 出廠序號：新增（create）、編輯時能修正（correct）、編輯時不能修正（readonly）、已除役的車（retired，誰都不能修正） */
+export function serialNumberHint(mode: "create" | "correct" | "readonly" | "retired"): string {
   switch (mode) {
     case "create":
       return "車子出廠就有的編號，全系統不能重複（已除役的車也算）";
@@ -13,6 +13,8 @@ export function serialNumberHint(mode: "create" | "correct" | "readonly"): strin
       return "車子出廠就有的編號，只在填錯時修正；全系統不能重複（已除役的車也算）";
     case "readonly":
       return "車子出廠就有的編號，不能修改；填錯時請最高管理者修正";
+    case "retired":
+      return "車子出廠就有的編號；已除役的車不能修改";
   }
 }
 
@@ -22,6 +24,9 @@ export function liftCodeHint(currentCode: string | null): string {
     ? "進場檢查完的編號，可以先空著；空著時是進場檢查中，不能被預約。同一廠區內不能重複"
     : "進場檢查完的編號，同一廠區內不能重複；不能清空，換廠區時才會清空";
 }
+
+/** 車號：已除役的車，不論有沒有車號都不能改 */
+export const LIFT_CODE_RETIRED_HINT = "進場檢查完的編號；已除役的車不能修改";
 
 /** 補登預約的開始日 – 結束日 */
 export const RESERVE_DATES_HINT = `開始日不限，可以補登過去；每段最多 ${RESERVATION_MAX_DAYS} 天，更長請分兩段`;

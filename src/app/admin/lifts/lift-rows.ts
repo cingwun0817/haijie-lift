@@ -84,15 +84,16 @@ const NEXT_STATUSES: Record<LiftStatus, LiftStatus[]> = {
   retired: [],
 };
 
-/** 依序列出一台車可以做的操作；桌面版的按鈕和下拉選單、手機版的「⋯」選單都從這裡產生 */
+/** 依序列出一台車可以做的操作；已除役的車只能編輯（而且只能改備註）。桌面版的按鈕和下拉選單、手機版的「⋯」選單都從這裡產生 */
 export function liftActions(lift: Pick<Lift, "status">): LiftAction[] {
+  if (lift.status === "retired") return [{ kind: "edit" }];
   return [{ kind: "edit" }, { kind: "move" }, ...NEXT_STATUSES[lift.status].map((to) => ({ kind: "status" as const, to }))];
 }
 
 /** 手機卡片「⋯」選單的一項：操作項目，或編輯、換廠區和狀態變更之間的分隔線 */
 export type LiftMenuEntry = LiftAction | { kind: "divider" };
 
-/** 手機卡片的「⋯」選單攤平列出：編輯、換廠區、分隔線、可以改成的狀態；沒有狀態項目（已除役）時不放分隔線 */
+/** 手機卡片的「⋯」選單攤平列出：編輯、換廠區、分隔線、可以改成的狀態；已除役時只有編輯，不放分隔線 */
 export function liftMenuEntries(lift: Pick<Lift, "status">): LiftMenuEntry[] {
   const actions = liftActions(lift);
   const basic = actions.filter((a) => a.kind !== "status");
