@@ -307,7 +307,7 @@ export function SitesTable({ sites }: { sites: SiteRow[] }) {
           <Typography.Title level={3} style={{ margin: 0 }}>
             廠區
           </Typography.Title>
-          <Typography.Text type="secondary">自走車所在的工地或廠房；廠區不能刪除，只能停用</Typography.Text>
+          <Typography.Text type="secondary">廠區不能刪除，只能停用</Typography.Text>
         </div>
         <Button type="primary" icon={<PlusOutlined />} onClick={() => openDialog({ mode: "create" })}>
           新增廠區

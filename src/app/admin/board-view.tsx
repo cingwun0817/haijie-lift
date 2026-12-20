@@ -443,10 +443,9 @@ export function BoardView({
           <Typography.Title level={3} style={{ margin: 0 }}>
             車況表
           </Typography.Title>
-          <Typography.Text type="secondary">
-            每段 {board.dates.length} 天每台自走車的預約狀況
-            {reservedToday !== null && ` · 今天已預約 ${reservedToday} / ${board.rows.length} 台`}
-          </Typography.Text>
+          {reservedToday !== null && (
+            <Typography.Text type="secondary">{`今天已預約 ${reservedToday} / ${board.rows.length} 台`}</Typography.Text>
+          )}
         </div>
         <SiteFilter site={site} sites={sites} />
       </Flex>

@@ -389,9 +389,9 @@ function LiftForm({
         extra={
           isEdit
             ? canCorrectSerial
-              ? "出廠序號不會變，只在填錯時修正；全系統不能重複"
-              : "出廠序號不能修改；填錯時請最高管理者修正"
-            : "車子出廠就有的編號，全系統不能重複（已除役的車也算）"
+              ? "只在填錯時修正；全系統不能重複"
+              : "不能修改；填錯時請最高管理者修正"
+            : "出廠就有的編號，全系統不能重複"
         }
         rules={[{ required: true, whitespace: true, message: "請輸入出廠序號" }]}
       >
@@ -403,7 +403,7 @@ function LiftForm({
         extra={
           isEdit && editing.lift.code !== null
             ? "同一廠區內不能重複；換廠區時才會清空"
-            : "進場檢查完給的編號，可以先空著（進場檢查中，不能被預約）；同一廠區內不能重複"
+            : "可以先空著；空著時不能被預約"
         }
         rules={isEdit && editing.lift.code !== null ? [{ required: true, whitespace: true, message: "車號不能清空" }] : []}
       >
@@ -547,7 +547,7 @@ function MoveForm({
         type="info"
         showIcon
         style={{ marginBottom: 20 }}
-        title="換廠區後原本的車號會清空；過去的預約和操作紀錄仍然是當時的廠區和車號。"
+        title="換廠區後車號會清空，過去的紀錄不變"
       />
       {targets.length === 0 ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="沒有其他使用中的廠區可以換">
@@ -560,7 +560,7 @@ function MoveForm({
           <Form.Item name="siteId" label="換到哪個廠區" rules={[{ required: true, message: "請選擇廠區" }]}>
             <Select placeholder="選擇廠區" options={siteOptions(targets)} showSearch={{ optionFilterProp: "label" }} />
           </Form.Item>
-          <Form.Item name="code" label="新廠區的車號" extra="可以先空著，進場檢查完再填；空著時是進場檢查中，不能被預約">
+          <Form.Item name="code" label="新廠區的車號" extra="可以先空著；空著時不能被預約">
             <Input maxLength={64} placeholder="例如 B-03" />
           </Form.Item>
         </>
@@ -810,12 +810,9 @@ export function LiftsTable({
   return (
     <Flex vertical gap={20}>
       <Flex align="flex-end" justify="space-between" wrap gap={16}>
-        <div>
-          <Typography.Title level={3} style={{ margin: 0 }}>
-            自走車
-          </Typography.Title>
-          <Typography.Text type="secondary">管理所有自走車的廠區、出廠序號、車號、名稱與狀態</Typography.Text>
-        </div>
+        <Typography.Title level={3} style={{ margin: 0 }}>
+          自走車
+        </Typography.Title>
         {hasActiveSite && (
           <Button type="primary" icon={<PlusOutlined />} onClick={() => openCreate()}>
             新增自走車
