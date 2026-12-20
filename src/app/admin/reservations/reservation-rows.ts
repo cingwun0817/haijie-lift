@@ -1,7 +1,8 @@
 // 預約管理頁和車況表的畫面資料：把規則模組的結果轉成瀏覽器用得到的欄位。純函式，不讀資料庫。
 
-import { addDaysToDate, formatDatesLabel, formatTaipeiShortDateTime } from "@/lib/taipei-time";
+import { addDaysToDate, formatDatesLabel, formatRangeLabel, formatTaipeiShortDateTime } from "@/lib/taipei-time";
 import { endDateWindow } from "@/reservation/reservation-days";
+import type { ManagedReservation } from "./reservation-dialogs";
 import { liftLabel, RESERVATION_MAX_DAYS, type DateRange, type Reservation, type ReservationListItem, type RuleError, type Site } from "@/reservation/types";
 
 /** 列表上的狀態：有效、提早結束（使用者提早結束過，還有有效的日子）、已取消（每一天都取消了） */
@@ -85,6 +86,34 @@ export function compareByDateRange(a: ReservationRow, b: ReservationRow): number
 /** 「建立時間」欄的排序：依建立時間由早到晚，建立時間相同時依預約編號 */
 export function compareByCreatedAt(a: ReservationRow, b: ReservationRow): number {
   return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id - b.id;
+}
+
+/** 手機卡片的順序：依建立時間由新到舊，跟表格預設的排序一樣（#141）；不改動傳進來的陣列 */
+export function cardOrder(rows: readonly ReservationRow[]): ReservationRow[] {
+  return [...rows].sort((a, b) => compareByCreatedAt(b, a));
+}
+
+/** 有日子被取消或提早結束釋出時，另外寫出還有效的日子；有效的日子就是整段，或每一天都取消時是 null */
+export function activeRangeNote(row: ReservationRow): string | null {
+  if (!row.activeFrom || !row.activeTo) return null;
+  if (row.activeFrom === row.date && row.activeTo === row.endDate) return null;
+  return `有效：${formatRangeLabel({ from: row.activeFrom, to: row.activeTo })}`;
+}
+
+/** 「取消／改派」要處理的預約；已取消（沒有有效的日子）時沒有這個操作，是 null */
+export function manageTarget(row: ReservationRow): ManagedReservation | null {
+  if (row.status === "cancelled" || !row.activeFrom || !row.activeTo) return null;
+  return {
+    id: row.id,
+    date: row.date,
+    endDate: row.endDate,
+    activeFrom: row.activeFrom,
+    activeTo: row.activeTo,
+    liftId: row.liftId,
+    liftLabel: `${row.liftLabel}（${row.liftName}）`,
+    userName: row.userName,
+    note: row.note,
+  };
 }
 
 /** 管理者取消或改派之後拆出來的各段：items 裡屬於 ids、而且還有有效日子的預約，依有效的第一天排序 */
