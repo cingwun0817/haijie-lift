@@ -418,6 +418,9 @@ export type UnchargedViolation = {
 /** 每人每個自然月的違規次數達到這個數字以上時標示出來、通知管理者（GLOSSARY.md「違規次數」） */
 export const UNCHARGED_MONTHLY_LIMIT = 3;
 
+/** 撤銷違規的原因的長度上限（以字元計） */
+export const UNCHARGED_REVOKE_REASON_MAX_LENGTH = 200;
+
 /** 違規的狀態：成立（算進次數）或已撤銷（不算） */
 export type UnchargedViolationStatus = "active" | "revoked";
 
@@ -431,6 +434,8 @@ export type UnchargedViolationView = UnchargedViolation & {
   serialNumber: string;
   userName: string;
   reporterName: string;
+  /** 撤銷的人的名字；系統管理員顯示「系統管理員」；還沒撤銷時是 null */
+  revokerName: string | null;
 };
 
 /** 某人某月的違規次數（不算已撤銷的）；reachedLimit 是次數達 UNCHARGED_MONTHLY_LIMIT 以上 */
@@ -465,6 +470,7 @@ export type AuditAction =
   | "repair.reported"
   | "repair.resolved"
   | "uncharged.reported"
+  | "uncharged.revoked"
   | "audit_log.exported";
 
 /** 動作類型的名稱，也是篩選選單的顯示順序 */
@@ -482,6 +488,7 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   "repair.reported": "報修",
   "repair.resolved": "處理報修",
   "uncharged.reported": "成立未充電違規",
+  "uncharged.revoked": "撤銷未充電違規",
   "user.registered": "加入",
   "user.activated": "啟用使用者",
   "user.disabled": "停用使用者",
@@ -562,6 +569,7 @@ export type AuditFilter = {
  *   同一位使用者在這台車上被取消的所有日期合成一則（依日期排序）。lift 是取消前的廠區和車號。
  * - reservation.cancelled_by_manager：管理者在平台上取消了他的預約（整段或其中幾天）；range 是被取消的日子。
  * - uncharged.recorded：有人回報他用過的自走車未充電，記了一筆未充電違規；當事人已停用時不產生。
+ * - uncharged.revoked：他的一筆未充電違規被管理者撤銷；當事人已停用時不產生。
  * - uncharged.limit_reached：給管理者和最高管理者：violator 當月（使用日所在的月份）的違規次數達 UNCHARGED_MONTHLY_LIMIT 以上；
  *   每成立一筆都通知一次，當事人已停用時照樣通知。
  * - reservation.reassigned：管理者在平台上把他的預約（整段或其中幾天）改派到另一台自走車，可以是別的廠區；
@@ -576,6 +584,8 @@ export type Notification =
   | { userId: number; kind: "user.activated" }
   /** 未充電違規成立：usageDate 那天使用的 lift（回報當時的廠區和車號）未充電，monthCount 是使用日所在月份的違規次數（含這筆） */
   | { userId: number; kind: "uncharged.recorded"; usageDate: string; lift: NotifiedLift; monthCount: number }
+  /** 未充電違規被撤銷：usageDate、lift 同 uncharged.recorded，reason 是撤銷的原因，monthCount 是撤銷後使用日所在月份（不一定是本月）的違規次數 */
+  | { userId: number; kind: "uncharged.revoked"; usageDate: string; lift: NotifiedLift; reason: string; monthCount: number }
   /** 違規次數達 UNCHARGED_MONTHLY_LIMIT 以上：month 是 YYYY-MM，monthCount 是那個月目前的次數 */
   | { userId: number; kind: "uncharged.limit_reached"; violator: { id: number; name: string }; month: string; monthCount: number }
   | { userId: number; kind: "reservation.cancelled_by_manager"; range: DateRange; lift: NotifiedLift }
@@ -621,6 +631,8 @@ export type RuleErrorCode =
   | "no_recent_usage"
   | "uncharged_already_reported"
   | "uncharged_changed"
+  | "uncharged_not_found"
+  | "uncharged_already_revoked"
   | "forbidden"
   | "invalid_input";
 

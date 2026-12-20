@@ -399,6 +399,12 @@ export function createMemoryStore(): Store {
         const violation = state.unchargedViolations.find((v) => v.id === id);
         return violation ? structuredClone(violation) : null;
       },
+      async revoke(id, { at, by, reason }) {
+        const violation = state.unchargedViolations.find((v) => v.id === id && v.revokedAt === null);
+        if (!violation) return null;
+        Object.assign(violation, structuredClone({ revokedAt: at, revokedBy: by, revokeReason: reason }));
+        return structuredClone(violation);
+      },
       async list(filter = {}) {
         return state.unchargedViolations
           .filter(

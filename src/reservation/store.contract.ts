@@ -894,6 +894,35 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         expect(await store.unchargedViolations.list({ revoked: true })).toEqual([]);
       });
 
+      it("撤銷：記下撤銷的時間、人和原因；已撤銷或找不到時回傳 null、不做修改；撤銷後同一台車、同一個使用日可以再新增", async () => {
+        const first = await store.unchargedViolations.insert(v());
+        const later = new Date("2026-12-20T10:00:00+08:00");
+        const by = { type: "user", userId: reporterId } as const;
+
+        const revoked = await store.unchargedViolations.revoke(first.id, { at, by: { type: "admin", adminId: 1 }, reason: "記錯了" });
+        const expected = { ...first, revokedAt: at, revokedBy: { type: "admin", adminId: 1 }, revokeReason: "記錯了" };
+        expect(revoked).toEqual(expected);
+        expect(await store.unchargedViolations.findById(first.id)).toEqual(expected);
+        expect(await store.unchargedViolations.revoke(first.id, { at: later, by, reason: "再撤一次" })).toBeNull();
+        expect(await store.unchargedViolations.revoke(first.id + 1000, { at: later, by, reason: "x" })).toBeNull();
+        expect(await store.unchargedViolations.findById(first.id)).toEqual(expected);
+
+        const again = await store.unchargedViolations.insert(v({ userId: reporterId }));
+        expect((await store.unchargedViolations.list({ revoked: false })).map((x) => x.id)).toEqual([again.id]);
+        expect((await store.unchargedViolations.list({ revoked: true })).map((x) => x.id)).toEqual([first.id]);
+        expect((await store.unchargedViolations.revoke(again.id, { at: later, by, reason: "又記錯了" }))?.revokedBy).toEqual(by);
+      });
+
+      it("兩個交易同時撤銷同一筆：只有一次成功", async () => {
+        const first = await store.unchargedViolations.insert(v());
+        const results = await Promise.all([
+          store.transaction((tx) => tx.unchargedViolations.revoke(first.id, { at, by: { type: "admin", adminId: 1 }, reason: "甲" })),
+          store.transaction((tx) => tx.unchargedViolations.revoke(first.id, { at, by: { type: "admin", adminId: 1 }, reason: "乙" })),
+        ]);
+
+        expect(results.filter((r) => r !== null)).toHaveLength(1);
+      });
+
       it("交易丟出錯誤時，新增的違規撤回", async () => {
         await expect(
           store.transaction(async (tx) => {

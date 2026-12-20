@@ -719,6 +719,15 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
       const [rows] = await db.query<UnchargedRow[]>(`SELECT ${UNCHARGED_COLUMNS} FROM uncharged_violations WHERE id = ?`, [id]);
       return rows[0] ? toUnchargedViolation(rows[0]) : null;
     },
+    async revoke(id, { at, by, reason }) {
+      // 條件裡帶 revoked_at IS NULL：同時撤銷兩次時，後到的一次影響 0 列
+      const [res] = await db.query<ResultSetHeader>(
+        `UPDATE uncharged_violations SET revoked_at = ?, revoked_by_type = ?, revoked_by_id = ?, revoke_reason = ?
+         WHERE id = ? AND revoked_at IS NULL`,
+        [at, by.type, actorId(by), reason, id],
+      );
+      return res.affectedRows === 0 ? null : unchargedViolations.findById(id);
+    },
     async list(filter = {}) {
       const where: string[] = [];
       const params: unknown[] = [];

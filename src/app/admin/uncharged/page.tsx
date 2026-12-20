@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * 未充電違規：選月份（預設本月，台灣時間）列出當月每一筆違規和每人的違規次數，達 3 次以上的人標出來。
- * 違規算在使用日所在的月份。違規一律從 LINE 的未充電回報產生，這頁不能新增
+ * 違規算在使用日所在的月份。違規一律從 LINE 的未充電回報產生，這頁不能新增；可以撤銷記錯的違規（原因必填，不能復原）
  */
 export default async function UnchargedPage({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
   await requireManager();
@@ -30,6 +30,9 @@ export default async function UnchargedPage({ searchParams }: { searchParams: Pr
     reporterName: v.reporterName,
     reportedAt: formatTaipeiDateTime(v.reportedAt),
     status: v.status,
+    revokerName: v.revokerName,
+    revokedAt: v.revokedAt ? formatTaipeiDateTime(v.revokedAt) : null,
+    revokeReason: v.revokeReason,
   }));
   const counts: CountRow[] = report.users;
   return <UnchargedTable month={month} thisMonth={thisMonth} violations={violations} counts={counts} />;

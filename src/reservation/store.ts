@@ -239,6 +239,11 @@ export interface Store {
     findById(id: number): Promise<UnchargedViolation | null>;
     /** 依條件（見 UnchargedViolationFilter）列出；依使用日、再依 id 排序 */
     list(filter?: UnchargedViolationFilter): Promise<UnchargedViolation[]>;
+    /**
+     * 撤銷一筆未撤銷的違規，記下撤銷的時間、人和原因；撤銷後同一台車、同一個使用日可以再新增一筆。
+     * 回傳撤銷後的違規；找不到或已經撤銷過時回傳 null，不做任何修改（同時撤銷兩次時只有一次成功）
+     */
+    revoke(id: number, revocation: { at: Date; by: Actor; reason: string }): Promise<UnchargedViolation | null>;
   };
 
   /** 操作紀錄只能新增和查詢，沒有修改或刪除的方法 */

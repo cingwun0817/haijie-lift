@@ -1,16 +1,18 @@
 "use client";
 
-import { LeftOutlined, RightOutlined, ThunderboltOutlined, WarningFilled } from "@ant-design/icons";
-import { Button, Card, DatePicker, Empty, Flex, Table, Tag, Typography, type TableColumnsType } from "antd";
+import { LeftOutlined, RightOutlined, RollbackOutlined, ThunderboltOutlined, WarningFilled } from "@ant-design/icons";
+import { App, Button, Card, DatePicker, Empty, Flex, Form, Input, Modal, Table, Tag, Typography, type TableColumnsType } from "antd";
 import dayjs from "dayjs";
 import { usePathname, useRouter } from "next/navigation";
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import {
   UNCHARGED_MONTHLY_LIMIT,
+  UNCHARGED_REVOKE_REASON_MAX_LENGTH,
   UNCHARGED_VIOLATION_STATUS_LABEL,
   type UnchargedMonthCount,
   type UnchargedViolationStatus,
 } from "@/reservation/types";
+import { revokeUnchargedAction } from "./actions";
 
 /** 列表的一筆違規：只放畫面用得到的欄位，日期和時間已經轉成台灣時間的文字 */
 export type ViolationRow = {
@@ -26,6 +28,10 @@ export type ViolationRow = {
   reporterName: string;
   reportedAt: string;
   status: UnchargedViolationStatus;
+  /** 撤銷的人、時間（台灣時間的文字）和原因；還沒撤銷時是 null */
+  revokerName: string | null;
+  revokedAt: string | null;
+  revokeReason: string | null;
 };
 
 export type CountRow = UnchargedMonthCount;
@@ -38,6 +44,48 @@ function shiftMonth(month: string, months: number): string {
 function monthLabel(month: string): string {
   const [year, mm] = month.split("-");
   return `${year} 年 ${Number(mm)} 月`;
+}
+
+/** 撤銷違規的表單：原因必填；撤銷不能復原 */
+function RevokeForm({ violation, onCancel, onSaved }: { violation: ViolationRow; onCancel: () => void; onSaved: () => void }) {
+  const { message } = App.useApp();
+  const [form] = Form.useForm<{ reason: string }>();
+  const [pending, startTransition] = useTransition();
+
+  const submit = ({ reason }: { reason: string }) =>
+    startTransition(async () => {
+      const result = await revokeUnchargedAction(violation.id, { reason: reason ?? "" });
+      if (!result.ok) {
+        if (result.error.code === "invalid_input") form.setFields([{ name: "reason", errors: [result.error.message] }]);
+        else message.error(result.error.message);
+        return;
+      }
+      if (result.notified) message.success(`已撤銷，已通知 ${violation.userName}`);
+      else message.warning(`已撤銷，但通知 ${violation.userName} 失敗`);
+      onSaved();
+    });
+
+  return (
+    <Form form={form} layout="vertical" initialValues={{ reason: "" }} onFinish={submit} disabled={pending} style={{ marginTop: 16 }}>
+      <Typography.Paragraph type="secondary">
+        {violation.usageDateLabel}使用的 {violation.lift}，記給 {violation.userName}（回報人：{violation.reporterName}）。
+      </Typography.Paragraph>
+      <Form.Item
+        name="reason"
+        label="撤銷原因"
+        rules={[{ required: true, whitespace: true, message: "請填寫撤銷的原因" }]}
+        extra="撤銷後不算進違規次數，會推播通知當事人。撤銷不能復原；撤銷錯了請在聊天室重新回報。"
+      >
+        <Input.TextArea rows={3} maxLength={UNCHARGED_REVOKE_REASON_MAX_LENGTH} showCount placeholder="例如 記錯車了" autoFocus />
+      </Form.Item>
+      <Flex justify="flex-end" gap={8}>
+        <Button onClick={onCancel}>取消</Button>
+        <Button type="primary" danger htmlType="submit" loading={pending}>
+          撤銷違規
+        </Button>
+      </Flex>
+    </Form>
+  );
 }
 
 export function UnchargedTable({
@@ -58,6 +106,7 @@ export function UnchargedTable({
   // 本月是預設值，不寫進網址
   const go = (m: string) => startTransition(() => router.push(m === thisMonth ? pathname : `${pathname}?month=${m}`, { scroll: false }));
   const reached = new Set(counts.filter((c) => c.reachedLimit).map((c) => c.userId));
+  const [revoking, setRevoking] = useState<ViolationRow | null>(null);
 
   const columns: TableColumnsType<ViolationRow> = [
     {
@@ -109,6 +158,24 @@ export function UnchargedTable({
         </Tag>
       ),
     },
+    {
+      title: "撤銷",
+      key: "revoke",
+      width: 220,
+      render: (_, r) =>
+        r.status === "active" ? (
+          <Button size="small" icon={<RollbackOutlined />} onClick={() => setRevoking(r)}>
+            撤銷
+          </Button>
+        ) : (
+          <Flex vertical style={{ lineHeight: 1.4 }}>
+            <span style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{r.revokeReason}</span>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {r.revokerName} · {r.revokedAt}
+            </Typography.Text>
+          </Flex>
+        ),
+    },
   ];
 
   const countColumns: TableColumnsType<CountRow> = [
@@ -140,7 +207,7 @@ export function UnchargedTable({
             未充電違規
           </Typography.Title>
           <Typography.Text type="secondary">
-            工務人員在聊天室回報的未充電違規；違規算在使用日所在的月份，每人當月達 {UNCHARGED_MONTHLY_LIMIT} 次以上會標出來
+            工務人員在聊天室回報的未充電違規；違規算在使用日所在的月份，每人當月達 {UNCHARGED_MONTHLY_LIMIT} 次以上會標出來；已撤銷的不算進次數
           </Typography.Text>
         </div>
         <Flex align="center" gap={8} wrap>
@@ -182,7 +249,7 @@ export function UnchargedTable({
               columns={columns}
               dataSource={violations}
               pagination={{ pageSize: 50, hideOnSinglePage: true }}
-              scroll={{ x: 820 }}
+              scroll={{ x: 1040 }}
               locale={{
                 emptyText: (
                   <Empty
@@ -196,6 +263,26 @@ export function UnchargedTable({
           </Card>
         </Flex>
       </div>
+
+      <Modal
+        title={revoking ? `撤銷未充電違規：${revoking.lift}` : ""}
+        open={revoking !== null}
+        onCancel={() => setRevoking(null)}
+        footer={null}
+        destroyOnHidden
+      >
+        {revoking && (
+          <RevokeForm
+            key={revoking.id}
+            violation={revoking}
+            onCancel={() => setRevoking(null)}
+            onSaved={() => {
+              setRevoking(null);
+              router.refresh();
+            }}
+          />
+        )}
+      </Modal>
     </Flex>
   );
 }
