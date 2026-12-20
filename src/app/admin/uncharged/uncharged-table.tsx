@@ -316,7 +316,8 @@ export function UnchargedTable({
   return (
     <Flex vertical gap={20}>
       <Flex align="flex-end" justify="space-between" wrap gap={16}>
-        <div>
+        {/* 說明文字可以縮短換行，工具列才會留在右邊；窄螢幕縮到 280px 以下時工具列才換到下一行 */}
+        <div style={{ flex: "1 1 0", minWidth: 280 }}>
           <Typography.Title level={3} style={{ margin: 0 }}>
             未充電違規
           </Typography.Title>
@@ -336,11 +337,10 @@ export function UnchargedTable({
             style={{ width: 150 }}
           />
           <Button icon={<RightOutlined />} aria-label="下個月" onClick={() => go(shiftMonth(month, 1))} disabled={pending} />
-          {month !== thisMonth && (
-            <Button onClick={() => go(thisMonth)} disabled={pending}>
-              本月
-            </Button>
-          )}
+          {/* 一直顯示（本月時停用），工具列寬度才不會隨月份變，切換月份時不會換行跑版 */}
+          <Button onClick={() => go(thisMonth)} disabled={pending || month === thisMonth}>
+            本月
+          </Button>
         </Flex>
       </Flex>
 

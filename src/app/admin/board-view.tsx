@@ -190,11 +190,10 @@ function AvailableLifts({ date, today, lifts }: { date: string; today: string; l
             onChange={(d) => d && go(d.format("YYYY-MM-DD"))}
             style={{ width: 160 }}
           />
-          {date !== today && (
-            <Button onClick={() => go(today)} disabled={pending}>
-              今天
-            </Button>
-          )}
+          {/* 一直顯示（看今天時停用），切換日期時後面的文字才不會位移 */}
+          <Button onClick={() => go(today)} disabled={pending || date === today}>
+            今天
+          </Button>
           <Typography.Text type="secondary" style={{ marginLeft: 4 }}>
             {date === today ? "今天" : formatDateLabel(date)}
             {lifts.length > 0 && ` 共 ${lifts.length} 台可預約`}
@@ -235,11 +234,10 @@ function PageNav({ page, lastPage }: { page: number; lastPage: number }) {
       <Button aria-label="上一段" icon={<LeftOutlined />} disabled={page <= 0 || pending} onClick={() => to(page - 1)}>
         <span className={styles.navText}>上一段</span>
       </Button>
-      {page > 0 && (
-        <Button disabled={pending} onClick={() => to(0)}>
-          今天
-        </Button>
-      )}
+      {/* 一直顯示（第一段時停用），翻頁時「下一段」才不會位移 */}
+      <Button disabled={page <= 0 || pending} onClick={() => to(0)}>
+        今天
+      </Button>
       <Button aria-label="下一段" disabled={page >= lastPage || pending} onClick={() => to(page + 1)}>
         <span className={styles.navText}>下一段 </span>
         <RightOutlined />
