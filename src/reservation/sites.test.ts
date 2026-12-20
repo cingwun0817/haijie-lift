@@ -387,16 +387,6 @@ describe("每個廠區未除役的自走車最多 30 台", () => {
     const active = (await rules.queries.listLifts()).filter((l) => l.siteId === north.id && l.status !== "retired");
     expect(active).toHaveLength(30);
   });
-
-  it("已除役的車換到已滿的廠區不受上限限制", async () => {
-    const north = await site("北廠");
-    const south = await site("南廠");
-    await fill(north);
-    const b01 = await lift(south, "B-01");
-    await rules.commands.setLiftStatus(admin, b01.id, "retired");
-
-    expect((await rules.commands.moveLift(admin, b01.id, { siteId: north.id })).ok).toBe(true);
-  });
 });
 
 describe("預約記下預約當時的廠區", () => {
