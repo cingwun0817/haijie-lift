@@ -2402,13 +2402,13 @@ export function createReservationRules(store: Store) {
 
   /**
    * from 到 to（含）的車況：每台未除役的自走車，每一天的狀態與預約人。
-   * 依廠區名稱、再依編號排序；給了 siteId 時只列出那個廠區的車。
+   * 依廠區名稱、再依編號排序；給了 siteId 時只列出那個廠區的車。lookups 是這次查到的全部使用者、自走車和廠區。
    */
   async function liftDays(
     from: string,
     to: string,
     siteId?: number,
-  ): Promise<{ dates: string[]; rows: { lift: Lift; site: Site; days: LiftDay[] }[] }> {
+  ): Promise<{ dates: string[]; rows: { lift: Lift; site: Site; days: LiftDay[] }[]; lookups: AuditLookups }> {
     const [sites, lifts, days, reservations, users] = await Promise.all([
       store.sites.list(),
       store.lifts.list(),
@@ -2443,7 +2443,7 @@ export function createReservationRules(store: Store) {
           return { lift, site, state, reservation };
         }),
       }));
-    return { dates, rows };
+    return { dates, rows, lookups: { users: byUserId, lifts: new Map(lifts.map((l) => [l.id, l])), sites: sitesById } };
   }
 
   const auditCommands = {
@@ -2514,14 +2514,17 @@ export function createReservationRules(store: Store) {
     /**
      * 車況表：自走車 × 台灣時間的今天起第 page 段（每段 BOARD_PAGE_DAYS 天），依廠區分組；可以只看某個廠區。
      * page 沒有給時是第一段；超出範圍時見 boardPage。
-     * 每筆預約附上最近一次的 LINE 通知，整段用一次查詢取得；讀不到時留白，不影響車況表。
+     * 每筆預約附上最近一次的 LINE 通知和改派經過，整段一起取得，不逐格、逐筆查；讀不到時留白，不影響車況表。
      */
     async board(now: Date, filter: { siteId?: number; page?: number } = {}): Promise<Board> {
       const page = boardPage(filter.page);
       const { from, to } = boardWindow(now, page);
-      const { dates, rows } = await liftDays(from, to, filter.siteId);
-      const reservationIds = new Set(rows.flatMap((row) => row.days.flatMap((d) => (d.reservation ? [d.reservation.id] : []))));
-      const notificationById = await latestNotifications([...reservationIds]);
+      const { dates, rows, lookups } = await liftDays(from, to, filter.siteId);
+      const reservations = new Map(rows.flatMap((row) => row.days.flatMap((d) => (d.reservation ? [[d.reservation.id, d.reservation]] : []))));
+      const [notificationById, reassignments] = await Promise.all([
+        latestNotifications([...reservations.keys()]),
+        reassignmentsOf([...reservations.values()], lookups),
+      ]);
       return {
         page,
         lastPage: BOARD_LAST_PAGE,
@@ -2532,7 +2535,11 @@ export function createReservationRules(store: Store) {
           cells: days.map((d, i) => ({
             date: dates[i],
             state: d.state,
-            reservation: d.reservation && { ...d.reservation, lastNotification: notificationById.get(d.reservation.id) ?? null },
+            reservation: d.reservation && {
+              ...d.reservation,
+              lastNotification: notificationById.get(d.reservation.id) ?? null,
+              reassignments: reassignments(d.reservation).reassignments,
+            },
           })),
         })),
       };

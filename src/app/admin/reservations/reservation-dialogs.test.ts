@@ -19,6 +19,7 @@ const reservation: ManagedReservation = {
   userName: "王小明",
   note: "",
   lineNotification: null,
+  reassignment: null,
 };
 const noop = () => {};
 
@@ -45,6 +46,20 @@ describe("管理對話框", () => {
     expect(html).toMatch(/>LINE 通知<\/span>/);
     expect(html).toMatch(/ant-typography-danger[^>]*>改派的 LINE 通知發送失敗 12\/21 14:30</);
     expect(dialog()).not.toMatch(/>LINE 通知<\/span>/);
+  });
+
+  it("改派過的預約，自走車資訊寫出改派狀況，每一行都有，點了可以展開（#176）", () => {
+    const lines = ["已改派 2 次，原為 北廠 1", "12/28（一）–12/29（二）已改派到 南廠 5"];
+    const html = dialog({ reassignment: { lines, steps: [] } });
+
+    expect(html).toMatch(/北廠 3（三號車）.*<button[^>]*aria-expanded="false"[^>]*><span>已改派 2 次，原為 北廠 1<\/span><span>12\/28（一）–12\/29（二）已改派到 南廠 5<\/span><\/button>.*預約人/);
+  });
+
+  it("沒有改派過的預約，不顯示改派的文字或空的按鈕（#176）", () => {
+    const html = dialog();
+
+    expect(html).toContain(">北廠 3（三號車）</span>");
+    expect(html).not.toContain("已改派");
   });
 });
 

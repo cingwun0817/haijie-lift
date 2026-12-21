@@ -3,7 +3,7 @@ import { isDateString, taipeiDate } from "@/lib/taipei-time";
 import { TRADE_LABEL } from "@/reservation/types";
 import { app } from "@/server/app";
 import { BoardView, type BoardData } from "./board-view";
-import { lineNotificationLabel } from "./reservations/reservation-rows";
+import { lineNotificationLabel, reassignmentLabel } from "./reservations/reservation-rows";
 
 export const dynamic = "force-dynamic";
 
@@ -56,6 +56,7 @@ export default async function BoardPage({
         userTrade: c.reservation?.userTrade ? TRADE_LABEL[c.reservation.userTrade] : null,
         note: c.reservation?.note ?? "",
         lineNotification: c.reservation?.lastNotification ? lineNotificationLabel(c.reservation.lastNotification, today) : null,
+        reassignment: c.reservation ? reassignmentLabel(c.reservation.reassignments, today) : null,
       })),
     })),
   };

@@ -408,6 +408,7 @@ describe("手機的預約卡片（#141）", () => {
       userName: "王小明",
       note: "外牆",
       lineNotification: null,
+      reassignment: null,
     });
   });
 
@@ -480,19 +481,19 @@ describe("最近一次的 LINE 通知（#170）", () => {
   });
 });
 
-describe("改派標示（#174）", () => {
-  function step(id: number, patch: Partial<Reassignment> = {}): Reassignment {
-    return {
-      id,
-      at: new Date("2026-12-21T06:30:00Z"),
-      actorName: "陳經理",
-      days: { from: "2026-12-28", to: "2026-12-29" },
-      fromLabel: "北廠 3",
-      toLabel: "南廠 5",
-      ...patch,
-    };
-  }
+function step(id: number, patch: Partial<Reassignment> = {}): Reassignment {
+  return {
+    id,
+    at: new Date("2026-12-21T06:30:00Z"),
+    actorName: "陳經理",
+    days: { from: "2026-12-28", to: "2026-12-29" },
+    fromLabel: "北廠 3",
+    toLabel: "南廠 5",
+    ...patch,
+  };
+}
 
+describe("改派標示（#174）", () => {
   it("換過車時寫次數和最近一次改派前的車", () => {
     const label = reassignmentLabel({ moved: [step(2, { fromLabel: "南廠 5", toLabel: "北廠 3" }), step(1)], movedOut: [] }, TODAY);
 
@@ -532,6 +533,16 @@ describe("改派標示（#174）", () => {
     const row = rowOf({ ...cancelled, reassignments: { moved: [step(1)], movedOut: [] } });
 
     expect([row.statusLabel, row.reassignment?.lines]).toEqual(["已取消", ["已改派 1 次，原為 北廠 3"]]);
+  });
+});
+
+describe("管理對話框的改派狀況（#176）", () => {
+  it("從預約列表開啟時帶出和列表相同的文字和經過；沒有改派過時是 null", () => {
+    const row = rowOf({ ...item(reservation({})), reassignments: { moved: [step(2)], movedOut: [step(3)] } });
+
+    expect(row.reassignment?.steps).toHaveLength(2);
+    expect(manageTarget(row)?.reassignment).toEqual(row.reassignment);
+    expect(manageTarget(rowOf(item(reservation({}))))?.reassignment).toBeNull();
   });
 });
 
