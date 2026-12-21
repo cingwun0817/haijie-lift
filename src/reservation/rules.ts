@@ -52,6 +52,7 @@ import {
   type ReservationDay,
   type ReservationFilter,
   type ReservationListItem,
+  type ReservationNotification,
   type ReservationNotificationResult,
   type ReservationView,
   type Role,
@@ -2464,6 +2465,19 @@ export function createReservationRules(store: Store) {
     },
   };
 
+  /**
+   * 這些預約各自最近一次的 LINE 通知（key 是預約 id）。讀取失敗時當作沒有紀錄，只寫進伺服器記錄：
+   * 取消、改派成立之後也會查預約列表，不能因為通知紀錄讀不到就讓已經成立的操作看起來失敗。
+   */
+  async function latestNotifications(reservationIds: number[]): Promise<Map<number, ReservationNotification>> {
+    try {
+      return new Map((await store.reservationNotifications.latest(reservationIds)).map((n) => [n.reservationId, n]));
+    } catch (err) {
+      console.error("[reservation] 讀取 LINE 通知紀錄失敗", err);
+      return new Map();
+    }
+  }
+
   const queries = {
     /** 某一天每台未除役自走車的車況，依廠區名稱、再依編號排序；可以只看某個廠區 */
     async dayStatus(date: string, filter: { siteId?: number } = {}): Promise<LiftDay[]> {
@@ -2734,7 +2748,7 @@ export function createReservationRules(store: Store) {
      * 依建立時間由新到舊、再依 id 由大到小排序（已取消的也一樣），最多 RESERVATION_LIST_PAGE_SIZE 筆（留下最新建立的），
      * 符合的預約比這更多時 truncated 為 true。
      * 格式不對的日期忽略。使用者、自走車、廠區顯示目前的名字。
-     * 每筆附上最近一次的 LINE 通知，整頁用一次查詢取得。
+     * 每筆附上最近一次的 LINE 通知，整頁用一次查詢取得；讀不到時留白，不影響列表。
      */
     async reservationList(query: ReservationListQuery = {}): Promise<{ rows: ReservationListItem[]; truncated: boolean }> {
       const { from, to, ...rest } = query;
@@ -2753,8 +2767,7 @@ export function createReservationRules(store: Store) {
       const nameOf = (actor: Actor): string =>
         actor.type === "admin" ? ACTOR_ROLE_LABEL.system_admin : (usersById.get(actor.userId)?.name ?? "");
       const page = reservations.slice(0, RESERVATION_LIST_PAGE_SIZE);
-      const notifications = await store.reservationNotifications.latest(page.map((r) => r.id));
-      const notificationById = new Map(notifications.map((n) => [n.reservationId, n]));
+      const notificationById = await latestNotifications(page.map((r) => r.id));
       const rows = page.flatMap((reservation): ReservationListItem[] => {
         const lift = liftsById.get(reservation.liftId);
         const site = sitesById.get(reservation.siteId);

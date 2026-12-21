@@ -247,6 +247,18 @@ describe("取消、改派的 LINE 通知紀錄", () => {
     });
   });
 
+  it("讀不到紀錄時，預約列表照常列出預約、通知留白，錯誤寫進伺服器記錄", async () => {
+    const r = await reserve(await person("王小明"), await lift("A-01"));
+    await cancel(admin, r.id);
+    const broken = new Error("資料庫斷線");
+    store.reservationNotifications.latest = async () => {
+      throw broken;
+    };
+
+    expect(await listed(r.id)).toBeNull();
+    expect(errors.mock.calls.flat()).toContain(broken);
+  });
+
   it("預約列表用一次查詢取得這一頁所有預約的最近一次紀錄", async () => {
     const ming = await person("王小明");
     const a01 = await lift("A-01");
