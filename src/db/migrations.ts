@@ -384,6 +384,23 @@ export const migrations: { id: string; statements: string[] }[] = [
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     ],
   },
+  {
+    id: "0017_reservation_notifications",
+    // 預約的 LINE 通知發送紀錄（#168、#170）：每次通知、每一筆受影響的預約各一列，只新增、不修改。
+    // 「最近一次」是同一筆預約裡 id 最大的那一列，用 (reservation_id, id) 的索引找。
+    statements: [
+      `CREATE TABLE IF NOT EXISTS reservation_notifications (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        reservation_id INT UNSIGNED NOT NULL,
+        event ENUM('cancelled', 'reassigned') NOT NULL,
+        result ENUM('sent', 'failed', 'skipped_self') NOT NULL,
+        occurred_at DATETIME(3) NOT NULL,
+        KEY idx_reservation_notifications_reservation (reservation_id, id),
+        CONSTRAINT fk_reservation_notifications_reservation
+          FOREIGN KEY (reservation_id) REFERENCES reservations (id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    ],
+  },
 ];
 
 /**

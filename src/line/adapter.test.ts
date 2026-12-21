@@ -491,7 +491,7 @@ describe("啟用通知", () => {
 
     const report = await failing.deliverNotifications([{ userId: user!.id, kind: "user.activated" }]);
 
-    expect(report).toEqual({ delivered: 0, failed: 1 });
+    expect(report).toMatchObject({ delivered: 0, failed: 1 });
   });
 
   it("啟用後點選單，不再回覆「尚未啟用」", async () => {
@@ -1674,7 +1674,7 @@ describe("維修中與除役", () => {
     const result = await rules.commands.setLiftStatus(admin, a01.id, "maintenance");
     if (!result.ok) throw new Error("setup failed");
 
-    expect(await line.deliverNotifications(result.notifications)).toEqual({ delivered: 1, failed: 0 });
+    expect(await line.deliverNotifications(result.notifications)).toMatchObject({ delivered: 1, failed: 0 });
 
     const pushes = client.sent.filter((s) => s.kind === "push");
     expect(pushes).toEqual([{ kind: "push", to: "U1", messages: [expect.objectContaining({ type: "flex" })] }]);
@@ -1720,7 +1720,7 @@ describe("撤銷未充電違規的推播", () => {
     if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
     client.sent.length = 0;
 
-    expect(await line.deliverNotifications(result.notifications)).toEqual({ delivered: 1, failed: 0 });
+    expect(await line.deliverNotifications(result.notifications)).toMatchObject({ delivered: 1, failed: 0 });
 
     const pushes = client.sent.filter((s) => s.kind === "push");
     expect(pushes).toEqual([
@@ -1741,7 +1741,7 @@ describe("罰款收訖的推播", () => {
     const ming = await activeUser("U2", "王小明");
     client.sent.length = 0;
 
-    expect(await line.deliverNotifications([{ userId: ming.id, kind: "uncharged.fine_received", month: "2026-12" }])).toEqual({ delivered: 1, failed: 0 });
+    expect(await line.deliverNotifications([{ userId: ming.id, kind: "uncharged.fine_received", month: "2026-12" }])).toMatchObject({ delivered: 1, failed: 0 });
 
     const pushes = client.sent.filter((s) => s.kind === "push");
     expect(pushes).toEqual([
@@ -1761,7 +1761,7 @@ describe("管理者取消與改派的推播", () => {
     const result = await rules.commands.adminCancelReservation(admin, reserved.value.id);
     if (!result.ok) throw new Error("setup failed");
 
-    expect(await line.deliverNotifications(result.notifications)).toEqual({ delivered: 1, failed: 0 });
+    expect(await line.deliverNotifications(result.notifications)).toMatchObject({ delivered: 1, failed: 0 });
 
     const pushes = client.sent.filter((s) => s.kind === "push");
     expect(pushes).toEqual([
@@ -2335,7 +2335,7 @@ describe("車號與出廠序號", () => {
     const result = await rules.commands.moveLift(admin, a01.id, { siteId: south.id, confirmed: true });
     if (!result.ok) throw new Error("setup failed");
 
-    expect(await line.deliverNotifications(result.notifications)).toEqual({ delivered: 1, failed: 0 });
+    expect(await line.deliverNotifications(result.notifications)).toMatchObject({ delivered: 1, failed: 0 });
 
     const [push] = client.sent.filter((s) => s.kind === "push");
     expect(push.messages[0]).toEqual(

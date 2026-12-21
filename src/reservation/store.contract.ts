@@ -755,6 +755,75 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
       });
     });
 
+    describe("LINE 通知紀錄", () => {
+      const at = (iso: string) => new Date(iso);
+      let first: number, second: number, third: number;
+
+      beforeEach(async () => {
+        const siteId = (await store.sites.insert({ name: "北廠", status: "active" })).id;
+        const lift = await store.lifts.insert({ siteId, serialNumber: sn(), code: "A-01", name: "a", note: "", status: "available" });
+        const user = await store.users.insert({ lineUserId: "U1", name: "王小明", status: "active", role: "user", note: "", createdAt: at("2026-12-20T01:00:00.000Z") });
+        const insert = async (date: string) =>
+          (
+            await store.reservations.insert({
+              ...onLift(lift.id, siteId),
+              startDate: date,
+              endDate: date,
+              userId: user.id,
+              createdAt: at("2026-12-20T01:00:00.000Z"),
+              createdBy: { type: "user", userId: user.id },
+            })
+          ).id;
+        first = await insert("2026-12-24");
+        second = await insert("2026-12-25");
+        third = await insert("2026-12-26");
+      });
+
+      it("新增後可以取得每筆預約的紀錄，依預約 id 排序；沒有紀錄的預約不在結果裡", async () => {
+        const occurredAt = at("2026-12-21T06:30:00.123Z");
+        await store.reservationNotifications.insert([
+          { reservationId: second, event: "reassigned", result: "failed", occurredAt },
+          { reservationId: first, event: "cancelled", result: "skipped_self", occurredAt },
+        ]);
+
+        expect(await store.reservationNotifications.latest([third, second, first])).toEqual([
+          { id: expect.any(Number), reservationId: first, event: "cancelled", result: "skipped_self", occurredAt },
+          { id: expect.any(Number), reservationId: second, event: "reassigned", result: "failed", occurredAt },
+        ]);
+      });
+
+      it("同一筆預約有好幾次時只取最後新增的一次，不看時間；沒有問到的預約不回傳", async () => {
+        const later = at("2026-12-21T07:00:00.000Z");
+        const earlier = at("2026-12-21T06:00:00.000Z");
+        await store.reservationNotifications.insert([{ reservationId: first, event: "reassigned", result: "sent", occurredAt: later }]);
+        await store.reservationNotifications.insert([{ reservationId: second, event: "reassigned", result: "sent", occurredAt: later }]);
+        await store.reservationNotifications.insert([{ reservationId: first, event: "cancelled", result: "failed", occurredAt: earlier }]);
+
+        expect(await store.reservationNotifications.latest([first])).toEqual([
+          { id: expect.any(Number), reservationId: first, event: "cancelled", result: "failed", occurredAt: earlier },
+        ]);
+      });
+
+      it("空的清單：新增不做任何事，查詢回傳空陣列", async () => {
+        await store.reservationNotifications.insert([]);
+
+        expect(await store.reservationNotifications.latest([])).toEqual([]);
+        expect(await store.reservationNotifications.latest([first])).toEqual([]);
+      });
+
+      it("其中一筆預約不存在時丟出錯誤，全部不寫入", async () => {
+        const occurredAt = at("2026-12-21T06:30:00.000Z");
+
+        await expect(
+          store.reservationNotifications.insert([
+            { reservationId: first, event: "cancelled", result: "sent", occurredAt },
+            { reservationId: third + 1000, event: "cancelled", result: "sent", occurredAt },
+          ]),
+        ).rejects.toThrow();
+        expect(await store.reservationNotifications.latest([first])).toEqual([]);
+      });
+    });
+
     describe("報修", () => {
       let siteId: number, liftId: number, userId: number;
       const at = new Date("2026-12-13T01:00:00.000Z");

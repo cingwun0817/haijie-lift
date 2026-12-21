@@ -230,6 +230,7 @@ describe("管理者取消預約", () => {
           kind: "reservation.cancelled_by_manager",
           range: { from: "2026-12-15", to: "2026-12-15" },
           lift: { id: a01.id, code: "A-01", name: "一號車", siteName: "北廠" },
+          record: { event: "cancelled", reservationIds: [r.id] },
         },
       ],
     });
@@ -305,6 +306,7 @@ describe("管理者改派預約", () => {
           range: { from: "2026-12-16", to: "2026-12-16" },
           from: { id: a01.id, code: "A-01", name: "一號車", siteName: "北廠" },
           to: { id: b02.id, code: "B-02", name: "二號車", siteName: "南廠" },
+          record: { event: "reassigned", reservationIds: [r.id] },
         },
       ],
     });
@@ -498,6 +500,7 @@ describe("管理者處理一段日期", () => {
         kind: "reservation.cancelled_by_manager",
         range: { from: "2026-12-22", to: "2026-12-23" },
         lift: { id: a01.id, code: "A-01", name: "一號車", siteName: "北廠" },
+        record: { event: "cancelled", reservationIds: [r.id] },
       },
     ]);
     const entries = await rules.queries.listAuditLog({ action: "reservation.cancelled" });
@@ -551,6 +554,7 @@ describe("管理者處理一段日期", () => {
         range: { from: "2026-12-22", to: "2026-12-23" },
         from: { id: a03.id, code: "3", name: "三號車", siteName: "北廠" },
         to: { id: b05.id, code: "5", name: "五號車", siteName: "南廠" },
+        record: { event: "reassigned", reservationIds: [r.id, result.value.reassigned.id] },
       },
     ]);
     const [entry] = await rules.queries.listAuditLog({ action: "reservation.reassigned" });
@@ -690,28 +694,29 @@ describe("推播清單", () => {
   const southSite: Site = { id: 11, name: "南廠", status: "active" };
 
   it("取消：通知預約的使用者本人一則，寫出日期和自走車", () => {
-    expect(managerCancelNotifications({ userId: 7 }, { from: "2026-12-16", to: "2026-12-16" }, a01, northSite, 3)).toEqual([
-      { userId: 7, kind: "reservation.cancelled_by_manager", range: { from: "2026-12-16", to: "2026-12-16" }, lift: { ...a01, siteName: "北廠" } },
+    expect(managerCancelNotifications({ id: 5, userId: 7 }, { from: "2026-12-16", to: "2026-12-16" }, a01, northSite, 3)).toEqual([
+      { userId: 7, kind: "reservation.cancelled_by_manager", range: { from: "2026-12-16", to: "2026-12-16" }, lift: { ...a01, siteName: "北廠" }, record: { event: "cancelled", reservationIds: [5] } },
     ]);
     // 系統管理員沒有 userId
-    expect(managerCancelNotifications({ userId: 7 }, { from: "2026-12-16", to: "2026-12-16" }, a01, northSite, null)).toHaveLength(1);
+    expect(managerCancelNotifications({ id: 5, userId: 7 }, { from: "2026-12-16", to: "2026-12-16" }, a01, northSite, null)).toHaveLength(1);
   });
 
   it("改派：通知預約的使用者本人一則，含原本和新的車號", () => {
-    expect(reassignNotifications({ userId: 7 }, { from: "2026-12-16", to: "2026-12-16" }, { lift: a01, site: northSite }, { lift: b02, site: southSite }, 3)).toEqual([
+    expect(reassignNotifications({ id: 5, userId: 7 }, { id: 6 }, { from: "2026-12-16", to: "2026-12-16" }, { lift: a01, site: northSite }, { lift: b02, site: southSite }, 3)).toEqual([
       {
         userId: 7,
         kind: "reservation.reassigned",
         range: { from: "2026-12-16", to: "2026-12-16" },
         from: { ...a01, siteName: "北廠" },
         to: { ...b02, siteName: "南廠" },
+        record: { event: "reassigned", reservationIds: [5, 6] },
       },
     ]);
   });
 
   it("管理者處理的是自己的預約時不推播", () => {
-    expect(managerCancelNotifications({ userId: 3 }, { from: "2026-12-16", to: "2026-12-16" }, a01, northSite, 3)).toEqual([]);
-    expect(reassignNotifications({ userId: 3 }, { from: "2026-12-16", to: "2026-12-16" }, { lift: a01, site: northSite }, { lift: b02, site: southSite }, 3)).toEqual([]);
+    expect(managerCancelNotifications({ id: 5, userId: 3 }, { from: "2026-12-16", to: "2026-12-16" }, a01, northSite, 3)).toEqual([]);
+    expect(reassignNotifications({ id: 5, userId: 3 }, { id: 6 }, { from: "2026-12-16", to: "2026-12-16" }, { lift: a01, site: northSite }, { lift: b02, site: southSite }, 3)).toEqual([]);
   });
 });
 
@@ -747,6 +752,7 @@ describe("預約管理頁", () => {
       userName: "王小明",
       createdByName: "系統管理員",
       cancelledByName: null,
+      lastNotification: null,
     });
     expect(rows[2].createdByName).toBe("陳經理");
     expect(rows[0]).toEqual(expect.objectContaining({ reservation: expect.objectContaining({ status: "cancelled" }), cancelledByName: "陳經理" }));

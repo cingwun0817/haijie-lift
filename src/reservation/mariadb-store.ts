@@ -25,6 +25,7 @@ import type {
   DayCancelReason,
   Reservation,
   ReservationDay,
+  ReservationNotification,
   ReservationStatus,
   Role,
   Trade,
@@ -91,6 +92,13 @@ type ReservationDayRow = RowDataPacket & {
   cancelled_at: Date | null;
   cancelled_by_type: Actor["type"] | null;
   cancelled_by_id: number | null;
+};
+type NotificationRow = RowDataPacket & {
+  id: number;
+  reservation_id: number;
+  event: ReservationNotification["event"];
+  result: ReservationNotification["result"];
+  occurred_at: Date;
 };
 type RepairRow = RowDataPacket & {
   id: number;
@@ -686,6 +694,28 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
     },
   };
 
+  const reservationNotifications: Store["reservationNotifications"] = {
+    async insert(notifications) {
+      if (notifications.length === 0) return;
+      // 一個 INSERT 寫入全部，整批成立或不成立；自動編號依列的順序遞增
+      await db.query("INSERT INTO reservation_notifications (reservation_id, event, result, occurred_at) VALUES ?", [
+        notifications.map((n) => [n.reservationId, n.event, n.result, n.occurredAt]),
+      ]);
+    },
+    async latest(reservationIds) {
+      if (reservationIds.length === 0) return [];
+      // 每筆預約 id 最大的那一列；子查詢只用得到索引 (reservation_id, id)
+      const [rows] = await db.query<NotificationRow[]>(
+        `SELECT n.id, n.reservation_id, n.event, n.result, n.occurred_at
+         FROM reservation_notifications n
+         JOIN (SELECT MAX(id) AS id FROM reservation_notifications WHERE reservation_id IN (?) GROUP BY reservation_id) last ON last.id = n.id
+         ORDER BY n.reservation_id`,
+        [reservationIds],
+      );
+      return rows.map((r) => ({ id: r.id, reservationId: r.reservation_id, event: r.event, result: r.result, occurredAt: r.occurred_at }));
+    },
+  };
+
   const repairReports: Store["repairReports"] = {
     async insert(input) {
       const [res] = await db.query<ResultSetHeader>(
@@ -931,7 +961,7 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
     },
   };
 
-  return { transaction, sites, lifts, users, registrationDrafts, reservations, repairReports, unchargedViolations, unchargedFines, auditLog, admins };
+  return { transaction, sites, lifts, users, registrationDrafts, reservations, reservationNotifications, repairReports, unchargedViolations, unchargedFines, auditLog, admins };
 }
 
 /**

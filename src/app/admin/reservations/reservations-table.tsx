@@ -38,6 +38,16 @@ function statusByline(row: ReservationRow): string | null {
   return `由 ${row.createdByName} 建立`;
 }
 
+/** 最近一次的 LINE 通知；發送失敗用紅字，沒有紀錄時不顯示 */
+function LineNotificationText({ row }: { row: ReservationRow }) {
+  if (!row.lineNotification) return null;
+  return (
+    <Typography.Text type={row.lineNotification.failed ? "danger" : "secondary"} style={{ fontSize: 12 }}>
+      {row.lineNotification.text}
+    </Typography.Text>
+  );
+}
+
 function CardField({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className={styles.field}>
@@ -48,7 +58,7 @@ function CardField({ label, children }: { label: string; children: ReactNode }) 
 }
 
 /**
- * 手機的預約卡片（#141）：第一行日期範圍和狀態標籤，往下是有效的日子（跟整段不同時）、自走車、預約人、
+ * 手機的預約卡片（#141）：第一行日期範圍和狀態標籤，往下是最近一次的 LINE 通知（有紀錄時，#170）、有效的日子（跟整段不同時）、自走車、預約人、
  * 有效天數、建立時間，有備註才顯示備註；還有有效日子的預約最下面直接有「取消／改派」。已取消的整張淡一點。
  */
 function ReservationCard({ row, onManage }: { row: ReservationRow; onManage: (() => void) | null }) {
@@ -61,6 +71,7 @@ function ReservationCard({ row, onManage }: { row: ReservationRow; onManage: (()
         tag={<StatusTag row={row} />}
         more={null}
       >
+        <LineNotificationText row={row} />
         {active && <Typography.Text type="secondary">{active}</Typography.Text>}
         <CardField label="自走車">
           <span>
@@ -265,6 +276,7 @@ export function ReservationsTable({
               {statusByline(r)}
             </Typography.Text>
           )}
+          <LineNotificationText row={r} />
         </Flex>
       ),
     },

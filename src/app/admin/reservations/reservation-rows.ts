@@ -3,7 +3,7 @@
 import { addDaysToDate, formatDatesLabel, formatRangeLabel, formatTaipeiShortDateTime } from "@/lib/taipei-time";
 import { endDateWindow } from "@/reservation/reservation-days";
 import type { ManagedReservation } from "./reservation-dialogs";
-import { liftLabel, RESERVATION_MAX_DAYS, type DateRange, type Reservation, type ReservationListItem, type RuleError, type Site } from "@/reservation/types";
+import { liftLabel, RESERVATION_MAX_DAYS, type DateRange, type Reservation, type ReservationListItem, type ReservationNotification, type RuleError, type Site } from "@/reservation/types";
 
 /** 列表上的狀態：有效、提早結束（使用者提早結束過，還有有效的日子）、已取消（每一天都取消了） */
 export type ReservationRowStatus = "active" | "ended_early" | "cancelled";
@@ -45,9 +45,32 @@ export type ReservationRow = {
   /** 建立時間：排序用的原始時間（ISO 8601，UTC），和顯示用的文字（台灣時間 MM/DD HH:mm，不是今年的加上年份） */
   createdAt: string;
   createdAtLabel: string;
+  /** 最近一次的 LINE 通知；沒有紀錄時是 null */
+  lineNotification: LineNotificationLabel | null;
 };
 
-/** today 是台灣時間的今天（YYYY-MM-DD），判斷建立時間要不要加年份 */
+/** 最近一次的 LINE 通知在畫面上的文字；failed 是發送失敗，用紅字顯示 */
+export type LineNotificationLabel = { text: string; failed: boolean };
+
+const NOTIFICATION_EVENT_LABEL: Record<ReservationNotification["event"], string> = { cancelled: "取消", reassigned: "改派" };
+
+/** 時間接在結果後面：全形的「）」後面不加空格 */
+const NOTIFICATION_RESULT_LABEL: Record<ReservationNotification["result"], string> = {
+  sent: "已發送 ",
+  failed: "發送失敗 ",
+  skipped_self: "未發送（本人操作）",
+};
+
+/** 例如「取消的 LINE 通知已發送 12/21 14:30」；時間格式和建立時間相同 */
+export function lineNotificationLabel(notification: ReservationNotification, today: string): LineNotificationLabel {
+  const { event, result, occurredAt } = notification;
+  return {
+    text: `${NOTIFICATION_EVENT_LABEL[event]}的 LINE 通知${NOTIFICATION_RESULT_LABEL[result]}${formatTaipeiShortDateTime(occurredAt, today)}`,
+    failed: result === "failed",
+  };
+}
+
+/** today 是台灣時間的今天（YYYY-MM-DD），判斷建立時間和 LINE 通知的時間要不要加年份 */
 export function reservationRow(item: ReservationListItem, today: string): ReservationRow {
   const r = item.reservation;
   const status: ReservationRowStatus = r.status === "cancelled" ? "cancelled" : r.endedEarly ? "ended_early" : "active";
@@ -75,6 +98,7 @@ export function reservationRow(item: ReservationListItem, today: string): Reserv
     cancelledByName: item.cancelledByName,
     createdAt: r.createdAt.toISOString(),
     createdAtLabel: formatTaipeiShortDateTime(r.createdAt, today),
+    lineNotification: item.lastNotification && lineNotificationLabel(item.lastNotification, today),
   };
 }
 

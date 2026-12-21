@@ -292,7 +292,30 @@ export type ReservationFilter = {
   limit?: number;
 };
 
-/** 預約管理頁的一筆：預約、自走車、預約當時的廠區、預約人目前的名字，以及建立和取消的人 */
+/** 預約的 LINE 通知是因為什麼發的：預約被取消，或被改派（GLOSSARY.md「LINE 通知」） */
+export type ReservationNotificationEvent = "cancelled" | "reassigned";
+
+/**
+ * LINE 通知的結果：
+ * - sent：已發送，LINE 收下了訊息；不代表預約人看過。
+ * - failed：發送失敗；原因只寫在伺服器記錄。
+ * - skipped_self：未發送（本人操作），管理者處理的是自己的預約。
+ */
+export type ReservationNotificationResult = "sent" | "failed" | "skipped_self";
+
+/** LINE 通知的發送紀錄：每次通知、每一筆受影響的預約各一筆，只新增、不修改；「最近一次」是同一筆預約裡 id 最大的 */
+export type ReservationNotification = {
+  id: number;
+  reservationId: number;
+  event: ReservationNotificationEvent;
+  result: ReservationNotificationResult;
+  occurredAt: Date;
+};
+
+/** 一則通知要記在哪幾筆預約、是取消還是改派；單純被拆出來、日子和車都沒變的那段不算受影響 */
+export type NotificationRecordTarget = { event: ReservationNotificationEvent; reservationIds: number[] };
+
+/** 預約管理頁的一筆：預約、自走車、預約當時的廠區、預約人目前的名字，建立和取消的人，以及最近一次的 LINE 通知 */
 export type ReservationListItem = {
   reservation: Reservation;
   lift: Lift;
@@ -302,6 +325,8 @@ export type ReservationListItem = {
   createdByName: string;
   /** 取消預約的人目前的名字；有效預約是 null */
   cancelledByName: string | null;
+  /** 最近一次的 LINE 通知；沒有紀錄時是 null */
+  lastNotification: ReservationNotification | null;
 };
 
 /** 預約備註的長度上限（以字元計） */
@@ -615,6 +640,7 @@ export type AuditFilter = {
  *   每成立一筆都通知一次，當事人已停用時照樣通知。
  * - reservation.reassigned：管理者在平台上把他的預約（整段或其中幾天）改派到另一台自走車，可以是別的廠區；
  *   range 是被改派的日子，from 是原本的車（原廠區），to 是新的車（新廠區）。
+ * record 是送出後要替哪幾筆預約留下發送紀錄（見 NotificationRecordTarget）；沒有 record 的通知不留紀錄。
  */
 export type NotifiedLift = Pick<Lift, "id" | "code" | "name"> & { siteName: string };
 
@@ -631,8 +657,8 @@ export type Notification =
   | { userId: number; kind: "uncharged.fine_received"; month: string }
   /** 違規次數達 UNCHARGED_MONTHLY_LIMIT 以上：month 是 YYYY-MM，monthCount 是那個月目前的次數 */
   | { userId: number; kind: "uncharged.limit_reached"; violator: { id: number; name: string }; month: string; monthCount: number }
-  | { userId: number; kind: "reservation.cancelled_by_manager"; range: DateRange; lift: NotifiedLift }
-  | { userId: number; kind: "reservation.reassigned"; range: DateRange; from: NotifiedLift; to: NotifiedLift }
+  | { userId: number; kind: "reservation.cancelled_by_manager"; range: DateRange; lift: NotifiedLift; record: NotificationRecordTarget }
+  | { userId: number; kind: "reservation.reassigned"; range: DateRange; from: NotifiedLift; to: NotifiedLift; record: NotificationRecordTarget }
   | {
       userId: number;
       kind: "reservation.cancelled_by_lift";
