@@ -694,15 +694,13 @@ describe("推播清單", () => {
   const southSite: Site = { id: 11, name: "南廠", status: "active" };
 
   it("取消：通知預約的使用者本人一則，寫出日期和自走車", () => {
-    expect(managerCancelNotifications({ id: 5, userId: 7 }, { from: "2026-12-16", to: "2026-12-16" }, a01, northSite, 3)).toEqual([
+    expect(managerCancelNotifications({ id: 5, userId: 7 }, { from: "2026-12-16", to: "2026-12-16" }, a01, northSite)).toEqual([
       { userId: 7, kind: "reservation.cancelled_by_manager", range: { from: "2026-12-16", to: "2026-12-16" }, lift: { ...a01, siteName: "北廠" }, record: { event: "cancelled", reservationIds: [5] } },
     ]);
-    // 系統管理員沒有 userId
-    expect(managerCancelNotifications({ id: 5, userId: 7 }, { from: "2026-12-16", to: "2026-12-16" }, a01, northSite, null)).toHaveLength(1);
   });
 
   it("改派：通知預約的使用者本人一則，含原本和新的車號", () => {
-    expect(reassignNotifications({ id: 5, userId: 7 }, { id: 6 }, { from: "2026-12-16", to: "2026-12-16" }, { lift: a01, site: northSite }, { lift: b02, site: southSite }, 3)).toEqual([
+    expect(reassignNotifications({ id: 5, userId: 7 }, { id: 6 }, { from: "2026-12-16", to: "2026-12-16" }, { lift: a01, site: northSite }, { lift: b02, site: southSite })).toEqual([
       {
         userId: 7,
         kind: "reservation.reassigned",
@@ -714,9 +712,16 @@ describe("推播清單", () => {
     ]);
   });
 
-  it("管理者處理的是自己的預約時不推播", () => {
-    expect(managerCancelNotifications({ id: 5, userId: 3 }, { from: "2026-12-16", to: "2026-12-16" }, a01, northSite, 3)).toEqual([]);
-    expect(reassignNotifications({ id: 5, userId: 3 }, { id: 6 }, { from: "2026-12-16", to: "2026-12-16" }, { lift: a01, site: northSite }, { lift: b02, site: southSite }, 3)).toEqual([]);
+  it("管理者處理的是自己的預約時，照樣通知本人一則（#190）", async () => {
+    const boss = await person("陳經理", "manager");
+    const a = await lift(north, "A-01");
+    const r = await reserveFor(systemAdmin, boss, a, "2026-12-20");
+
+    const moved = await rules.commands.reassignReservation(onPlatform(boss), r.id, (await lift(south, "B-01")).id);
+    const cancelled = await rules.commands.adminCancelReservation(onPlatform(boss), r.id);
+
+    expect(moved).toMatchObject({ ok: true, notifications: [{ userId: boss.id, kind: "reservation.reassigned" }] });
+    expect(cancelled).toMatchObject({ ok: true, notifications: [{ userId: boss.id, kind: "reservation.cancelled_by_manager" }] });
   });
 });
 

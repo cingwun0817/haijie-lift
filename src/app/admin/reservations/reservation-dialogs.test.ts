@@ -33,11 +33,11 @@ describe("管理對話框", () => {
     expect(dialog()).toContain("會發送 LINE 通知給王小明");
   });
 
-  it("處理自己的預約時，改派按鈕旁寫明不會發送", () => {
-    const html = dialog({}, 7);
+  it("處理自己的預約時，改派按鈕旁一樣寫明會發送 LINE 通知給自己（#190）", () => {
+    const html = dialog({ userName: "陳經理" }, 7);
 
-    expect(html).toContain("這是你自己的預約，不會發送 LINE 通知");
-    expect(html).not.toContain("會發送 LINE 通知給");
+    expect(html).toContain("會發送 LINE 通知給陳經理");
+    expect(html).not.toContain("不會發送");
   });
 
   it("有紀錄時多一列「LINE 通知」，發送失敗用紅字；沒有紀錄時沒有這一列", () => {
@@ -70,7 +70,7 @@ describe("完成畫面", () => {
   });
 
   it("整段取消、沒有剩下有效的日子時，照樣顯示 LINE 通知的結果", () => {
-    const html = renderToStaticMarkup(createElement(Segments, { today: "2026-12-20", segments: [], notification: { result: "failed", userName: "王小明" }, onDone: noop }));
+    const html = renderToStaticMarkup(createElement(Segments, { today: "2026-12-20", segments: [], notification: { type: "error", text: "LINE 通知發送失敗，請另外聯絡王小明" }, onDone: noop }));
 
     expect(html).toContain("這段預約已經沒有有效的日子。");
     expect(html).toContain("LINE 通知發送失敗，請另外聯絡王小明");

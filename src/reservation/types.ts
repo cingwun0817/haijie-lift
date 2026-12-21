@@ -299,7 +299,7 @@ export type ReservationNotificationEvent = "cancelled" | "reassigned";
  * LINE 通知的結果：
  * - sent：已發送，LINE 收下了訊息；不代表預約人看過。
  * - failed：發送失敗；原因只寫在伺服器記錄。
- * - skipped_self：未發送（本人操作），管理者處理的是自己的預約。
+ * - skipped_self：未發送（本人操作），只出現在 #190 以前的舊紀錄：當時管理者處理自己的預約不發送。新的操作不再寫入。
  */
 export type ReservationNotificationResult = "sent" | "failed" | "skipped_self";
 
