@@ -569,29 +569,30 @@ describe("管理對話框的 LINE 通知（#171）", () => {
     expect(manageTarget(rowOf(item(reservation({}))))?.lineNotification).toBeNull();
   });
 
-  it("操作前寫明會發送 LINE 通知給預約人；處理自己的預約時寫明不會發送", () => {
-    const target = manageTarget(rowOf(item(reservation({ userId: 7 }))))!;
+  it("操作前寫明會發送 LINE 通知給預約人", () => {
+    expect(notificationNotice(manageTarget(rowOf(item(reservation({ userId: 7 }))))!)).toBe("會發送 LINE 通知給王小明");
+  });
 
-    expect(notificationNotice(target, 8)).toBe("會發送 LINE 通知給王小明");
+  it("操作後的結果：照送出的結果是已發送或發送失敗；沒有送出任何通知時不猜測結果", () => {
+    expect(notificationOutcome([{ result: "sent" }])).toBe("sent");
+    expect(notificationOutcome([{ result: "failed" }])).toBe("failed");
+    expect(notificationOutcome([])).toBeNull();
+  });
+
+  it("完成畫面的文字：已發送、發送失敗時請另外聯絡", () => {
+    const ming = { userId: 7, userName: "王小明" };
+
+    expect(notificationResultView("sent", ming, 8)).toEqual({ type: "success", text: "已發送 LINE 通知給王小明" });
+    expect(notificationResultView("failed", ming, 8)).toEqual({ type: "error", text: "LINE 通知發送失敗，請另外聯絡王小明" });
     // 系統管理員不是使用者，沒有自己的預約
-    expect(notificationNotice(target, null)).toBe("會發送 LINE 通知給王小明");
-    expect(notificationNotice(target, 7)).toBe("這是你自己的預約，不會發送 LINE 通知");
+    expect(notificationResultView("failed", ming, null)).toEqual({ type: "error", text: "LINE 通知發送失敗，請另外聯絡王小明" });
   });
 
-  it("操作後的結果：照送出的結果是已發送或發送失敗；處理自己的預約時是未發送（本人操作）", () => {
-    const manager = { type: "user", userId: 8 } as const;
+  it("處理自己的預約時，完成畫面照樣寫已發送給自己；發送失敗時不請人另外聯絡自己（#190）", () => {
+    const self = { userId: 7, userName: "陳經理" };
 
-    expect(notificationOutcome(manager, 7, [{ result: "sent" }])).toBe("sent");
-    expect(notificationOutcome({ type: "admin", adminId: 7 }, 7, [{ result: "failed" }])).toBe("failed");
-    expect(notificationOutcome({ type: "user", userId: 7 }, 7, [])).toBe("skipped_self");
-    // 不是自己的預約、也沒有送出任何通知：不猜測結果
-    expect(notificationOutcome(manager, 7, [])).toBeNull();
-  });
-
-  it("完成畫面的文字：已發送、發送失敗時請另外聯絡、自己的預約不發送", () => {
-    expect(notificationResultView("sent", "王小明")).toEqual({ type: "success", text: "已發送 LINE 通知給王小明" });
-    expect(notificationResultView("failed", "王小明")).toEqual({ type: "error", text: "LINE 通知發送失敗，請另外聯絡王小明" });
-    expect(notificationResultView("skipped_self", "陳經理")).toEqual({ type: "info", text: "這是你自己的預約，不發送 LINE 通知" });
+    expect(notificationResultView("sent", self, 7)).toEqual({ type: "success", text: "已發送 LINE 通知給陳經理" });
+    expect(notificationResultView("failed", self, 7)).toEqual({ type: "error", text: "LINE 通知發送失敗" });
   });
 });
 

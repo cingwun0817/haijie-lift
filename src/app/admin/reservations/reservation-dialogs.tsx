@@ -5,7 +5,7 @@ import { Alert, App, Button, Descriptions, Divider, Flex, Form, Input, Popconfir
 import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useState, useTransition } from "react";
 import { formatShortRangeLabel } from "@/lib/taipei-time";
-import { liftLabel, RESERVATION_NOTE_MAX_LENGTH, type DateRange, type ReservationNotificationResult } from "@/reservation/types";
+import { liftLabel, RESERVATION_NOTE_MAX_LENGTH, type DateRange } from "@/reservation/types";
 import { DateRangePicker } from "../../date-pickers";
 import { FieldHint, formItemHint } from "../field-hint";
 import { MANAGE_DAYS_HINT, REASSIGN_LIFT_HINT, RESERVE_DATES_HINT } from "../field-hints";
@@ -22,6 +22,7 @@ import {
   isReserveDateDisabled,
   notificationNotice,
   notificationResultView,
+  type NotificationResultView,
   pastDays,
   reserveErrorView,
   revealFilter,
@@ -305,16 +306,15 @@ export function Segments({
   segments: ReservationRow[];
   /** 台灣時間的今天：不是今年的日期加上年份 */
   today: string;
-  /** 這次 LINE 通知的結果和預約人的名字；沒有通知（補登）時不給 */
-  notification?: { result: ReservationNotificationResult; userName: string };
+  /** 這次 LINE 通知的結果；沒有通知（補登）時不給 */
+  notification?: NotificationResultView;
   list?: ListContext;
   onDone: () => void;
 }) {
   const reveal = list ? revealFilter(list.filter, segments) : null;
-  const notified = notification && notificationResultView(notification.result, notification.userName);
   return (
     <Flex vertical gap={16} style={{ marginTop: 20 }}>
-      {notified && <Alert type={notified.type} showIcon title={notified.text} />}
+      {notification && <Alert type={notification.type} showIcon title={notification.text} />}
       <Typography.Text>
         {segments.length === 0 ? "這段預約已經沒有有效的日子。" : (heading ?? `處理後這段預約是以下 ${segments.length} 段：`)}
       </Typography.Text>
@@ -371,7 +371,7 @@ export function manageModalProps(locked: boolean): Pick<ModalProps, "closable" |
 
 /**
  * 管理一筆有效預約：整段或挑其中連續的幾天，取消，或改派到那幾天都空著的另一台車（可以是別的廠區）；
- * 兩種都會發送 LINE 通知給預約人（自己的預約不發送），操作前寫明會不會發送，處理後固定顯示結果。
+ * 兩種都會發送 LINE 通知給預約人（自己的預約也發送），操作前寫明發給誰，處理後固定顯示結果。
  * 取消的日子包含過去時，確認視窗會提醒。處理後列出這段預約拆成的各段，有段不在目前列表範圍內時提示並可一鍵顯示。
  */
 export function ManageReservation({
@@ -387,7 +387,7 @@ export function ManageReservation({
   reservation: ManagedReservation;
   /** 台灣時間的今天 */
   today: string;
-  /** 登入者的使用者 id，判斷是不是自己的預約；系統管理員是 null */
+  /** 登入者的使用者 id，通知發送失敗時判斷是不是自己的預約；系統管理員是 null */
   viewerUserId: number | null;
   /** 從車況表開啟時點的那一天：預設只處理這一天（預約列表不給，預設整段） */
   clickedDate?: string;
@@ -403,7 +403,7 @@ export function ManageReservation({
   const [target, setTarget] = useState<number | undefined>(undefined);
   const [days, setDays] = useState<DateRange>(() => defaultManageDays(reservation, clickedDate));
   const [result, setResult] = useState<Extract<ReservationActionResult, { ok: true }> | null>(null);
-  const notice = notificationNotice(reservation, viewerUserId);
+  const notice = notificationNotice(reservation);
   const whole = days.from === reservation.activeFrom && days.to === reservation.activeTo;
   const { lifts, loading } = useAvailableLifts(days.from, days.to);
   const options = lifts
@@ -427,7 +427,7 @@ export function ManageReservation({
   };
 
   if (result) {
-    const notification = result.notification ? { result: result.notification, userName: reservation.userName } : undefined;
+    const notification = result.notification ? notificationResultView(result.notification, reservation, viewerUserId) : undefined;
     return <Segments today={today} segments={result.segments} notification={notification} list={list} onDone={onDone} />;
   }
 

@@ -120,26 +120,49 @@ describe("取消、改派的 LINE 通知紀錄", () => {
     expect(await listed(r.id)).toEqual(["reassigned", "failed", deliveredAt]);
   });
 
-  it("管理者取消自己的預約時，不送出訊息，紀錄是「未發送（本人操作）」", async () => {
+  it("管理者取消自己的預約時，送出一則和別人相同的訊息給自己，紀錄是「已發送」（#190）", async () => {
     const boss = await person("陳經理", "manager");
-    const r = await reserve(boss, await lift("A-01"));
+    const a01 = await lift("A-01");
+    const own = await reserve(boss, a01);
+    await cancel(as(boss), own.id);
+    // 同一台車、同一天，換成別人的預約
+    const other = await reserve(await person("王小明"), a01);
+    await cancel(as(boss), other.id);
 
-    await cancel(as(boss), r.id);
-
-    expect(client.sent).toEqual([]);
-    expect(await listed(r.id)).toEqual(["cancelled", "skipped_self", now]);
+    const [toSelf, toOther] = pushes();
+    expect(pushes()).toHaveLength(2);
+    expect(toSelf).toMatchObject({ to: "U-陳經理" });
+    expect(toOther).toMatchObject({ to: "U-王小明" });
+    expect(toSelf.messages).toEqual(toOther.messages);
+    expect(await listed(own.id)).toEqual(["cancelled", "sent", deliveredAt]);
   });
 
-  it("管理者改派自己的預約其中幾天時，不送出訊息，新預約和原本的預約都是「未發送（本人操作）」", async () => {
+  it("管理者改派自己的預約其中幾天時，只送出一則訊息給自己，新預約和原本的預約都是「已發送」（#190）", async () => {
     const boss = await person("陳經理", "manager");
     const r = await reserve(boss, await lift("A-01"), "2026-12-24", "2026-12-28");
 
     const { value } = await reassign(as(boss), r.id, await lift("B-02"), { from: "2026-12-25", to: "2026-12-26" });
 
-    expect(client.sent).toEqual([]);
-    expect(await listed(r.id)).toEqual(["reassigned", "skipped_self", now]);
-    expect(await listed(value.reassigned.id)).toEqual(["reassigned", "skipped_self", now]);
+    expect(pushes()).toHaveLength(1);
+    expect(pushes()[0]).toMatchObject({ to: "U-陳經理" });
+    expect(await listed(r.id)).toEqual(["reassigned", "sent", deliveredAt]);
+    expect(await listed(value.reassigned.id)).toEqual(["reassigned", "sent", deliveredAt]);
     expect(await listed(value.split!.id)).toBeNull();
+  });
+
+  it("發給自己的訊息失敗時，取消和改派自己的預約仍然成立，紀錄是「發送失敗」（#190）", async () => {
+    const boss = await person("陳經理", "manager");
+    const a01 = await lift("A-01");
+    const b02 = await lift("B-02");
+    const cancelled = await reserve(boss, a01, "2026-12-24");
+    const moved = await reserve(boss, a01, "2026-12-25");
+    failPush();
+
+    expect((await cancel(as(boss), cancelled.id)).value.reservation.status).toBe("cancelled");
+    expect((await reassign(as(boss), moved.id, b02)).value.reassigned.liftId).toBe(b02.id);
+
+    expect(await listed(cancelled.id)).toEqual(["cancelled", "failed", deliveredAt]);
+    expect(await listed(moved.id)).toEqual(["reassigned", "failed", deliveredAt]);
   });
 
   it("只取消中間幾天時記在原本的預約；被拆出來的後半段沒有紀錄", async () => {
@@ -235,14 +258,15 @@ describe("取消、改派的 LINE 通知紀錄", () => {
       expect(await listed(r.id)).toBeNull();
     });
 
-    it("管理者改派自己的預約仍然成立，錯誤寫進伺服器記錄", async () => {
+    it("管理者改派自己的預約仍然成立，回報真正的發送結果，錯誤寫進伺服器記錄（#190）", async () => {
       const boss = await person("陳經理", "manager");
       const r = await reserve(boss, await lift("A-01"));
       const b02 = await lift("B-02");
 
-      const { value } = await reassign(as(boss), r.id, b02);
+      const { value, report } = await reassign(as(boss), r.id, b02);
 
       expect(value.reassigned.liftId).toBe(b02.id);
+      expect(report).toMatchObject({ delivered: 1, failed: 0, results: [{ result: "sent" }] });
       expect(errors.mock.calls.flat()).toContain(broken);
     });
   });

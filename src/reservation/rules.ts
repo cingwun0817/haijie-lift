@@ -54,7 +54,6 @@ import {
   type ReservationFilter,
   type ReservationListItem,
   type ReservationNotification,
-  type ReservationNotificationResult,
   type ReservationView,
   type Role,
   type RuleError,
@@ -484,22 +483,20 @@ function reassignRecord(original: Pick<Reservation, "id">, reassigned: Pick<Rese
 
 /**
  * 管理者取消某位使用者的預約（整段或其中幾天）時要推播的通知：推播給預約的使用者本人，range 是被取消的日子。
- * 管理者取消的是自己的預約時，不推播。發送紀錄記在原本的預約，單純被拆出來的後半段不記。
+ * 管理者取消的是自己的預約時照樣推播。發送紀錄記在原本的預約，單純被拆出來的後半段不記。
  */
 export function managerCancelNotifications(
   reservation: Pick<Reservation, "id" | "userId">,
   range: DateRange,
   lift: Pick<Lift, "id" | "code" | "name">,
   site: Site | null,
-  operatorUserId: number | null,
 ): Notification[] {
-  if (reservation.userId === operatorUserId) return [];
   return [{ userId: reservation.userId, kind: "reservation.cancelled_by_manager", range, lift: notifiedLift(lift, site), record: cancelRecord(reservation) }];
 }
 
 /**
  * 管理者改派某位使用者的預約（整段或其中幾天）時要推播的通知：推播給預約的使用者本人，
- * 寫出被改派的日子、原本的廠區和車，以及新的廠區和車。管理者改派的是自己的預約時，不推播。
+ * 寫出被改派的日子、原本的廠區和車，以及新的廠區和車。管理者改派的是自己的預約時照樣推播。
  * reassigned 是新車上的那段（整段改派時就是原本的預約）；發送紀錄記在這兩筆。
  */
 export function reassignNotifications(
@@ -508,9 +505,7 @@ export function reassignNotifications(
   range: DateRange,
   from: { lift: Pick<Lift, "id" | "code" | "name">; site: Site | null },
   to: { lift: Pick<Lift, "id" | "code" | "name">; site: Site | null },
-  operatorUserId: number | null,
 ): Notification[] {
-  if (reservation.userId === operatorUserId) return [];
   return [
     {
       userId: reservation.userId,
@@ -1660,27 +1655,13 @@ export function createReservationRules(store: Store) {
     return null;
   }
 
-  /** 替每一筆受影響的預約各留一筆 LINE 通知的紀錄 */
-  async function recordNotification(at: Date, { event, reservationIds }: NotificationRecordTarget, result: ReservationNotificationResult): Promise<void> {
-    await store.reservationNotifications.insert(reservationIds.map((reservationId) => ({ reservationId, event, result, occurredAt: at })));
-  }
-
-  /** 管理者取消、改派自己的預約：不發送，只留下「未發送（本人操作）」。預約的變更已經成立，存紀錄失敗只寫進伺服器記錄 */
-  async function recordSkippedSelf(at: Date, target: NotificationRecordTarget): Promise<void> {
-    try {
-      await recordNotification(at, target, "skipped_self");
-    } catch (err) {
-      console.error("[reservation] 存 LINE 通知紀錄失敗", target, "skipped_self", err);
-    }
-  }
-
   const cancelCommands = {
     /**
-     * 送出通知之後（或送出失敗），由 LINE 轉接層留下發送紀錄；at 是送出的時間。
+     * 送出通知之後（或送出失敗），由 LINE 轉接層替每一筆受影響的預約各留一筆發送紀錄；at 是送出的時間。
      * 這是系統自己記的結果，不是誰的操作，所以不帶操作者、也不寫操作紀錄。存不進去時丟出錯誤。
      */
-    recordNotificationDelivery(at: Date, target: NotificationRecordTarget, result: "sent" | "failed"): Promise<void> {
-      return recordNotification(at, target, result);
+    async recordNotificationDelivery(at: Date, { event, reservationIds }: NotificationRecordTarget, result: "sent" | "failed"): Promise<void> {
+      await store.reservationNotifications.insert(reservationIds.map((reservationId) => ({ reservationId, event, result, occurredAt: at })));
     },
 
     /**
@@ -1759,7 +1740,7 @@ export function createReservationRules(store: Store) {
     /**
      * 管理者取消任何人的預約：整段（days 沒有給），或挑其中連續的幾天（days，要在有效的日子裡）。
      * 任何日期都可以（包括過去），不受取消期限限制。取消中間幾天時，這段拆成前後兩段，都是同一位使用者。
-     * 取消採軟刪除；推播給預約的使用者本人（取消的是自己的預約時不推播）。
+     * 取消採軟刪除；推播給預約的使用者本人（取消的是自己的預約時也一樣）。
      */
     async adminCancelReservation(ctx: CommandContext, reservationId: number, days?: DateRange): Promise<CommandResult<AdminCancelOutcome>> {
       const op = await authorize(ctx, "platform.manage");
@@ -1774,8 +1755,7 @@ export function createReservationRules(store: Store) {
       const outcome = await cancelLocked(ctx, op, user, before, { reason: "manager_cancelled", days });
       if ("code" in outcome) return fail(outcome);
       const { cancelled, lift, site, split } = outcome;
-      if (cancelled.userId === op.userId) await recordSkippedSelf(ctx.now, cancelRecord(cancelled));
-      const notifications = lift ? managerCancelNotifications(cancelled, outcome.days, lift, site, op.userId) : [];
+      const notifications = lift ? managerCancelNotifications(cancelled, outcome.days, lift, site) : [];
       return { ok: true, value: { reservation: cancelled, split }, notifications };
     },
 
@@ -1784,7 +1764,7 @@ export function createReservationRules(store: Store) {
      * 任何日期都可以（包括過去），可以是別的廠區的車。新的車要可預約，那幾天每一天都還沒有人預約，否則整個改派不成立。
      * 整段改派時預約編號不變；只改派其中幾天時，那幾天成為新車上的新預約（記成新車所在的廠區），
      * 改派中間幾天時，後面剩下的日子搬到另一筆新的預約，留在原本的車和廠區。
-     * 推播給預約的使用者本人，寫出原本和新的廠區、車號（改派的是自己的預約時不推播）。
+     * 推播給預約的使用者本人，寫出原本和新的廠區、車號（改派的是自己的預約時也一樣）。
      */
     async reassignReservation(
       ctx: CommandContext,
@@ -1906,9 +1886,8 @@ export function createReservationRules(store: Store) {
       })();
       if ("code" in outcome) return fail(outcome);
       const { previous } = outcome;
-      if (before.userId === op.userId) await recordSkippedSelf(ctx.now, reassignRecord(before, outcome.reassigned));
       const notifications = previous.lift
-        ? reassignNotifications(before, outcome.reassigned, outcome.days, { lift: previous.lift, site: previous.site }, { lift: outcome.lift, site: outcome.site }, op.userId)
+        ? reassignNotifications(before, outcome.reassigned, outcome.days, { lift: previous.lift, site: previous.site }, { lift: outcome.lift, site: outcome.site })
         : [];
       return { ok: true, value: { reassigned: outcome.reassigned, split: outcome.split }, notifications };
     },
