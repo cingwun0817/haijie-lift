@@ -4,7 +4,7 @@ import { SwapOutlined } from "@ant-design/icons";
 import { Alert, App, Button, Descriptions, Divider, Flex, Form, Input, Popconfirm, Popover, Select, Typography, type ModalProps } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useState, useTransition } from "react";
-import { formatRangeLabel } from "@/lib/taipei-time";
+import { formatShortRangeLabel } from "@/lib/taipei-time";
 import { liftLabel, RESERVATION_NOTE_MAX_LENGTH, type DateRange, type ReservationNotificationResult } from "@/reservation/types";
 import { DateRangePicker } from "../../date-pickers";
 import { FieldHint, formItemHint } from "../field-hint";
@@ -140,6 +140,7 @@ const toDate = (d: Dayjs) => d.format("YYYY-MM-DD");
  */
 export function ReserveForm({
   initial,
+  today,
   fixed,
   users,
   sites,
@@ -148,6 +149,8 @@ export function ReserveForm({
   onDone,
 }: {
   initial: { date: string; siteId?: number; liftId?: number };
+  /** 台灣時間的今天 */
+  today: string;
   /** 車況表點空格子：廠區和自走車已經選好，只顯示不能改 */
   fixed?: { liftLabel: string };
   /** 已啟用的使用者 */
@@ -196,7 +199,7 @@ export function ReserveForm({
       else onDone();
     });
 
-  if (reserved) return <Segments heading="補好的這段：" segments={reserved} list={list} onDone={onDone} />;
+  if (reserved) return <Segments heading="補好的這段：" segments={reserved} today={today} list={list} onDone={onDone} />;
 
   return (
     <Form<ReserveValues>
@@ -292,6 +295,7 @@ export type ListContext = { filter: ReservationFilterValues; onReveal: (filter: 
 export function Segments({
   heading,
   segments,
+  today,
   notification,
   list,
   onDone,
@@ -299,6 +303,8 @@ export function Segments({
   /** 列出各段前的說明；沒給時是「處理後這段預約是以下 N 段：」 */
   heading?: string;
   segments: ReservationRow[];
+  /** 台灣時間的今天：不是今年的日期加上年份 */
+  today: string;
   /** 這次 LINE 通知的結果和預約人的名字；沒有通知（補登）時不給 */
   notification?: { result: ReservationNotificationResult; userName: string };
   list?: ListContext;
@@ -322,7 +328,7 @@ export function Segments({
               style={{ padding: "10px 16px", borderTop: i === 0 ? undefined : "1px solid #f1f5f9" }}
             >
               <Typography.Text strong>
-                {formatRangeLabel({ from: s.activeFrom!, to: s.activeTo! })}
+                {formatShortRangeLabel({ from: s.activeFrom!, to: s.activeTo! }, today)}
                 <Typography.Text type="secondary" style={{ marginLeft: 8, fontWeight: 400 }}>
                   共 {s.activeDays} 天
                 </Typography.Text>
@@ -404,7 +410,7 @@ export function ManageReservation({
     .filter((l) => l.id !== reservation.liftId)
     .map((l) => ({ value: l.id, label: `${liftLabel(l.siteName, l.code)}（${l.serialNumber}）　${l.name}` }));
   const past = pastDays(days, today);
-  const daysLabel = whole ? "整段" : formatRangeLabel(days);
+  const daysLabel = whole ? "整段" : formatShortRangeLabel(days, today);
 
   const run = (action: () => Promise<ReservationActionResult>, text: string) => {
     onLockChange(true);
@@ -422,7 +428,7 @@ export function ManageReservation({
 
   if (result) {
     const notification = result.notification ? { result: result.notification, userName: reservation.userName } : undefined;
-    return <Segments segments={result.segments} notification={notification} list={list} onDone={onDone} />;
+    return <Segments today={today} segments={result.segments} notification={notification} list={list} onDone={onDone} />;
   }
 
   return (
@@ -431,9 +437,9 @@ export function ManageReservation({
         size="small"
         column={1}
         items={[
-          { key: "date", label: "日期", children: formatRangeLabel({ from: reservation.date, to: reservation.endDate }) },
+          { key: "date", label: "日期", children: formatShortRangeLabel({ from: reservation.date, to: reservation.endDate }, today) },
           ...(reservation.activeFrom !== reservation.date || reservation.activeTo !== reservation.endDate
-            ? [{ key: "active", label: "有效的日子", children: formatRangeLabel({ from: reservation.activeFrom, to: reservation.activeTo }) }]
+            ? [{ key: "active", label: "有效的日子", children: formatShortRangeLabel({ from: reservation.activeFrom, to: reservation.activeTo }, today) }]
             : []),
           {
             key: "lift",
@@ -537,7 +543,7 @@ export function ManageReservation({
           description={
             <>
               <div>{notice}</div>
-              {past && <div>包含已經過去的 {formatRangeLabel(past)}，取消後不再算使用紀錄</div>}
+              {past && <div>包含已經過去的 {formatShortRangeLabel(past, today)}，取消後不再算使用紀錄</div>}
             </>
           }
           okText="取消預約"

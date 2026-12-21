@@ -116,6 +116,12 @@ export function formatRangeLabel(range: { from: string; to: string }): string {
   return range.from === range.to ? formatDateLabel(range.from) : `${formatDateLabel(range.from)}–${formatDateLabel(range.to)}`;
 }
 
+/** 列表用的一段日期，寫法和 formatRangeLabel 相同；不是 today（台灣時間的 YYYY-MM-DD）那一年的日子加上年份，例如「12/30（三）–2027/1/2（六）」 */
+export function formatShortRangeLabel(range: { from: string; to: string }, today: string): string {
+  const label = (date: string) => (date.slice(0, 4) === today.slice(0, 4) ? formatDateLabel(date) : `${date.slice(0, 4)}/${formatDateLabel(date)}`);
+  return range.from === range.to ? label(range.from) : `${label(range.from)}–${label(range.to)}`;
+}
+
 /** 一串日期的說明：連續的日子合成一段，例如「12/14（日）–12/16（二）、12/20（六）」 */
 export function formatDatesLabel(dates: readonly string[]): string {
   const sorted = [...new Set(dates)].sort();

@@ -524,6 +524,7 @@ export function BoardView({
             key={openCount}
             initial={{ date: dialog.date, siteId: dialog.lift.siteId, liftId: dialog.lift.id }}
             fixed={{ liftLabel: `${liftLabel(dialog.lift.siteName, dialog.lift.code)}（${dialog.lift.name}）` }}
+            today={today}
             users={users}
             sites={sites}
             onCancel={() => setDialogOpen(false)}

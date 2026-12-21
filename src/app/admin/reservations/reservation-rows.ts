@@ -1,6 +1,6 @@
 // 預約管理頁和車況表的畫面資料：把規則模組的結果轉成瀏覽器用得到的欄位。純函式，不讀資料庫。
 
-import { addDaysToDate, formatDatesLabel, formatRangeLabel, formatTaipeiShortDateTime } from "@/lib/taipei-time";
+import { addDaysToDate, formatDatesLabel, formatShortRangeLabel, formatTaipeiShortDateTime, isDateString } from "@/lib/taipei-time";
 import { endDateWindow } from "@/reservation/reservation-days";
 import type { ManagedReservation } from "./reservation-dialogs";
 import { liftLabel, RESERVATION_MAX_DAYS, type Actor, type DateRange, type Reservation, type ReservationListItem, type ReservationNotification, type ReservationNotificationResult, type ReservationOrigin, type RuleError, type Site, type Reassignment, type ReassignmentHistory } from "@/reservation/types";
@@ -74,13 +74,13 @@ export function reassignmentLabel({ moved, movedOut }: ReassignmentHistory, toda
   if (moved.length > 0) lines.push(`已改派 ${moved.length} 次，原為 ${moved[0].fromLabel}`);
   if (movedOut.length > 0) {
     const times = movedOut.length > 1 ? ` 等 ${movedOut.length} 次` : "";
-    lines.push(`${formatRangeLabel(movedOut[0].days)}已改派到 ${movedOut[0].toLabel}${times}`);
+    lines.push(`${formatShortRangeLabel(movedOut[0].days, today)}已改派到 ${movedOut[0].toLabel}${times}`);
   }
   const step = (isOut: boolean) => (r: Reassignment): ReassignmentStep => ({
     id: r.id,
     atLabel: formatTaipeiShortDateTime(r.at, today),
     actorName: r.actorName,
-    daysLabel: formatRangeLabel(r.days),
+    daysLabel: formatShortRangeLabel(r.days, today),
     fromLabel: r.fromLabel,
     toLabel: r.toLabel,
     movedOut: isOut,
@@ -199,10 +199,10 @@ export function cardOrder(rows: readonly ReservationRow[]): ReservationRow[] {
 }
 
 /** 有日子被取消或提早結束釋出時，另外寫出還有效的日子；有效的日子就是整段，或每一天都取消時是 null */
-export function activeRangeNote(row: ReservationRow): string | null {
+export function activeRangeNote(row: ReservationRow, today: string): string | null {
   if (!row.activeFrom || !row.activeTo) return null;
   if (row.activeFrom === row.date && row.activeTo === row.endDate) return null;
-  return `有效：${formatRangeLabel({ from: row.activeFrom, to: row.activeTo })}`;
+  return `有效：${formatShortRangeLabel({ from: row.activeFrom, to: row.activeTo }, today)}`;
 }
 
 /** 「取消／改派」要處理的預約；已取消（沒有有效的日子）時沒有這個操作，是 null */
@@ -241,6 +241,43 @@ export type ReservationFilterValues = {
   lift: number | null;
   user: number | null;
 };
+
+/** 預約管理頁的網址參數 */
+export type ReservationSearchParams = Partial<Record<"from" | "to" | "site" | "lift" | "user", string>>;
+
+/** 把網址參數轉成篩選條件：沒有日期、日期是空字串或格式不對時不限；不認得的廠區、自走車、使用者當作全部 */
+export function reservationFilterFromParams(
+  params: ReservationSearchParams,
+  known: Record<"sites" | "lifts" | "users", readonly { id: number }[]>,
+): ReservationFilterValues {
+  const date = (raw: string | undefined) => (raw !== undefined && isDateString(raw) ? raw : null);
+  const id = (list: readonly { id: number }[], raw: string | undefined) => list.find((x) => String(x.id) === raw)?.id ?? null;
+  return {
+    from: date(params.from),
+    to: date(params.to),
+    site: id(known.sites, params.site),
+    lift: id(known.lifts, params.lift),
+    user: id(known.users, params.user),
+  };
+}
+
+/** 沒有設任何篩選條件：預約管理頁的預設，也是「清除篩選」之後的條件 */
+export const EMPTY_RESERVATION_FILTER: ReservationFilterValues = { from: null, to: null, site: null, lift: null, user: null };
+
+/** 有沒有設篩選條件：任何一個條件不是不限就算有 */
+export function isReservationFiltered(filter: ReservationFilterValues): boolean {
+  return Object.values(filter).some((v) => v !== null);
+}
+
+/** 把篩選條件轉成網址的查詢字串（不含問號），只寫入有設定的條件；全部不限時是空字串 */
+export function reservationFilterQuery(filter: ReservationFilterValues): string {
+  const params = new URLSearchParams();
+  for (const key of ["from", "to", "site", "lift", "user"] as const) {
+    const value = filter[key];
+    if (value !== null) params.set(key, String(value));
+  }
+  return params.toString();
+}
 
 /**
  * 一段預約在列表上看不看得到，和列表查詢一致：整段的日期範圍（含已取消的日子）和篩選的日期範圍有重疊，

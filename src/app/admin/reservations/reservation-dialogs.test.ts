@@ -70,13 +70,13 @@ describe("完成畫面", () => {
   });
 
   it("整段取消、沒有剩下有效的日子時，照樣顯示 LINE 通知的結果", () => {
-    const html = renderToStaticMarkup(createElement(Segments, { segments: [], notification: { result: "failed", userName: "王小明" }, onDone: noop }));
+    const html = renderToStaticMarkup(createElement(Segments, { today: "2026-12-20", segments: [], notification: { result: "failed", userName: "王小明" }, onDone: noop }));
 
     expect(html).toContain("這段預約已經沒有有效的日子。");
     expect(html).toContain("LINE 通知發送失敗，請另外聯絡王小明");
   });
 
   it("補登不發通知，不顯示 LINE 通知的結果", () => {
-    expect(renderToStaticMarkup(createElement(Segments, { heading: "補好的這段：", segments: [], onDone: noop }))).not.toContain("LINE 通知");
+    expect(renderToStaticMarkup(createElement(Segments, { today: "2026-12-20", heading: "補好的這段：", segments: [], onDone: noop }))).not.toContain("LINE 通知");
   });
 });

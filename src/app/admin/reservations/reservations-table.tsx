@@ -5,8 +5,7 @@ import { Alert, Button, Card, Empty, Flex, Modal, Select, Table, Tag, Typography
 import dayjs from "dayjs";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
-import { formatRangeLabel } from "@/lib/taipei-time";
-import type { DateRange } from "@/reservation/types";
+import { formatShortRangeLabel } from "@/lib/taipei-time";
 import { DateRangePicker } from "../../date-pickers";
 import { LineNotificationText, manageModalProps, ManageReservation, ReassignmentText, ReserveForm, type ManagedReservation, type SiteOption, type UserOption } from "./reservation-dialogs";
 import { CardList, ListCard, ResponsiveList } from "../card-list/card-list";
@@ -16,7 +15,10 @@ import {
   cardOrder,
   compareByCreatedAt,
   compareByDateRange,
+  EMPTY_RESERVATION_FILTER,
+  isReservationFiltered,
   manageTarget,
+  reservationFilterQuery,
   statusByline,
   type ReservationFilterValues,
   type ReservationRow,
@@ -46,13 +48,13 @@ function CardField({ label, children }: { label: string; children: ReactNode }) 
  * 手機的預約卡片（#141）：第一行日期範圍和狀態標籤，往下是最近一次的 LINE 通知（有紀錄時，#170）、有效的日子（跟整段不同時）、自走車、改派狀況（改派過時，#174）、預約人、
  * 有效天數、建立時間，有備註才顯示備註；還有有效日子的預約最下面直接有「取消／改派」。已取消的整張淡一點。
  */
-function ReservationCard({ row, onManage }: { row: ReservationRow; onManage: (() => void) | null }) {
-  const active = activeRangeNote(row);
+function ReservationCard({ row, today, onManage }: { row: ReservationRow; today: string; onManage: (() => void) | null }) {
+  const active = activeRangeNote(row, today);
   const byline = statusByline(row);
   return (
     <div className={row.status === "cancelled" ? styles.cancelled : undefined}>
       <ListCard
-        title={<div className={cardStyles.cardTitle}>{formatRangeLabel({ from: row.date, to: row.endDate })}</div>}
+        title={<div className={cardStyles.cardTitle}>{formatShortRangeLabel({ from: row.date, to: row.endDate }, today)}</div>}
         tag={<StatusTag row={row} />}
         more={null}
       >
@@ -92,19 +94,14 @@ type Option<T> = { value: T; label: string };
 
 /**
  * 篩選條件寫在網址上，重新整理或分享連結時保留。
- * 日期和預設範圍相同時從網址拿掉；不限日期時寫成空字串（沒有參數表示預設範圍）。
+ * 只寫入有設定的條件，沒有參數表示不限。
  */
-function useFilterNavigation(filter: ReservationFilterValues, defaultRange: DateRange) {
+function useFilterNavigation(filter: ReservationFilterValues) {
   const router = useRouter();
   const pathname = usePathname();
   const [pending, startTransition] = useTransition();
   const go = (patch: Partial<ReservationFilterValues>) => {
-    const next = { ...filter, ...patch };
-    const params = new URLSearchParams();
-    if (next.from !== defaultRange.from) params.set("from", next.from ?? "");
-    if (next.to !== defaultRange.to) params.set("to", next.to ?? "");
-    for (const key of ["site", "lift", "user"] as const) if (next[key] !== null) params.set(key, String(next[key]));
-    const query = params.toString();
+    const query = reservationFilterQuery({ ...filter, ...patch });
     startTransition(() => router.push(query ? `${pathname}?${query}` : pathname, { scroll: false }));
   };
   return { go, pending };
@@ -117,7 +114,6 @@ export function ReservationsTable({
   truncated,
   limit,
   filter,
-  defaultRange,
   today,
   viewerUserId,
   options,
@@ -129,9 +125,7 @@ export function ReservationsTable({
   truncated: boolean;
   limit: number;
   filter: ReservationFilterValues;
-  /** 預設的日期範圍：今天到 14 天後 */
-  defaultRange: DateRange;
-  /** 台灣時間的今天，補登的預設日期 */
+  /** 台灣時間的今天：補登的預設日期，也用來判斷日期要不要加年份 */
   today: string;
   /** 登入者的使用者 id；系統管理員是 null */
   viewerUserId: number | null;
@@ -145,13 +139,8 @@ export function ReservationsTable({
   reserveSites: SiteOption[];
 }) {
   const router = useRouter();
-  const { go, pending } = useFilterNavigation(filter, defaultRange);
-  const filtered =
-    filter.from !== defaultRange.from ||
-    filter.to !== defaultRange.to ||
-    filter.site !== null ||
-    filter.lift !== null ||
-    filter.user !== null;
+  const { go, pending } = useFilterNavigation(filter);
+  const filtered = isReservationFiltered(filter);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   // 取消、改派處理中和完成畫面時鎖住，見 manageModalProps
@@ -186,7 +175,7 @@ export function ReservationsTable({
     setCardPage(1);
   }
   // 沒有預約時的提示；表格和卡片清單共用
-  const empty = <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={filtered ? "沒有符合條件的預約" : "這段期間還沒有預約"} />;
+  const empty = <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={filtered ? "沒有符合條件的預約" : "還沒有預約"} />;
   // 選了廠區時，自走車選單只列出那個廠區的車
   const liftOptions = filter.site === null ? options.lifts : options.lifts.filter((l) => l.siteId === filter.site);
 
@@ -200,11 +189,11 @@ export function ReservationsTable({
       sortDirections: ["ascend", "descend", "ascend"],
       render: (_: string, r) => (
         <Flex vertical gap={2}>
-          <span style={{ whiteSpace: "nowrap" }}>{formatRangeLabel({ from: r.date, to: r.endDate })}</span>
+          <span style={{ whiteSpace: "nowrap" }}>{formatShortRangeLabel({ from: r.date, to: r.endDate }, today)}</span>
           {/* 有日子被取消或提早結束釋出時，另外寫出還有效的日子 */}
-          {activeRangeNote(r) && (
+          {activeRangeNote(r, today) && (
             <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
-              {activeRangeNote(r)}
+              {activeRangeNote(r, today)}
             </Typography.Text>
           )}
         </Flex>
@@ -316,7 +305,7 @@ export function ReservationsTable({
             className={styles.range}
           />
           {filtered && (
-            <Button className={styles.clear} onClick={() => go({ from: defaultRange.from, to: defaultRange.to, site: null, lift: null, user: null })}>
+            <Button className={styles.clear} onClick={() => go(EMPTY_RESERVATION_FILTER)}>
               清除篩選
             </Button>
           )}
@@ -377,7 +366,7 @@ export function ReservationsTable({
                 page={cardPage}
                 onPageChange={setCardPage}
                 empty={empty}
-                renderCard={(r) => <ReservationCard key={r.id} row={r} onManage={manageHandler(r)} />}
+                renderCard={(r) => <ReservationCard key={r.id} row={r} today={today} onManage={manageHandler(r)} />}
               />
             }
             table={
@@ -399,7 +388,7 @@ export function ReservationsTable({
       </Card>
 
       <Modal
-        title={dialog?.kind === "manage" ? `預約：${formatRangeLabel({ from: dialog.reservation.date, to: dialog.reservation.endDate })} ${dialog.reservation.liftLabel}` : "補登預約"}
+        title={dialog?.kind === "manage" ? `預約：${formatShortRangeLabel({ from: dialog.reservation.date, to: dialog.reservation.endDate }, today)} ${dialog.reservation.liftLabel}` : "補登預約"}
         open={dialogOpen}
         onCancel={() => setDialogOpen(false)}
         footer={null}
@@ -409,6 +398,7 @@ export function ReservationsTable({
         {dialog?.kind === "reserve" && (
           <ReserveForm
             key={openCount}
+            today={today}
             // 正在篩選某個廠區時，預設那個廠區
             initial={{ date: today, siteId: filter.site !== null && reserveSites.some((s) => s.id === filter.site) ? filter.site : undefined }}
             users={reserveUsers}
