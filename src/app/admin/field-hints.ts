@@ -35,4 +35,4 @@ export const RESERVE_DATES_HINT = `開始日不限，可以補登過去；每段
 export const MANAGE_DAYS_HINT = "可以只選其中連續的幾天；只處理中間幾天時，前後會拆成兩段";
 
 /** 取消／改派：改派到另一台車 */
-export const REASSIGN_LIFT_HINT = "只列出那幾天都空著的車，可以是別的廠區；改派後會通知預約人";
+export const REASSIGN_LIFT_HINT = "只列出那幾天都空著的車，可以是別的廠區";

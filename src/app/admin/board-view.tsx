@@ -34,6 +34,7 @@ import { LIFT_DISPLAY_STATUS_LABEL, liftCodeLabel, liftLabel, type LiftDayState 
 import { SingleDatePicker } from "../date-pickers";
 import { blockedCellLabel, isBlocked, type BlockedState } from "./board-rows";
 import { ManageReservation, ReserveForm, type UserOption } from "./reservations/reservation-dialogs";
+import type { LineNotificationLabel } from "./reservations/reservation-rows";
 import styles from "./board.module.css";
 
 /** 有待處理報修的車，在車況表上的標示 */
@@ -58,12 +59,16 @@ type Cell = {
   /** 預約有效的日子 */
   activeFrom: string | null;
   activeTo: string | null;
+  /** 預約人 */
+  userId: number | null;
   userName: string | null;
   /** 預約人目前的電話和工種（顯示用的文字）；沒有填時是 null */
   userPhone: string | null;
   userTrade: string | null;
   /** 預約的備註；沒有時是空字串 */
   note: string;
+  /** 預約最近一次的 LINE 通知；沒有紀錄時是 null */
+  lineNotification: LineNotificationLabel | null;
 };
 /** openRepairs：這台車的待處理報修件數 */
 type Row = { lift: LiftSummary; openRepairs: number; cells: Cell[] };
@@ -312,6 +317,7 @@ function SiteFilter({ site, sites }: { site: number | null; sites: SiteSummary[]
 export function BoardView({
   board,
   today,
+  viewerUserId,
   date,
   site,
   sites,
@@ -321,6 +327,8 @@ export function BoardView({
   board: BoardData;
   /** 台灣時間的今天（YYYY-MM-DD），由伺服器傳入，避免瀏覽器時區不同 */
   today: string;
+  /** 登入者的使用者 id；系統管理員是 null */
+  viewerUserId: number | null;
   /** 「可預約的自走車」篩選的日期 */
   date: string;
   /** 篩選的廠區；null 是全部 */
@@ -527,10 +535,13 @@ export function BoardView({
               activeTo: dialog.cell.activeTo ?? dialog.cell.date,
               liftId: dialog.lift.id,
               liftLabel: `${liftLabel(dialog.lift.siteName, dialog.lift.code)}（${dialog.lift.name}）`,
+              userId: dialog.cell.userId ?? 0,
               userName: dialog.cell.userName ?? "",
               note: dialog.cell.note,
+              lineNotification: dialog.cell.lineNotification,
             }}
             today={today}
+            viewerUserId={viewerUserId}
             clickedDate={dialog.cell.date}
             onClose={() => setDialogOpen(false)}
             onDone={done}

@@ -2,16 +2,16 @@
 
 import { revalidatePath } from "next/cache";
 import { addDaysToDate, isDateString, taipeiDate } from "@/lib/taipei-time";
-import { RESERVATION_MAX_DAYS, type DateRange, type RuleError } from "@/reservation/types";
+import { RESERVATION_MAX_DAYS, type DateRange, type ReservationNotificationResult, type RuleError } from "@/reservation/types";
 import { app } from "@/server/app";
 import { adminContext, asString } from "../admin-context";
-import { segmentsOf, type ReservationRow } from "./reservation-rows";
+import { notificationOutcome, segmentsOf, type ReservationRow } from "./reservation-rows";
 
 export type ReservationActionResult =
   | {
       ok: true;
-      /** 推播失敗的通知則數；預約的變更已經成立，不因推播失敗撤回 */
-      notifyFailed: number;
+      /** 這次 LINE 通知的結果；沒有通知（補登）時是 null。預約的變更已經成立，不因發送失敗撤回 */
+      notification: ReservationNotificationResult | null;
       /** 取消或改派之後，這段預約拆成的各段（還有有效日子的，依日期排序）；補登時是補好的那段（讀不到時是空陣列） */
       segments: ReservationRow[];
     }
@@ -63,10 +63,10 @@ export async function adminReserveAction(input: {
   const reserved = result.value;
   // 預約已經成立：讀補好的那段失敗時不當成補登失敗，回傳空陣列（畫面照舊關掉對話框、不提示）
   const segments = await segmentsAfter(reserved.userId, { from: reserved.startDate, to: reserved.endDate }, [reserved.id]).catch(() => []);
-  return { ok: true, notifyFailed: 0, segments };
+  return { ok: true, notification: null, segments };
 }
 
-/** 管理者取消預約的整段或其中連續的幾天（days）：推播給預約的使用者 */
+/** 管理者取消預約的整段或其中連續的幾天（days）：發送 LINE 通知給預約人（自己的預約不發送），回傳發送的結果 */
 export async function adminCancelReservationAction(reservationId: number, days?: DateRange): Promise<ReservationActionResult> {
   const ctx = await adminContext();
   const { rules, line } = app();
@@ -76,12 +76,12 @@ export async function adminCancelReservationAction(reservationId: number, days?:
   revalidatePath("/admin", "layout");
   const { reservation, split } = result.value;
   const segments = await segmentsAfter(reservation.userId, { from: reservation.startDate, to: reservation.endDate }, [reservation.id, ...(split ? [split.id] : [])]);
-  return { ok: true, notifyFailed: report.failed, segments };
+  return { ok: true, notification: notificationOutcome(ctx.actor, reservation.userId, report.results), segments };
 }
 
 /**
  * 管理者把預約的整段或其中連續的幾天（days）改派到那幾天空著的另一台車（可以是別的廠區）：
- * 推播給預約的使用者，寫出原本和新的廠區、車號
+ * 發送 LINE 通知給預約人（自己的預約不發送），寫出原本和新的廠區、車號，回傳發送的結果
  */
 export async function reassignReservationAction(reservationId: number, liftId: number, days?: DateRange): Promise<ReservationActionResult> {
   const ctx = await adminContext();
@@ -92,7 +92,8 @@ export async function reassignReservationAction(reservationId: number, liftId: n
   revalidatePath("/admin", "layout");
   const { reassigned, split } = result.value;
   const ids = [Number(reservationId), reassigned.id, ...(split ? [split.id] : [])];
-  return { ok: true, notifyFailed: report.failed, segments: await segmentsAfter(reassigned.userId, { from: reassigned.startDate, to: reassigned.endDate }, ids) };
+  const segments = await segmentsAfter(reassigned.userId, { from: reassigned.startDate, to: reassigned.endDate }, ids);
+  return { ok: true, notification: notificationOutcome(ctx.actor, reassigned.userId, report.results), segments };
 }
 
 /** 某段日期（任何日期，endDate 沒有給時是一天）整段都可以預約的自走車，依廠區、再依編號排序；給補登和改派的選單用 */

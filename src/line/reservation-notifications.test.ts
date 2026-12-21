@@ -270,4 +270,46 @@ describe("取消、改派的 LINE 通知紀錄", () => {
     expect(latest).toHaveBeenCalledTimes(1);
     expect([...latest.mock.calls[0][0]].sort()).toEqual(ids);
   });
+
+  describe("車況表（#171）", () => {
+    /** 車況表上每個有預約的格子：[預約 id, 最近一次通知的事件和結果] */
+    async function onBoard() {
+      const { rows } = await rules.queries.board(now);
+      return rows.flatMap((r) =>
+        r.cells.flatMap(({ reservation: r }) => (r ? [[r.id, r.lastNotification && [r.lastNotification.event, r.lastNotification.result]]] : [])),
+      );
+    }
+
+    it("車況表的預約帶出和預約列表相同的最近一次紀錄；沒有紀錄時是 null", async () => {
+      const r = await reserve(await person("王小明"), await lift("A-01"));
+      const s = await reserve(await person("李大華"), await lift("C-03"));
+
+      await reassign(admin, r.id, await lift("B-02"));
+
+      expect(await onBoard()).toEqual([
+        [r.id, ["reassigned", "sent"]],
+        [s.id, null],
+      ]);
+      expect(await listed(r.id)).toEqual(["reassigned", "sent", deliveredAt]);
+    });
+
+    it("車況表用一次查詢取得這一段所有預約的紀錄，跨好幾天的預約只問一次", async () => {
+      const r = await reserve(await person("王小明"), await lift("A-01"), "2026-12-24", "2026-12-26");
+      const s = await reserve(await person("李大華"), await lift("B-02"));
+      const latest = vi.spyOn(store.reservationNotifications, "latest");
+
+      await rules.queries.board(now);
+
+      expect(latest.mock.calls).toEqual([[[r.id, s.id]]]);
+    });
+
+    it("讀不到紀錄時，車況表照常列出預約、通知留白", async () => {
+      const r = await reserve(await person("王小明"), await lift("A-01"));
+      store.reservationNotifications.latest = async () => {
+        throw new Error("資料庫斷線");
+      };
+
+      expect(await onBoard()).toEqual([[r.id, null]]);
+    });
+  });
 });
