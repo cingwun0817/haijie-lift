@@ -38,13 +38,13 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
-import { formatRangeLabel } from "@/lib/taipei-time";
 import { LIFT_DISPLAY_STATUS_LABEL, liftLabel, type Lift, type LiftDisplayStatus, type LiftStatus, type Site } from "@/reservation/types";
 import { CardList, ListCard, MoreMenu, ResponsiveList } from "../card-list/card-list";
 import cardStyles from "../card-list/card-list.module.css";
 import { LIST_PAGE_SIZE } from "../card-list/paging";
 import { formItemHint } from "../field-hint";
 import { LIFT_CODE_RETIRED_HINT, liftCodeHint, serialNumberHint } from "../field-hints";
+import type { CancelledReservationItem, NotifiedReservationItem } from "../reservations/reservation-rows";
 import {
   LIFT_DISPLAY_STATUS_HELP,
   LIFT_DISPLAY_STATUS_ORDER,
@@ -65,9 +65,9 @@ import {
   moveLiftAction,
   setLiftStatusAction,
   updateLiftAction,
-  type CancelledReservationItem,
   type LiftActionResult,
 } from "./actions";
+import { CancelledDone, ReservationList } from "./cancelled-reservations";
 
 /** 顯示狀態（含進場檢查中）的標籤顏色和狀態統計的圓點 */
 const STATUS: Record<LiftDisplayStatus, { label: string; color: string; dot: string }> = {
@@ -110,7 +110,7 @@ const STATUS_CHANGE: Record<LiftStatus, { verb: string; icon: ReactNode; danger?
 /** 狀態變更對話框：先確認，完成後列出被取消的預約 */
 type StatusDialog =
   | { step: "confirm"; lift: Lift; to: LiftStatus }
-  | { step: "done"; lift: Lift; to: LiftStatus; cancelled: CancelledReservationItem[]; notifyFailed: number };
+  | { step: "done"; lift: Lift; to: LiftStatus; cancelled: NotifiedReservationItem[] };
 
 function StatusConfirm({
   lift,
@@ -123,7 +123,7 @@ function StatusConfirm({
   to: LiftStatus;
   upcoming: number;
   onCancel: () => void;
-  onDone: (cancelled: CancelledReservationItem[], notifyFailed: number) => void;
+  onDone: (cancelled: NotifiedReservationItem[]) => void;
 }) {
   const { message } = App.useApp();
   const [pending, startTransition] = useTransition();
@@ -136,7 +136,7 @@ function StatusConfirm({
         message.error(result.error.message);
         return;
       }
-      onDone(result.cancelled, result.notifyFailed);
+      onDone(result.cancelled);
     });
 
   return (
@@ -164,7 +164,7 @@ function StatusConfirm({
             showIcon
             icon={<ExclamationCircleFilled />}
             title={`今天以後還有 ${upcoming} 筆有效預約，會全部取消`}
-            description="系統會推播通知每位受影響的使用者，完成後列出這些預約，方便你改派。"
+            description="系統會發送 LINE 通知給每位預約人，完成後列出這些預約和發送結果，方便你改派。"
           />
         ) : (
           <Alert type="info" showIcon title="今天以後沒有這台車的預約，不會取消任何預約。" />
@@ -175,65 +175,6 @@ function StatusConfirm({
         </Button>
         <Button type="primary" danger={change.danger} loading={pending} onClick={confirm}>
           確定{change.verb}
-        </Button>
-      </Flex>
-    </Flex>
-  );
-}
-
-/** 預約清單，每筆一列：日期、預約人；reassignLinks 時附上「查看當天」連結給管理者改派 */
-function ReservationList({ items, reassignLinks }: { items: CancelledReservationItem[]; reassignLinks?: boolean }) {
-  return (
-    <Flex vertical style={{ border: "1px solid #e5e7eb", borderRadius: 8, maxHeight: 320, overflowY: "auto" }}>
-      {items.map((r, i) => (
-        <Flex
-          key={r.id}
-          align="center"
-          justify="space-between"
-          gap={12}
-          style={{ padding: "10px 16px", borderTop: i === 0 ? undefined : "1px solid #f1f5f9" }}
-        >
-          <Flex gap={12} align="center" style={{ minWidth: 0 }}>
-            <Typography.Text strong style={{ minWidth: 92 }}>
-              {formatRangeLabel({ from: r.date, to: r.endDate })}
-            </Typography.Text>
-            <Typography.Text ellipsis>{r.userName}</Typography.Text>
-          </Flex>
-          {reassignLinks && (
-            <Link href={`/admin?date=${r.date}`} style={{ flexShrink: 0 }}>
-              查看當天
-            </Link>
-          )}
-        </Flex>
-      ))}
-    </Flex>
-  );
-}
-
-function StatusDone({
-  to,
-  cancelled,
-  notifyFailed,
-  onClose,
-}: {
-  to: LiftStatus;
-  cancelled: CancelledReservationItem[];
-  notifyFailed: number;
-  onClose: () => void;
-}) {
-  return (
-    <Flex vertical gap={16} style={{ marginTop: 16 }}>
-      <Typography.Paragraph style={{ margin: 0 }}>
-        已{STATUS_CHANGE[to].verb}，並取消了以下 {cancelled.length} 筆預約、推播通知預約人。
-        需要改派時，點日期查看那天還能預約的自走車。
-      </Typography.Paragraph>
-      {notifyFailed > 0 && (
-        <Alert type="error" showIcon title={`有 ${notifyFailed} 位使用者推播失敗，請另外通知他們`} />
-      )}
-      <ReservationList items={cancelled} reassignLinks />
-      <Flex justify="flex-end">
-        <Button type="primary" onClick={onClose}>
-          完成
         </Button>
       </Flex>
     </Flex>
@@ -449,7 +390,7 @@ function MoveForm({
   const [step, setStep] = useState<
     | { kind: "form"; values?: MoveValues; error?: { field: "siteId" | "code"; message: string } }
     | { kind: "confirm"; values: MoveValues; affected: CancelledReservationItem[] }
-    | { kind: "done"; siteName: string; cancelled: CancelledReservationItem[]; notifyFailed: number }
+    | { kind: "done"; siteName: string; cancelled: NotifiedReservationItem[] }
   >({ kind: "form" });
   const targets = sites.filter((s) => s.status === "active" && s.id !== lift.siteId);
   const siteName = (id?: number) => sites.find((s) => s.id === id)?.name ?? "新的廠區";
@@ -482,7 +423,7 @@ function MoveForm({
         return;
       }
       router.refresh();
-      setStep({ kind: "done", siteName: siteName(values.siteId), cancelled: result.cancelled, notifyFailed: result.notifyFailed });
+      setStep({ kind: "done", siteName: siteName(values.siteId), cancelled: result.cancelled });
     });
 
   if (step.kind === "confirm") {
@@ -493,7 +434,7 @@ function MoveForm({
           showIcon
           icon={<ExclamationCircleFilled />}
           title={`這台車今天起還有 ${step.affected.length} 筆預約，換到${siteName(step.values.siteId)}後會被取消`}
-          description="今天起的日子會取消，過去的日子保留；系統會推播通知原本預約的使用者，完成後列出這些預約方便你改派。"
+          description="今天起的日子會取消，過去的日子保留；系統會發送 LINE 通知給每位預約人，完成後列出這些預約和發送結果，方便你改派。"
         />
         <ReservationList items={step.affected} />
         <Flex justify="flex-end" gap={8}>
@@ -509,23 +450,7 @@ function MoveForm({
   }
 
   if (step.kind === "done") {
-    return (
-      <Flex vertical gap={16} style={{ marginTop: 16 }}>
-        <Typography.Paragraph style={{ margin: 0 }}>
-          已把 {label} 換到{step.siteName}，並取消了以下 {step.cancelled.length} 筆預約、推播通知預約人。
-          需要改派時，點日期查看那天還能預約的自走車。
-        </Typography.Paragraph>
-        {step.notifyFailed > 0 && (
-          <Alert type="error" showIcon title={`有 ${step.notifyFailed} 位使用者推播失敗，請另外通知他們`} />
-        )}
-        <ReservationList items={step.cancelled} reassignLinks />
-        <Flex justify="flex-end">
-          <Button type="primary" onClick={onSaved}>
-            完成
-          </Button>
-        </Flex>
-      </Flex>
-    );
+    return <CancelledDone change={`已把 ${label} 換到${step.siteName}`} cancelled={step.cancelled} onClose={onSaved} />;
   }
 
   return (
@@ -660,14 +585,14 @@ export function LiftsTable({
     setStatusOpen(true);
   };
 
-  const statusDone = (dialog: StatusDialog, cancelled: CancelledReservationItem[], notifyFailed: number) => {
+  const statusDone = (dialog: StatusDialog, cancelled: NotifiedReservationItem[]) => {
     router.refresh();
     if (cancelled.length === 0) {
       message.success(`${labelOf(dialog.lift, sitesById)} 已${STATUS_CHANGE[dialog.to].verb}`);
       setStatusOpen(false);
       return;
     }
-    setStatusDialog({ step: "done", lift: dialog.lift, to: dialog.to, cancelled, notifyFailed });
+    setStatusDialog({ step: "done", lift: dialog.lift, to: dialog.to, cancelled });
   };
   // 關閉時保留 editing，讓對話框的關閉動畫期間內容不會消失；openCount 讓每次開啟都重新掛載表單
   const [editing, setEditing] = useState<Editing>(null);
@@ -996,14 +921,13 @@ export function LiftsTable({
             to={statusDialog.to}
             upcoming={upcoming[statusDialog.lift.id] ?? 0}
             onCancel={() => setStatusOpen(false)}
-            onDone={(cancelled, notifyFailed) => statusDone(statusDialog, cancelled, notifyFailed)}
+            onDone={(cancelled) => statusDone(statusDialog, cancelled)}
           />
         )}
         {statusDialog?.step === "done" && (
-          <StatusDone
-            to={statusDialog.to}
+          <CancelledDone
+            change={`已${STATUS_CHANGE[statusDialog.to].verb}`}
             cancelled={statusDialog.cancelled}
-            notifyFailed={statusDialog.notifyFailed}
             onClose={() => setStatusOpen(false)}
           />
         )}

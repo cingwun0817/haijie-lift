@@ -1,7 +1,7 @@
-// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、補登時日期選擇器不能點的日子（#140）、連帶取消的日子（#74）、手機卡片（#141）、取消／改派預設的日子和過去的日子（#151）、LINE 通知的說明和結果（#170、#171）。
+// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、補登時日期選擇器不能點的日子（#140）、連帶取消的日子（#74）、手機卡片（#141）、取消／改派預設的日子和過去的日子（#151）、LINE 通知的說明和結果（#170、#171）、自走車異動的發送結果（#172）。
 import { describe, expect, it } from "vitest";
 import type { Lift, Reservation, ReservationListItem, Site } from "@/reservation/types";
-import { activeRangeNote, cancelledDaysItems, cardOrder, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, defaultManageDays, lineNotificationLabel, manageTarget, notificationNotice, notificationOutcome, notificationResultView, pastDays, reservationRow, reserveErrorView, revealFilter, segmentsOf, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
+import { activeRangeNote, cancelledDaysItems, cardOrder, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, defaultManageDays, failedNotificationText, lineNotificationLabel, manageTarget, notificationNotice, notificationOutcome, notificationResultView, pastDays, reservationRow, reserveErrorView, revealFilter, segmentsOf, type ReservationFilterValues, type ReservationRow, withNotificationResults } from "./reservation-rows";
 
 const north: Site = { id: 1, name: "北廠", status: "active" };
 const south: Site = { id: 2, name: "南廠", status: "active" };
@@ -321,7 +321,7 @@ describe("連帶取消的預約", () => {
     const r = { ...reservation({ startDate: "2026-12-10", endDate: "2026-12-20" }), userName: "王小明", userPhone: null, userTrade: null };
 
     expect(cancelledDaysItems([{ reservation: r, days: { from: "2026-12-15", to: "2026-12-20" } }], lookups)).toEqual([
-      { id: 1, date: "2026-12-15", endDate: "2026-12-20", userName: "王小明", liftLabel: "北廠 3" },
+      { id: 1, date: "2026-12-15", endDate: "2026-12-20", userId: 7, userName: "王小明", liftLabel: "北廠 3" },
     ]);
   });
 
@@ -335,8 +335,8 @@ describe("連帶取消的預約", () => {
     );
 
     expect(items).toEqual([
-      { id: 2, date: "2026-12-15", endDate: "2026-12-15", userName: "李小華", liftLabel: "北廠 3" },
-      { id: 3, date: "2026-12-18", endDate: "2026-12-19", userName: "李小華", liftLabel: "南廠 5" },
+      { id: 2, date: "2026-12-15", endDate: "2026-12-15", userId: 7, userName: "李小華", liftLabel: "北廠 3" },
+      { id: 3, date: "2026-12-18", endDate: "2026-12-19", userId: 7, userName: "李小華", liftLabel: "南廠 5" },
     ]);
   });
 });
@@ -497,5 +497,42 @@ describe("管理對話框的 LINE 通知（#171）", () => {
     expect(notificationResultView("sent", "王小明")).toEqual({ type: "success", text: "已發送 LINE 通知給王小明" });
     expect(notificationResultView("failed", "王小明")).toEqual({ type: "error", text: "LINE 通知發送失敗，請另外聯絡王小明" });
     expect(notificationResultView("skipped_self", "陳經理")).toEqual({ type: "info", text: "這是你自己的預約，不發送 LINE 通知" });
+  });
+});
+
+describe("自走車異動的 LINE 通知結果（#172）", () => {
+  const USER_IDS: Record<string, number> = { 王小明: 5, 李大華: 6, 陳經理: 8 };
+  const cancelled = (id: number, userName: string, userId = USER_IDS[userName]) => ({ id, date: "2026-12-24", endDate: "2026-12-24", userId, userName, liftLabel: "北廠 3" });
+
+  it("一則通知的結果標在它涵蓋的每一筆預約；沒有對應通知的不猜測結果", () => {
+    const items = withNotificationResults(
+      [cancelled(1, "王小明"), cancelled(2, "李大華"), cancelled(3, "王小明"), cancelled(4, "陳經理")],
+      [
+        { result: "failed", reservationIds: [1, 3] },
+        { result: "sent", reservationIds: [2] },
+      ],
+    );
+
+    expect(items.map((i) => [i.id, i.userName, i.notification])).toEqual([
+      [1, "王小明", "failed"],
+      [2, "李大華", "sent"],
+      [3, "王小明", "failed"],
+      [4, "陳經理", null],
+    ]);
+  });
+
+  it("發送失敗的提示列出名字，同一個人只列一次；沒有人失敗時是 null", () => {
+    const failed = (id: number, userName: string) => ({ ...cancelled(id, userName), notification: "failed" as const });
+    const sent = { ...cancelled(9, "陳經理"), notification: "sent" as const };
+
+    expect(failedNotificationText([failed(1, "王小明"), sent, failed(2, "李大華"), failed(3, "王小明")])).toBe("LINE 通知發送失敗：王小明、李大華，請另外聯絡");
+    expect(failedNotificationText([sent])).toBeNull();
+    expect(failedNotificationText([])).toBeNull();
+  });
+
+  it("不同人同名、都發送失敗時寫出人數，不會少聯絡一位", () => {
+    const failed = (id: number, userId: number) => ({ ...cancelled(id, "王小明", userId), notification: "failed" as const });
+
+    expect(failedNotificationText([failed(1, 5), failed(2, 9), failed(3, 5)])).toBe("LINE 通知發送失敗：王小明（2 位），請另外聯絡");
   });
 });
