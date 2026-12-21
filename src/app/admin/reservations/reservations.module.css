@@ -49,8 +49,10 @@
     width: auto;
   }
 
+  /* 左右留白收小，360px 寬時日期範圍才放得下 16px 的日期（#166） */
   .filterRow > .clear {
     flex: none;
+    padding-inline: 8px;
   }
 }
 

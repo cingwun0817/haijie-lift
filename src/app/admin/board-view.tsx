@@ -13,7 +13,6 @@ import {
 import {
   Button,
   Card,
-  DatePicker,
   Empty,
   Flex,
   Modal,
@@ -32,6 +31,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState, useTransition } from "react";
 import { formatDateLabel, formatMonthDay, formatRangeLabel, weekdayOf } from "@/lib/taipei-time";
 import { LIFT_DISPLAY_STATUS_LABEL, liftCodeLabel, liftLabel, type LiftDayState } from "@/reservation/types";
+import { SingleDatePicker } from "../date-pickers";
 import { blockedCellLabel, isBlocked, type BlockedState } from "./board-rows";
 import { ManageReservation, ReserveForm, type UserOption } from "./reservations/reservation-dialogs";
 import styles from "./board.module.css";
@@ -191,7 +191,7 @@ function AvailableLifts({ date, today, lifts }: { date: string; today: string; l
     >
       <Flex vertical gap={14}>
         <Flex align="center" gap={8} wrap>
-          <DatePicker
+          <SingleDatePicker
             aria-label="篩選日期"
             allowClear={false}
             value={dayjs(date)}

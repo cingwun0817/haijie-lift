@@ -1,7 +1,7 @@
 "use client";
 
 import { CheckCircleOutlined, LeftOutlined, RightOutlined, RollbackOutlined, ThunderboltOutlined, WarningFilled } from "@ant-design/icons";
-import { App, Button, Card, DatePicker, Empty, Flex, Form, Input, Modal, Table, Tag, Typography, type TableColumnsType } from "antd";
+import { App, Button, Card, Empty, Flex, Form, Input, Modal, Table, Tag, Typography, type TableColumnsType } from "antd";
 import dayjs from "dayjs";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -13,6 +13,7 @@ import {
   type UnchargedMonthCount,
   type UnchargedViolationStatus,
 } from "@/reservation/types";
+import { SingleDatePicker } from "../../date-pickers";
 import { CardList, ListCard, ResponsiveList } from "../card-list/card-list";
 import cardStyles from "../card-list/card-list.module.css";
 import { LIST_PAGE_SIZE } from "../card-list/paging";
@@ -436,7 +437,7 @@ export function UnchargedTable({
         </div>
         <Flex align="center" gap={8} wrap>
           <Button icon={<LeftOutlined />} aria-label="上個月" onClick={() => go(shiftMonth(month, -1))} disabled={pending} />
-          <DatePicker
+          <SingleDatePicker
             picker="month"
             aria-label="選擇月份"
             allowClear={false}

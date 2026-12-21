@@ -1,0 +1,30 @@
+/* 日期選擇器的手機版（#166）；元件在 date-pickers.tsx。只用 media query 切換，768px 以上維持 antd 原本的樣子。 */
+@media (max-width: 767.98px) {
+  /*
+   * 輸入框字級 16px：iPhone 點到小於 16px 的輸入框會自動放大整個畫面。
+   * 字變大後收掉一些留白，360px 寬時日期文字才放得下。.field 寫兩次，蓋過 antd 本身的樣式。
+   */
+  .field.field {
+    padding-inline: 8px;
+  }
+
+  .field.field :global(.ant-picker-input) > input {
+    font-size: 16px;
+    line-height: 22px;
+  }
+
+  .field.field :global(.ant-picker-range-separator) {
+    padding-inline: 2px;
+  }
+
+  /* 日期範圍的日曆並排兩個月共 576px，手機放不下，只留第一個月 */
+  .popup :global(.ant-picker-panels) > :global(.ant-picker-panel):nth-child(2) {
+    display: none;
+  }
+
+  /* 並排時「下個月」「下一年」只在第二個月顯示，第一個月的用行內樣式藏著（按了一樣會切換），要顯示出來 */
+  .popup :global(.ant-picker-panels) > :global(.ant-picker-panel):first-child :global(.ant-picker-header-next-btn),
+  .popup :global(.ant-picker-panels) > :global(.ant-picker-panel):first-child :global(.ant-picker-header-super-next-btn) {
+    visibility: visible !important;
+  }
+}

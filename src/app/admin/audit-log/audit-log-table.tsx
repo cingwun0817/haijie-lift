@@ -1,11 +1,12 @@
 "use client";
 
 import { DownloadOutlined, EnvironmentOutlined, FilterOutlined, HistoryOutlined } from "@ant-design/icons";
-import { Alert, Button, Card, DatePicker, Empty, Flex, Select, Table, Tag, Typography, type TableColumnsType } from "antd";
+import { Alert, Button, Card, Empty, Flex, Select, Table, Tag, Typography, type TableColumnsType } from "antd";
 import dayjs from "dayjs";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { CHANNEL_LABEL, type ActorRole, type AuditAction, type Channel } from "@/reservation/types";
+import { DateRangePicker } from "../../date-pickers";
 import { CardList, ListCard, ResponsiveList } from "../card-list/card-list";
 import cardStyles from "../card-list/card-list.module.css";
 import { filterToggleLabel, type AuditFilterValues, type AuditRow } from "./audit-log-rows";
@@ -179,7 +180,7 @@ export function AuditLogTable({
       {/* 手機：第一行日期範圍和「篩選」按鈕，其他篩選按了才展開；桌機：全部排成整齊的格子（#144） */}
       <div className={styles.filters}>
         <div className={styles.primary}>
-          <DatePicker.RangePicker
+          <DateRangePicker
             aria-label="篩選日期範圍"
             allowEmpty={[true, true]}
             value={[filter.from ? dayjs(filter.from) : null, filter.to ? dayjs(filter.to) : null]}
