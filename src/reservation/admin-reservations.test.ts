@@ -753,6 +753,7 @@ describe("預約管理頁", () => {
       createdByName: "系統管理員",
       cancelledByName: null,
       lastNotification: null,
+      reassignments: { moved: [], movedOut: [] },
     });
     expect(rows[2].createdByName).toBe("陳經理");
     expect(rows[0]).toEqual(expect.objectContaining({ reservation: expect.objectContaining({ status: "cancelled" }), cancelledByName: "陳經理" }));

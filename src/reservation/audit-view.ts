@@ -16,6 +16,7 @@ import {
   TRADE_LABEL,
   type AuditEntry,
   type Lift,
+  type Reassignment,
   type Role,
   type Site,
   type User,
@@ -154,11 +155,17 @@ function exportFilterLabel(
   return parts.length > 0 ? parts.join("、") : "全部";
 }
 
-export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, options: DescribeOptions = {}): AuditEntryView {
-  const withPhone = options.withPhone ?? true;
-  const s = entry.summary;
-  const userName = (id: number | null, fallback = "") =>
-    (id !== null ? lookups.users.get(id)?.name : undefined) ?? (fallback || (id !== null ? `使用者 #${id}` : ""));
+function userNameOf(lookups: AuditLookups, id: number | null, fallback = ""): string {
+  return (id !== null ? lookups.users.get(id)?.name : undefined) ?? (fallback || (id !== null ? `使用者 #${id}` : ""));
+}
+
+/** 操作者目前的名字；系統管理員顯示「系統管理員」 */
+function actorNameOf(entry: AuditEntry, lookups: AuditLookups): string {
+  return entry.actor.type === "admin" ? ACTOR_ROLE_LABEL.system_admin : userNameOf(lookups, entry.actor.userId);
+}
+
+/** 廠區和自走車的稱呼 */
+function namesOf(lookups: AuditLookups) {
   const siteName = (id: number | null, fallback = "") =>
     (id !== null ? lookups.sites.get(id)?.name : undefined) ?? fallback;
   const currentLift = (id: number | null) => (id !== null ? lookups.lifts.get(id) : undefined);
@@ -167,10 +174,40 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
     if (key in side) return typeof side[key] === "string" ? (side[key] as string) : null;
     return currentLift(liftId)?.code ?? null;
   };
+  return { siteName, currentLift, codeAtTheTime };
+}
+
+/** 改派紀錄裡原本和新的自走車：當時的廠區＋車號 */
+function reassignedLifts(summary: Record<string, unknown>, lookups: AuditLookups): { fromLabel: string; toLabel: string } {
+  const { siteName, codeAtTheTime } = namesOf(lookups);
+  const label = (side: Record<string, unknown>) =>
+    liftLabel(siteName(num(side.siteId), str(side.siteName)), codeAtTheTime(side, "liftCode", num(side.liftId)));
+  return { fromLabel: label(record(summary.before)), toLabel: label(record(summary.after)) };
+}
+
+/** 一筆改派的操作紀錄轉成預約的改派經過；稱呼和操作紀錄頁一致。以天為單位的舊紀錄只有 date */
+export function describeReassignment(entry: AuditEntry, lookups: AuditLookups): Reassignment {
+  const s = entry.summary;
+  const days = record(s.days);
+  const from = str(days.from) || str(s.startDate) || str(s.date);
+  return {
+    id: entry.id,
+    at: entry.occurredAt,
+    actorName: actorNameOf(entry, lookups),
+    days: { from, to: str(days.to) || str(s.endDate) || from },
+    ...reassignedLifts(s, lookups),
+  };
+}
+
+export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, options: DescribeOptions = {}): AuditEntryView {
+  const withPhone = options.withPhone ?? true;
+  const s = entry.summary;
+  const userName = (id: number | null, fallback = "") => userNameOf(lookups, id, fallback);
+  const { siteName, currentLift, codeAtTheTime } = namesOf(lookups);
   const serialAtTheTime = (value: unknown, liftId: number | null): string =>
     typeof value === "string" && value ? value : (currentLift(liftId)?.serialNumber ?? "");
 
-  const actorName = entry.actor.type === "admin" ? ACTOR_ROLE_LABEL.system_admin : userName(entry.actor.userId);
+  const actorName = actorNameOf(entry, lookups);
 
   let targetLabel: string;
   let site = "";
@@ -292,10 +329,9 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
       detail = str(record(s.days).from) ? `提早結束：${str(record(s.days).from)} 起釋出` : "";
       break;
     case "reservation.reassigned": {
-      const lift = (side: Record<string, unknown>) =>
-        liftLabel(siteName(num(side.siteId), str(side.siteName)), codeAtTheTime(side, "liftCode", num(side.liftId)));
+      const { fromLabel, toLabel } = reassignedLifts(s, lookups);
       const days = partialDays(s);
-      detail = [`${days ? `改派 ${days}：` : "自走車："}${lift(record(s.before))} → ${lift(record(s.after))}`, splitText(s)]
+      detail = [`${days ? `改派 ${days}：` : "自走車："}${fromLabel} → ${toLabel}`, splitText(s)]
         .filter(Boolean)
         .join("；");
       break;

@@ -3,7 +3,7 @@
 import { addDaysToDate, formatDatesLabel, formatRangeLabel, formatTaipeiShortDateTime } from "@/lib/taipei-time";
 import { endDateWindow } from "@/reservation/reservation-days";
 import type { ManagedReservation } from "./reservation-dialogs";
-import { liftLabel, RESERVATION_MAX_DAYS, type Actor, type DateRange, type Reservation, type ReservationListItem, type ReservationNotification, type ReservationNotificationResult, type RuleError, type Site } from "@/reservation/types";
+import { liftLabel, RESERVATION_MAX_DAYS, type Actor, type DateRange, type Reservation, type ReservationListItem, type ReservationNotification, type ReservationNotificationResult, type RuleError, type Site, type Reassignment, type ReassignmentHistory } from "@/reservation/types";
 
 /** 列表上的狀態：有效、提早結束（使用者提早結束過，還有有效的日子）、已取消（每一天都取消了） */
 export type ReservationRowStatus = "active" | "ended_early" | "cancelled";
@@ -47,7 +47,46 @@ export type ReservationRow = {
   createdAtLabel: string;
   /** 最近一次的 LINE 通知；沒有紀錄時是 null */
   lineNotification: LineNotificationLabel | null;
+  /** 改派狀況和經過；沒有改派過時是 null */
+  reassignment: ReassignmentLabel | null;
 };
+
+/** 改派狀況在畫面上的文字（換車、改派出去各一行，有的才寫），和小視窗裡由新到舊的每一次 */
+export type ReassignmentLabel = { lines: string[]; steps: ReassignmentStep[] };
+
+/** 小視窗裡的一次改派；movedOut 是改派出去（那幾天搬到新預約，不算進次數） */
+export type ReassignmentStep = {
+  id: number;
+  atLabel: string;
+  actorName: string;
+  daysLabel: string;
+  fromLabel: string;
+  toLabel: string;
+  movedOut: boolean;
+};
+
+/** 例如「已改派 2 次，原為 北廠 3」、「12/28（一）–12/29（二）已改派到 南廠 5 等 2 次」；時間格式和建立時間相同 */
+export function reassignmentLabel({ moved, movedOut }: ReassignmentHistory, today: string): ReassignmentLabel | null {
+  if (moved.length === 0 && movedOut.length === 0) return null;
+  const lines: string[] = [];
+  if (moved.length > 0) lines.push(`已改派 ${moved.length} 次，原為 ${moved[0].fromLabel}`);
+  if (movedOut.length > 0) {
+    const times = movedOut.length > 1 ? ` 等 ${movedOut.length} 次` : "";
+    lines.push(`${formatRangeLabel(movedOut[0].days)}已改派到 ${movedOut[0].toLabel}${times}`);
+  }
+  const step = (isOut: boolean) => (r: Reassignment): ReassignmentStep => ({
+    id: r.id,
+    atLabel: formatTaipeiShortDateTime(r.at, today),
+    actorName: r.actorName,
+    daysLabel: formatRangeLabel(r.days),
+    fromLabel: r.fromLabel,
+    toLabel: r.toLabel,
+    movedOut: isOut,
+  });
+  // 先後以操作紀錄的順序（id）為準
+  const steps = [...moved.map(step(false)), ...movedOut.map(step(true))].sort((a, b) => b.id - a.id);
+  return { lines, steps };
+}
 
 /** 最近一次的 LINE 通知在畫面上的文字；failed 是發送失敗，用紅字顯示 */
 export type LineNotificationLabel = { text: string; failed: boolean };
@@ -129,6 +168,7 @@ export function reservationRow(item: ReservationListItem, today: string): Reserv
     createdAt: r.createdAt.toISOString(),
     createdAtLabel: formatTaipeiShortDateTime(r.createdAt, today),
     lineNotification: item.lastNotification && lineNotificationLabel(item.lastNotification, today),
+    reassignment: reassignmentLabel(item.reassignments, today),
   };
 }
 

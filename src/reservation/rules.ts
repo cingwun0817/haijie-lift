@@ -8,7 +8,8 @@ import {
   taipeiDate,
   taipeiDayStart,
 } from "@/lib/taipei-time";
-import { describeAuditEntry, type AuditEntryView, type AuditLookups } from "./audit-view";
+import { reassignmentHistory } from "./reassignments";
+import { describeAuditEntry, describeReassignment, type AuditEntryView, type AuditLookups } from "./audit-view";
 import { datesOf, dayCount } from "./reservation-days";
 import { can, canAssignRole, canManageUser, isRole, type Operator, type Permission } from "./permissions";
 import { normalizePhone, PHONE_FORMAT_MESSAGE } from "./phone";
@@ -51,6 +52,7 @@ import {
   type Reservation,
   type ReservationDay,
   type ReservationFilter,
+  type ReassignmentHistory,
   type ReservationListItem,
   type ReservationNotification,
   type ReservationNotificationResult,
@@ -542,7 +544,7 @@ export type ReservationListQuery = Omit<ReservationFilter, "limit">;
 export const AUDIT_LOG_PAGE_SIZE = 500;
 
 /** 操作紀錄頁的篩選條件：日期範圍是台灣時間的日期（YYYY-MM-DD，含頭尾），其他條件見 AuditFilter */
-export type AuditLogQuery = Omit<AuditFilter, "since" | "until" | "limit"> & { from?: string; to?: string };
+export type AuditLogQuery = Omit<AuditFilter, "since" | "until" | "reservationIds" | "limit"> & { from?: string; to?: string };
 
 /** 把操作紀錄頁的篩選條件轉成儲存用的條件；格式不對的日期忽略。applied 是實際套用的條件（給匯出紀錄記下） */
 function auditFilterOf(query: AuditLogQuery): { filter: AuditFilter; applied: AuditLogQuery } {
@@ -2481,6 +2483,25 @@ export function createReservationRules(store: Store) {
     }
   }
 
+  /**
+   * 這些預約的改派經過（見 ReassignmentHistory）。來源預約和操作紀錄各用一次查詢取得，
+   * 來源不在目前的篩選範圍裡時也追得到。讀取失敗時當作沒有改派過，只寫進伺服器記錄，理由同 latestNotifications。
+   */
+  async function reassignmentsOf(reservationIds: number[], lookups: AuditLookups): Promise<(reservationId: number) => ReassignmentHistory> {
+    try {
+      const sources = await store.reservations.splitSources(reservationIds);
+      const historyOf = reassignmentHistory(sources, await store.auditLog.list({ reservationIds: sources.map((s) => s.id) }));
+      const newestFirst = (entries: AuditEntry[]) => entries.map((e) => describeReassignment(e, lookups)).reverse();
+      return (id) => {
+        const { moved, movedOut } = historyOf(id);
+        return { moved: newestFirst(moved), movedOut: newestFirst(movedOut) };
+      };
+    } catch (err) {
+      console.error("[reservation] 讀取改派經過失敗", err);
+      return () => ({ moved: [], movedOut: [] });
+    }
+  }
+
   const queries = {
     /** 某一天每台未除役自走車的車況，依廠區名稱、再依編號排序；可以只看某個廠區 */
     async dayStatus(date: string, filter: { siteId?: number } = {}): Promise<LiftDay[]> {
@@ -2759,6 +2780,7 @@ export function createReservationRules(store: Store) {
      * 符合的預約比這更多時 truncated 為 true。
      * 格式不對的日期忽略。使用者、自走車、廠區顯示目前的名字。
      * 每筆附上最近一次的 LINE 通知，整頁用一次查詢取得；讀不到時留白，不影響列表。
+     * 每筆附上改派經過，整頁一起取得；讀不到時同樣留白。
      */
     async reservationList(query: ReservationListQuery = {}): Promise<{ rows: ReservationListItem[]; truncated: boolean }> {
       const { from, to, ...rest } = query;
@@ -2777,7 +2799,11 @@ export function createReservationRules(store: Store) {
       const nameOf = (actor: Actor): string =>
         actor.type === "admin" ? ACTOR_ROLE_LABEL.system_admin : (usersById.get(actor.userId)?.name ?? "");
       const page = reservations.slice(0, RESERVATION_LIST_PAGE_SIZE);
-      const notificationById = await latestNotifications(page.map((r) => r.id));
+      const pageIds = page.map((r) => r.id);
+      const [notificationById, reassignments] = await Promise.all([
+        latestNotifications(pageIds),
+        reassignmentsOf(pageIds, { users: usersById, lifts: liftsById, sites: sitesById }),
+      ]);
       const rows = page.flatMap((reservation): ReservationListItem[] => {
         const lift = liftsById.get(reservation.liftId);
         const site = sitesById.get(reservation.siteId);
@@ -2791,6 +2817,7 @@ export function createReservationRules(store: Store) {
             createdByName: nameOf(reservation.createdBy),
             cancelledByName: reservation.cancelledBy ? nameOf(reservation.cancelledBy) : null,
             lastNotification: notificationById.get(reservation.id) ?? null,
+            reassignments: reassignments(reservation.id),
           },
         ];
       });

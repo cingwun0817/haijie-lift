@@ -1,7 +1,7 @@
 // 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、補登時日期選擇器不能點的日子（#140）、連帶取消的日子（#74）、手機卡片（#141）、取消／改派預設的日子和過去的日子（#151）、LINE 通知的說明和結果（#170、#171）、自走車異動的發送結果（#172）。
 import { describe, expect, it } from "vitest";
-import type { Lift, Reservation, ReservationListItem, Site } from "@/reservation/types";
-import { activeRangeNote, cancelledDaysItems, cardOrder, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, defaultManageDays, failedNotificationText, lineNotificationLabel, manageTarget, notificationNotice, notificationOutcome, notificationResultView, pastDays, reservationRow, reserveErrorView, revealFilter, segmentsOf, type ReservationFilterValues, type ReservationRow, withNotificationResults } from "./reservation-rows";
+import type { Lift, Reassignment, Reservation, ReservationListItem, Site } from "@/reservation/types";
+import { activeRangeNote, cancelledDaysItems, cardOrder, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, defaultManageDays, failedNotificationText, lineNotificationLabel, manageTarget, notificationNotice, notificationOutcome, notificationResultView, pastDays, reassignmentLabel, reservationRow, reserveErrorView, revealFilter, segmentsOf, type ReservationFilterValues, type ReservationRow, withNotificationResults } from "./reservation-rows";
 
 const north: Site = { id: 1, name: "北廠", status: "active" };
 const south: Site = { id: 2, name: "南廠", status: "active" };
@@ -33,7 +33,7 @@ function reservation(patch: Partial<Reservation>): Reservation {
 }
 
 function item(r: Reservation, lift = lift3, site = north): ReservationListItem {
-  return { reservation: r, lift, site, userName: "王小明", createdByName: "系統管理員", cancelledByName: r.status === "cancelled" ? "陳經理" : null, lastNotification: null };
+  return { reservation: r, lift, site, userName: "王小明", createdByName: "系統管理員", cancelledByName: r.status === "cancelled" ? "陳經理" : null, lastNotification: null, reassignments: { moved: [], movedOut: [] } };
 }
 
 /** 台灣時間的今天 */
@@ -460,6 +460,61 @@ describe("最近一次的 LINE 通知（#170）", () => {
 
     expect(rowOf(listed).lineNotification).toBeNull();
     expect(rowOf({ ...listed, lastNotification: notification }).lineNotification).toEqual({ text: "取消的 LINE 通知已發送 12/21 14:30", failed: false });
+  });
+});
+
+describe("改派標示（#174）", () => {
+  function step(id: number, patch: Partial<Reassignment> = {}): Reassignment {
+    return {
+      id,
+      at: new Date("2026-12-21T06:30:00Z"),
+      actorName: "陳經理",
+      days: { from: "2026-12-28", to: "2026-12-29" },
+      fromLabel: "北廠 3",
+      toLabel: "南廠 5",
+      ...patch,
+    };
+  }
+
+  it("換過車時寫次數和最近一次改派前的車", () => {
+    const label = reassignmentLabel({ moved: [step(2, { fromLabel: "南廠 5", toLabel: "北廠 3" }), step(1)], movedOut: [] }, TODAY);
+
+    expect(label?.lines).toEqual(["已改派 2 次，原為 南廠 5"]);
+  });
+
+  it("改派出去時寫日期和新的車；超過一次時寫最近一次和總次數", () => {
+    expect(reassignmentLabel({ moved: [], movedOut: [step(1)] }, TODAY)?.lines).toEqual(["12/28（一）–12/29（二）已改派到 南廠 5"]);
+    const twice = [step(4, { days: { from: "2026-12-26", to: "2026-12-26" }, toLabel: "北廠 7" }), step(1)];
+    expect(reassignmentLabel({ moved: [], movedOut: twice }, TODAY)?.lines).toEqual(["12/26（六）已改派到 北廠 7 等 2 次"]);
+  });
+
+  it("換車和改派出去都有時各寫一行，小視窗合在一起由新到舊", () => {
+    const label = reassignmentLabel({ moved: [step(3), step(1, { at: new Date("2025-12-31T15:10:00Z"), actorName: "系統管理員" })], movedOut: [step(2)] }, TODAY);
+
+    expect(label?.lines).toEqual(["已改派 2 次，原為 北廠 3", "12/28（一）–12/29（二）已改派到 南廠 5"]);
+    expect(label?.steps.map((s) => [s.id, s.movedOut])).toEqual([
+      [3, false],
+      [2, true],
+      [1, false],
+    ]);
+    expect(label?.steps[0]).toEqual({
+      id: 3,
+      atLabel: "12/21 14:30",
+      actorName: "陳經理",
+      daysLabel: "12/28（一）–12/29（二）",
+      fromLabel: "北廠 3",
+      toLabel: "南廠 5",
+      movedOut: false,
+    });
+    expect(label?.steps[2]).toMatchObject({ atLabel: "2025/12/31 23:10", actorName: "系統管理員" });
+  });
+
+  it("沒有改派過時是 null；已取消的預約改派過時照樣標示，狀態仍是已取消", () => {
+    expect(rowOf(item(reservation({}))).reassignment).toBeNull();
+    const cancelled = item(reservation({ status: "cancelled", activeRange: null, activeDays: 0 }));
+    const row = rowOf({ ...cancelled, reassignments: { moved: [step(1)], movedOut: [] } });
+
+    expect([row.statusLabel, row.reassignment?.lines]).toEqual(["已取消", ["已改派 1 次，原為 北廠 3"]]);
   });
 });
 

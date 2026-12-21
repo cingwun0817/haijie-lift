@@ -674,6 +674,20 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
       const [rows] = await db.query<ReservationRow[]>(sql, params);
       return hydrate(rows);
     },
+    async splitSources(ids) {
+      if (ids.length === 0) return [];
+      // UNION（不是 UNION ALL）去掉重複的來源
+      const [rows] = await db.query<ReservationRow[]>(
+        `WITH RECURSIVE chain AS (
+           SELECT id, split_from_id FROM reservations WHERE id IN (?)
+           UNION
+           SELECT r.id, r.split_from_id FROM reservations r JOIN chain c ON r.id = c.split_from_id
+         )
+         SELECT id, split_from_id FROM chain ORDER BY id`,
+        [ids],
+      );
+      return rows.map((r) => ({ id: r.id, splitFromId: r.split_from_id }));
+    },
     async listActiveDays({ from, to }) {
       return dayRows("status = 'active' AND date BETWEEN ? AND ?", [from, to]);
     },
@@ -881,6 +895,7 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
       return structuredClone({ id: Number(res.insertId), ...input });
     },
     async list(filter = {}) {
+      if (filter.reservationIds?.length === 0) return [];
       const where: string[] = [];
       const params: unknown[] = [];
       if (filter.since !== undefined) {
@@ -902,6 +917,10 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
       if (filter.channel !== undefined) {
         where.push("channel = ?");
         params.push(filter.channel);
+      }
+      if (filter.reservationIds !== undefined) {
+        where.push("target_type = 'reservation' AND target_id IN (?)");
+        params.push(filter.reservationIds);
       }
       // 內容摘要裡的 id 是 JSON 數字；JSON_VALUE 回傳字串，所以和字串比較
       if (filter.userId !== undefined) {
