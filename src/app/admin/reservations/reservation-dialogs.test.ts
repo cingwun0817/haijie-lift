@@ -2,7 +2,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { ManageReservation, Segments, type ManagedReservation } from "./reservation-dialogs";
+import { manageModalProps, ManageReservation, Segments, type ManagedReservation } from "./reservation-dialogs";
 
 // Server Action 會連到資料庫；這裡只看畫面，不執行操作
 vi.mock("./actions", () => ({}));
@@ -24,7 +24,7 @@ const noop = () => {};
 
 const dialog = (patch: Partial<ManagedReservation> = {}, viewerUserId: number | null = null) =>
   renderToStaticMarkup(
-    createElement(ManageReservation, { reservation: { ...reservation, ...patch }, today: "2026-12-21", viewerUserId, onClose: noop, onDone: noop }),
+    createElement(ManageReservation, { reservation: { ...reservation, ...patch }, today: "2026-12-21", viewerUserId, onLockChange: noop, onClose: noop, onDone: noop }),
   );
 
 describe("管理對話框", () => {
@@ -49,6 +49,11 @@ describe("管理對話框", () => {
 });
 
 describe("完成畫面", () => {
+  it("處理中和完成畫面不能用叉叉、Esc 或點旁邊關掉；還沒處理時可以", () => {
+    expect(manageModalProps(true)).toEqual({ closable: false, keyboard: false, mask: { closable: false } });
+    expect(manageModalProps(false)).toEqual({});
+  });
+
   it("整段取消、沒有剩下有效的日子時，照樣顯示 LINE 通知的結果", () => {
     const html = renderToStaticMarkup(createElement(Segments, { segments: [], notification: { result: "failed", userName: "王小明" }, onDone: noop }));
 

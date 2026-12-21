@@ -8,7 +8,7 @@ import { useState, useTransition, type ReactNode } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
 import type { DateRange } from "@/reservation/types";
 import { DateRangePicker } from "../../date-pickers";
-import { LineNotificationText, ManageReservation, ReserveForm, type ManagedReservation, type SiteOption, type UserOption } from "./reservation-dialogs";
+import { LineNotificationText, manageModalProps, ManageReservation, ReserveForm, type ManagedReservation, type SiteOption, type UserOption } from "./reservation-dialogs";
 import { CardList, ListCard, ResponsiveList } from "../card-list/card-list";
 import cardStyles from "../card-list/card-list.module.css";
 import {
@@ -158,10 +158,13 @@ export function ReservationsTable({
     filter.user !== null;
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
+  // 取消、改派處理中和完成畫面時鎖住，見 manageModalProps
+  const [dialogLocked, setDialogLocked] = useState(false);
   const [openCount, setOpenCount] = useState(0);
   const open = (next: Dialog) => {
     setDialog(next);
     setDialogOpen(true);
+    setDialogLocked(false);
     setOpenCount((n) => n + 1);
   };
   const done = () => {
@@ -404,6 +407,7 @@ export function ReservationsTable({
         onCancel={() => setDialogOpen(false)}
         footer={null}
         destroyOnHidden
+        {...manageModalProps(dialogLocked)}
       >
         {dialog?.kind === "reserve" && (
           <ReserveForm
@@ -424,6 +428,7 @@ export function ReservationsTable({
             today={today}
             viewerUserId={viewerUserId}
             list={{ filter, onReveal: reveal }}
+            onLockChange={setDialogLocked}
             onClose={() => setDialogOpen(false)}
             onDone={done}
           />

@@ -1,7 +1,7 @@
 "use client";
 
 import { SwapOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Descriptions, Divider, Flex, Form, Input, Popconfirm, Select, Typography } from "antd";
+import { Alert, App, Button, Descriptions, Divider, Flex, Form, Input, Popconfirm, Select, Typography, type ModalProps } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useState, useTransition } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
@@ -309,6 +309,14 @@ export function Segments({
 }
 
 /**
+ * 管理對話框外層 Modal 的關閉方式：處理中和完成畫面（locked）時，右上角的叉叉、Esc 和點旁邊都不能關，
+ * 只能按「完成」（或「顯示這段」），才不會漏看 LINE 通知的結果
+ */
+export function manageModalProps(locked: boolean): Pick<ModalProps, "closable" | "keyboard" | "mask"> {
+  return locked ? { closable: false, keyboard: false, mask: { closable: false } } : {};
+}
+
+/**
  * 管理一筆有效預約：整段或挑其中連續的幾天，取消，或改派到那幾天都空著的另一台車（可以是別的廠區）；
  * 兩種都會發送 LINE 通知給預約人（自己的預約不發送），操作前寫明會不會發送，處理後固定顯示結果。
  * 取消的日子包含過去時，確認視窗會提醒。處理後列出這段預約拆成的各段，有段不在目前列表範圍內時提示並可一鍵顯示。
@@ -319,6 +327,7 @@ export function ManageReservation({
   viewerUserId,
   clickedDate,
   list,
+  onLockChange,
   onClose,
   onDone,
 }: {
@@ -331,6 +340,8 @@ export function ManageReservation({
   clickedDate?: string;
   /** 從預約列表開啟時：處理後有段不在列表範圍內就提示（車況表不給） */
   list?: ListContext;
+  /** 開始處理時鎖住對話框（見 manageModalProps），失敗時解開；成立後一直鎖到按「完成」 */
+  onLockChange: (locked: boolean) => void;
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -348,16 +359,19 @@ export function ManageReservation({
   const past = pastDays(days, today);
   const daysLabel = whole ? "整段" : formatRangeLabel(days);
 
-  const run = (action: () => Promise<ReservationActionResult>, text: string) =>
+  const run = (action: () => Promise<ReservationActionResult>, text: string) => {
+    onLockChange(true);
     startTransition(async () => {
       const result = await action();
       if (!result.ok) {
+        onLockChange(false);
         message.error(result.error.message);
         return;
       }
       message.success(text);
       setResult(result);
     });
+  };
 
   if (result) {
     const notification = result.notification ? { result: result.notification, userName: reservation.userName } : undefined;
@@ -479,7 +493,9 @@ export function ManageReservation({
             {whole ? "取消整段" : "取消這幾天"}
           </Button>
         </Popconfirm>
-        <Button onClick={onClose}>關閉</Button>
+        <Button onClick={onClose} disabled={pending}>
+          關閉
+        </Button>
       </Flex>
     </Flex>
   );

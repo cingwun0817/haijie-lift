@@ -33,7 +33,7 @@ import { formatDateLabel, formatMonthDay, formatRangeLabel, weekdayOf } from "@/
 import { LIFT_DISPLAY_STATUS_LABEL, liftCodeLabel, liftLabel, type LiftDayState } from "@/reservation/types";
 import { SingleDatePicker } from "../date-pickers";
 import { blockedCellLabel, isBlocked, type BlockedState } from "./board-rows";
-import { ManageReservation, ReserveForm, type UserOption } from "./reservations/reservation-dialogs";
+import { manageModalProps, ManageReservation, ReserveForm, type UserOption } from "./reservations/reservation-dialogs";
 import type { LineNotificationLabel } from "./reservations/reservation-rows";
 import styles from "./board.module.css";
 
@@ -343,10 +343,13 @@ export function BoardView({
   const router = useRouter();
   const [dialog, setDialog] = useState<CellDialog | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
+  // 取消、改派處理中和完成畫面時鎖住，見 manageModalProps
+  const [dialogLocked, setDialogLocked] = useState(false);
   const [openCount, setOpenCount] = useState(0);
   const open = (next: CellDialog) => {
     setDialog(next);
     setDialogOpen(true);
+    setDialogLocked(false);
     setOpenCount((n) => n + 1);
   };
   const done = () => {
@@ -512,6 +515,7 @@ export function BoardView({
         onCancel={() => setDialogOpen(false)}
         footer={null}
         destroyOnHidden
+        {...manageModalProps(dialogLocked)}
       >
         {dialog?.kind === "reserve" && (
           <ReserveForm
@@ -543,6 +547,7 @@ export function BoardView({
             today={today}
             viewerUserId={viewerUserId}
             clickedDate={dialog.cell.date}
+            onLockChange={setDialogLocked}
             onClose={() => setDialogOpen(false)}
             onDone={done}
           />
