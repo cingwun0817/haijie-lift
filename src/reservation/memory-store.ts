@@ -337,6 +337,17 @@ export function createMemoryStore(): Store {
           .map(reservationOf);
         return filter.limit === undefined ? rows : rows.slice(0, filter.limit);
       },
+      async splitSources(ids) {
+        const found = new Map<number, number | null>();
+        const pending = [...ids];
+        for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+          const header = state.reservations.find((r) => r.id === id);
+          if (!header || found.has(id)) continue;
+          found.set(id, header.splitFromId);
+          if (header.splitFromId !== null) pending.push(header.splitFromId);
+        }
+        return [...found].map(([id, splitFromId]) => ({ id, splitFromId })).sort((a, b) => a.id - b.id);
+      },
       async listActiveDays({ from, to }) {
         return activeDays((d) => d.date >= from && d.date <= to);
       },
@@ -558,6 +569,7 @@ function auditEntryMatches(e: AuditEntry, f: AuditFilter): boolean {
   if (f.action !== undefined && e.action !== f.action) return false;
   if (f.actorRole !== undefined && e.actorRole !== f.actorRole) return false;
   if (f.channel !== undefined && e.channel !== f.channel) return false;
+  if (f.reservationIds !== undefined && !(e.target.type === "reservation" && f.reservationIds.includes(e.target.id))) return false;
   if (f.userId !== undefined) {
     const isActor = e.actor.type === "user" && e.actor.userId === f.userId;
     const isTarget = e.target.type === "user" && e.target.id === f.userId;

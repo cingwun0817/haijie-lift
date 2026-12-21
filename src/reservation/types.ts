@@ -315,7 +315,26 @@ export type ReservationNotification = {
 /** 一則通知要記在哪幾筆預約、是取消還是改派；單純被拆出來、日子和車都沒變的那段不算受影響 */
 export type NotificationRecordTarget = { event: ReservationNotificationEvent; reservationIds: number[] };
 
-/** 預約管理頁的一筆：預約、自走車、預約當時的廠區、預約人目前的名字，建立和取消的人，以及最近一次的 LINE 通知 */
+/** 一次改派：什麼時候、誰、改派哪幾天、從哪台車到哪台車（改派當時的廠區＋車號，稱呼和操作紀錄一致） */
+export type Reassignment = {
+  /** 操作紀錄的 id，也是先後順序 */
+  id: number;
+  at: Date;
+  /** 改派人目前的名字；系統管理員顯示「系統管理員」 */
+  actorName: string;
+  days: DateRange;
+  fromLabel: string;
+  toLabel: string;
+};
+
+/**
+ * 一筆預約的改派經過，都由新到舊（GLOSSARY.md「改派」）：
+ * - moved：換車，這筆預約現在的日子換過的車，包括拆段之前的；筆數就是改派次數。
+ * - movedOut：改派出去，這筆預約的某幾天搬到新預約；不算進改派次數。
+ */
+export type ReassignmentHistory = { moved: Reassignment[]; movedOut: Reassignment[] };
+
+/** 預約管理頁的一筆：預約、自走車、預約當時的廠區、預約人目前的名字，建立和取消的人，最近一次的 LINE 通知，以及改派經過 */
 export type ReservationListItem = {
   reservation: Reservation;
   lift: Lift;
@@ -327,6 +346,7 @@ export type ReservationListItem = {
   cancelledByName: string | null;
   /** 最近一次的 LINE 通知；沒有紀錄時是 null */
   lastNotification: ReservationNotification | null;
+  reassignments: ReassignmentHistory;
 };
 
 /** 預約備註的長度上限（以字元計） */
@@ -613,6 +633,7 @@ export type AuditEntry = {
  * - liftId：和這台自走車有關的紀錄：對這台車的操作，以及這台車的預約和報修。
  * - siteId：和這個廠區有關的紀錄：對這個廠區的操作，以及這個廠區（預約或報修當時的廠區）的自走車、預約和報修；
  *   換廠區的紀錄同時屬於原本和新的廠區。使用者相關的動作不屬於任何廠區。
+ * - reservationIds：操作對象是這些預約的紀錄；空陣列時沒有符合的紀錄。
  * - limit：最多回傳幾筆（從最新的開始）。
  */
 export type AuditFilter = {
@@ -624,6 +645,7 @@ export type AuditFilter = {
   action?: AuditAction;
   actorRole?: ActorRole;
   channel?: Channel;
+  reservationIds?: readonly number[];
   limit?: number;
 };
 

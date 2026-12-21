@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { UniqueViolationError, type Store } from "./store";
+import type { AuditEntry } from "./types";
 
 /**
  * 儲存介面的共用測試。記憶體版與 MariaDB 版都要跑這一組，確認行為一致。
@@ -638,6 +639,24 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
           ["2026-12-16", lift3, south],
         ]);
         expect(dates(await store.reservations.days(r.id))).toEqual(["2026-12-14", "2026-12-17", "2026-12-18"]);
+      });
+
+      it("拆段來源：列出這些預約和一路往上的來源，每筆只列一次、依 id 排序；找不到的不列，空的清單沒有結果", async () => {
+        const meta = { createdAt: at, createdBy: { type: "admin" as const, adminId: 2 } };
+        const root = await store.reservations.insert(base(lift1, user1, "2026-12-14", "2026-12-18"));
+        const child = await store.reservations.split(root.id, { from: "2026-12-16", to: "2026-12-18" }, onLift(lift1, site), meta);
+        const grandchild = await store.reservations.split(child!.id, { from: "2026-12-18", to: "2026-12-18" }, onLift(lift1, site), meta);
+        const sibling = await store.reservations.split(root.id, { from: "2026-12-15", to: "2026-12-15" }, onLift(lift1, site), meta);
+        await store.reservations.insert(base(lift2, user2, "2026-12-14"));
+
+        expect(await store.reservations.splitSources([sibling!.id, grandchild!.id, root.id + 1000])).toEqual([
+          { id: root.id, splitFromId: null },
+          { id: child!.id, splitFromId: root.id },
+          { id: grandchild!.id, splitFromId: child!.id },
+          { id: sibling!.id, splitFromId: root.id },
+        ]);
+        expect(await store.reservations.splitSources([root.id])).toEqual([{ id: root.id, splitFromId: null }]);
+        expect(await store.reservations.splitSources([])).toEqual([]);
       });
 
       it("拆段時找不到這筆或範圍裡沒有日子時回傳 null", async () => {
@@ -1303,6 +1322,28 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
           expect(await listed({ siteId: 1, channel: "platform", since: at("2026-12-12T00:00:00.000Z") })).toEqual(["moved", "cancelled"]);
           expect(await listed({ userId: 3, action: "reservation.created" })).toEqual(["reserved"]);
           expect(await listed({ liftId: 7, actorRole: "super_manager" })).toEqual([]);
+        });
+
+        it("依預約：只列出操作對象是這些預約的紀錄；空的清單沒有紀錄", async () => {
+          const append = (target: AuditEntry["target"]) =>
+            store.auditLog.append({
+              occurredAt: at("2026-12-16T01:00:00.000Z"),
+              actor: { type: "admin", adminId: 1 },
+              actorRole: "system_admin",
+              channel: "platform",
+              action: target.type === "reservation" ? "reservation.reassigned" : "lift.updated",
+              target,
+              summary: {},
+            });
+          const first = await append({ type: "reservation", id: 9001 });
+          await append({ type: "reservation", id: 9002 });
+          await append({ type: "lift", id: 9001 });
+          const third = await append({ type: "reservation", id: 9003 });
+          const idsOf = async (reservationIds: number[]) => (await store.auditLog.list({ reservationIds })).map((e) => e.id);
+
+          expect(await idsOf([9001, 9003])).toEqual([third.id, first.id]);
+          expect(await idsOf([9999])).toEqual([]);
+          expect(await idsOf([])).toEqual([]);
         });
 
         it("limit 只取最新的幾筆", async () => {

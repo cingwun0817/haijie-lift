@@ -212,6 +212,11 @@ export interface Store {
     reassign(id: number, to: ReservationLift): Promise<Reservation | null>;
     /** 依條件（見 ReservationFilter）列出預約，包含已取消的；依建立時間由新到舊、再依 id 由大到小排序 */
     list(filter?: ReservationFilter): Promise<Reservation[]>;
+    /**
+     * 這些預約和它們一路往上的拆段來源（splitFromId），每筆只列一次，依 id 排序；找不到的不在結果裡。
+     * 不管有幾筆、拆過幾層，都是一次查詢
+     */
+    splitSources(ids: readonly number[]): Promise<Pick<Reservation, "id" | "splitFromId">[]>;
     /** from 到 to（含）之間的有效預約日，依日期、再依自走車 id 排序 */
     listActiveDays(range: DateRange): Promise<ReservationDay[]>;
     /** 某位使用者在 from（含）以後還有有效日子的預約，依開始日、再依 id 排序 */
