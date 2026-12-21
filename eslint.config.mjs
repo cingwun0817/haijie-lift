@@ -11,6 +11,11 @@ export default defineConfig([
     rules: {
       // 用解構剩餘參數去掉欄位（const { replyToken: _, ...rest } = ...）是刻意的寫法
       "@typescript-eslint/no-unused-vars": ["warn", { ignoreRestSiblings: true }],
+      // antd 的日期選擇器在手機上會超出畫面、觸發 iPhone 自動放大（#166）
+      "no-restricted-imports": [
+        "error",
+        { paths: [{ name: "antd", importNames: ["DatePicker"], message: "改用 @/app/date-pickers 的 SingleDatePicker 或 DateRangePicker" }] },
+      ],
     },
   },
   globalIgnores([".next/**", "out/**", "build/**", "next-env.d.ts"]),

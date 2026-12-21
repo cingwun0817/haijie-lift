@@ -1,12 +1,13 @@
 "use client";
 
 import { EnvironmentOutlined, FileTextOutlined, PlusOutlined } from "@ant-design/icons";
-import { Alert, Button, Card, DatePicker, Empty, Flex, Modal, Select, Table, Tag, Typography, type TableColumnsType } from "antd";
+import { Alert, Button, Card, Empty, Flex, Modal, Select, Table, Tag, Typography, type TableColumnsType } from "antd";
 import dayjs from "dayjs";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
 import type { DateRange } from "@/reservation/types";
+import { DateRangePicker } from "../../date-pickers";
 import { ManageReservation, ReserveForm, type ManagedReservation, type SiteOption, type UserOption } from "./reservation-dialogs";
 import { CardList, ListCard, ResponsiveList } from "../card-list/card-list";
 import cardStyles from "../card-list/card-list.module.css";
@@ -299,7 +300,7 @@ export function ReservationsTable({
       <div className={styles.filters}>
         {/* 手機上第一行日期範圍和清除篩選，第二行三個下拉；桌機排成一行 */}
         <div className={styles.filterRow}>
-          <DatePicker.RangePicker
+          <DateRangePicker
             aria-label="篩選日期範圍"
             allowEmpty={[true, true]}
             value={[filter.from ? dayjs(filter.from) : null, filter.to ? dayjs(filter.to) : null]}

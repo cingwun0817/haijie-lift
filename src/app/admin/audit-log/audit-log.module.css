@@ -45,17 +45,20 @@
 
   .primary {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
   }
 
+  /* 242px 是放得下兩個 16px 日期的寬度；「篩選（2）」這種比較長的按鈕在 360px 寬時換到下一行，不擠到日期（#166） */
   .primary > .range {
-    flex: 1;
+    flex: 1 1 242px;
     min-width: 0;
   }
 
   .primary > .toggle {
     display: inline-flex;
     flex: none;
+    padding-inline: 8px;
   }
 
   .more {

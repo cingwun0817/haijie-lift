@@ -1,11 +1,12 @@
 "use client";
 
 import { SwapOutlined } from "@ant-design/icons";
-import { Alert, App, Button, DatePicker, Descriptions, Divider, Flex, Form, Input, Popconfirm, Select, Typography } from "antd";
+import { Alert, App, Button, Descriptions, Divider, Flex, Form, Input, Popconfirm, Select, Typography } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useState, useTransition } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
 import { liftLabel, RESERVATION_NOTE_MAX_LENGTH, type DateRange } from "@/reservation/types";
+import { DateRangePicker } from "../../date-pickers";
 import { FieldHint, formItemHint } from "../field-hint";
 import { MANAGE_DAYS_HINT, REASSIGN_LIFT_HINT, RESERVE_DATES_HINT } from "../field-hints";
 import {
@@ -154,7 +155,7 @@ export function ReserveForm({
         tooltip={formItemHint("開始日 – 結束日", RESERVE_DATES_HINT)}
         rules={[{ required: true, message: "請選擇開始日和結束日" }]}
       >
-        <DatePicker.RangePicker
+        <DateRangePicker
           aria-label="開始日和結束日"
           format="YYYY/MM/DD dd"
           allowClear={false}
@@ -366,7 +367,7 @@ export function ManageReservation({
           <FieldHint label="要處理的日子" text={MANAGE_DAYS_HINT} />
         </Flex>
         <Flex gap={8} align="center" wrap style={{ marginTop: 8 }}>
-          <DatePicker.RangePicker
+          <DateRangePicker
             aria-label="要處理的日子"
             format="YYYY/MM/DD dd"
             allowClear={false}

@@ -1,7 +1,7 @@
 "use client";
 
 import { CalendarOutlined, CheckCircleOutlined, EnvironmentOutlined, LogoutOutlined, ThunderboltOutlined, ToolOutlined, UnorderedListOutlined } from "@ant-design/icons";
-import { Button, Card, DatePicker, Empty, Flex, Select, Tag, Typography } from "antd";
+import { Button, Card, Empty, Flex, Select, Tag, Typography } from "antd";
 import dayjs from "dayjs";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTransition, type ReactNode } from "react";
@@ -9,6 +9,7 @@ import { formatDateLabel, formatRangeLabel, formatTaipeiDateTime } from "@/lib/t
 import type { UserLiftDay, UserPlatformView } from "@/platform/user-view";
 import { LIFT_PENDING_CHECK_LABEL, liftLabel } from "@/reservation/types";
 import { BrandMark } from "./brand-mark";
+import { SingleDatePicker } from "./date-pickers";
 import { logoutAction } from "./session-actions";
 import { SiteFooter } from "./site-footer";
 
@@ -85,7 +86,7 @@ function DayStatus({ view }: { view: UserPlatformView }) {
     >
       <Flex vertical gap={14}>
         <Flex align="center" gap={8} wrap>
-          <DatePicker
+          <SingleDatePicker
             aria-label="選擇日期"
             allowClear={false}
             value={dayjs(view.date)}
