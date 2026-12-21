@@ -292,3 +292,21 @@ export function cancelledDaysItems(
     liftLabel: liftLabel(siteNames.get(r.siteId) ?? "", r.liftCode),
   }));
 }
+
+/** 因自走車異動而取消的一筆預約，加上這次 LINE 通知的結果；沒有對應的通知時是 null（不顯示） */
+export type NotifiedReservationItem = CancelledReservationItem & { notification: "sent" | "failed" | null };
+
+/** 把每一則 LINE 通知的結果標在它涵蓋的每一筆預約：一位預約人的好幾筆預約合成一則通知，結果相同 */
+export function withNotificationResults(
+  items: readonly CancelledReservationItem[],
+  results: readonly { result: "sent" | "failed"; reservationIds: readonly number[] }[],
+): NotifiedReservationItem[] {
+  const byReservation = new Map(results.flatMap((r) => r.reservationIds.map((id) => [id, r.result] as const)));
+  return items.map((item) => ({ ...item, notification: byReservation.get(item.id) ?? null }));
+}
+
+/** 完成畫面上方的提示：發送失敗、要另外聯絡的人，名字不重複；沒有人失敗時是 null */
+export function failedNotificationText(items: readonly NotifiedReservationItem[]): string | null {
+  const names = new Set(items.filter((i) => i.notification === "failed").map((i) => i.userName));
+  return names.size === 0 ? null : `LINE 通知發送失敗：${[...names].join("、")}，請另外聯絡`;
+}

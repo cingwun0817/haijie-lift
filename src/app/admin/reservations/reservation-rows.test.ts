@@ -1,7 +1,7 @@
-// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、補登時日期選擇器不能點的日子（#140）、連帶取消的日子（#74）、手機卡片（#141）、取消／改派預設的日子和過去的日子（#151）、LINE 通知的說明和結果（#170、#171）。
+// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、補登時日期選擇器不能點的日子（#140）、連帶取消的日子（#74）、手機卡片（#141）、取消／改派預設的日子和過去的日子（#151）、LINE 通知的說明和結果（#170、#171）、自走車異動的發送結果（#172）。
 import { describe, expect, it } from "vitest";
 import type { Lift, Reservation, ReservationListItem, Site } from "@/reservation/types";
-import { activeRangeNote, cancelledDaysItems, cardOrder, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, defaultManageDays, lineNotificationLabel, manageTarget, notificationNotice, notificationOutcome, notificationResultView, pastDays, reservationRow, reserveErrorView, revealFilter, segmentsOf, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
+import { activeRangeNote, cancelledDaysItems, cardOrder, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, defaultManageDays, failedNotificationText, lineNotificationLabel, manageTarget, notificationNotice, notificationOutcome, notificationResultView, pastDays, reservationRow, reserveErrorView, revealFilter, segmentsOf, type ReservationFilterValues, type ReservationRow, withNotificationResults } from "./reservation-rows";
 
 const north: Site = { id: 1, name: "北廠", status: "active" };
 const south: Site = { id: 2, name: "南廠", status: "active" };
@@ -497,5 +497,35 @@ describe("管理對話框的 LINE 通知（#171）", () => {
     expect(notificationResultView("sent", "王小明")).toEqual({ type: "success", text: "已發送 LINE 通知給王小明" });
     expect(notificationResultView("failed", "王小明")).toEqual({ type: "error", text: "LINE 通知發送失敗，請另外聯絡王小明" });
     expect(notificationResultView("skipped_self", "陳經理")).toEqual({ type: "info", text: "這是你自己的預約，不發送 LINE 通知" });
+  });
+});
+
+describe("自走車異動的 LINE 通知結果（#172）", () => {
+  const cancelled = (id: number, userName: string) => ({ id, date: "2026-12-24", endDate: "2026-12-24", userName, liftLabel: "北廠 3" });
+
+  it("一則通知的結果標在它涵蓋的每一筆預約；沒有對應通知的不猜測結果", () => {
+    const items = withNotificationResults(
+      [cancelled(1, "王小明"), cancelled(2, "李大華"), cancelled(3, "王小明"), cancelled(4, "陳經理")],
+      [
+        { result: "failed", reservationIds: [1, 3] },
+        { result: "sent", reservationIds: [2] },
+      ],
+    );
+
+    expect(items.map((i) => [i.id, i.userName, i.notification])).toEqual([
+      [1, "王小明", "failed"],
+      [2, "李大華", "sent"],
+      [3, "王小明", "failed"],
+      [4, "陳經理", null],
+    ]);
+  });
+
+  it("發送失敗的提示列出名字，同一個人只列一次；沒有人失敗時是 null", () => {
+    const failed = (id: number, userName: string) => ({ ...cancelled(id, userName), notification: "failed" as const });
+    const sent = { ...cancelled(9, "陳經理"), notification: "sent" as const };
+
+    expect(failedNotificationText([failed(1, "王小明"), sent, failed(2, "李大華"), failed(3, "王小明")])).toBe("LINE 通知發送失敗：王小明、李大華，請另外聯絡");
+    expect(failedNotificationText([sent])).toBeNull();
+    expect(failedNotificationText([])).toBeNull();
   });
 });

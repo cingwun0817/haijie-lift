@@ -439,27 +439,30 @@ export type LiftMoveOutcome =
 
 /**
  * 自走車被設成維修中、已除役或換廠區時要推播的通知：每位受影響的使用者一則，
- * 列出他在這台車上被取消的所有日期。依每位使用者最早的日期排序。
+ * 列出他在這台車上被取消的所有日期。依每位使用者最早的日期排序。發送紀錄記在他每一筆有日子被取消的預約。
+ * 管理者自己也訂了這台車時照樣推播：他未必記得自己有訂。
  * lift、site 是取消前的車和它所在的廠區（換廠區時是原本的廠區和舊車號）。
  */
 export function liftStatusNotifications(
   lift: Lift,
   site: Site | null,
   cause: LiftCancelCause,
-  cancelled: Pick<ReservationDay, "date" | "userId">[],
+  cancelled: Pick<ReservationDay, "reservationId" | "date" | "userId">[],
 ): Notification[] {
-  const datesByUser = new Map<number, string[]>();
+  const byUser = new Map<number, { dates: string[]; reservationIds: number[] }>();
   for (const r of [...cancelled].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))) {
-    const dates = datesByUser.get(r.userId) ?? [];
-    dates.push(r.date);
-    datesByUser.set(r.userId, dates);
+    const user = byUser.get(r.userId) ?? { dates: [], reservationIds: [] };
+    user.dates.push(r.date);
+    user.reservationIds.push(r.reservationId);
+    byUser.set(r.userId, user);
   }
-  return [...datesByUser].map(([userId, dates]) => ({
+  return [...byUser].map(([userId, { dates, reservationIds }]) => ({
     userId,
     kind: "reservation.cancelled_by_lift",
     lift: { id: lift.id, code: lift.code, name: lift.name, siteName: site?.name ?? "" },
     cause,
     dates,
+    record: { event: "cancelled", reservationIds: ascendingIds(reservationIds) },
   }));
 }
 

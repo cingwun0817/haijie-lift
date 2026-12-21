@@ -1,4 +1,4 @@
-// 取消、改派的 LINE 通知發送紀錄（#170）：執行指令、送出通知之後，從預約列表的查詢看每筆預約最近一次的紀錄。
+// 取消、改派（#170）和自走車異動（#172）的 LINE 通知發送紀錄：執行指令、送出通知之後，從預約列表的查詢看每筆預約最近一次的紀錄。
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryStore } from "@/reservation/memory-store";
 import { createReservationRules, type ReservationRules } from "@/reservation/rules";
@@ -311,5 +311,103 @@ describe("取消、改派的 LINE 通知紀錄", () => {
 
       expect(await onBoard()).toEqual([[r.id, null]]);
     });
+  });
+});
+
+describe("自走車異動的 LINE 通知紀錄（#172）", () => {
+  type Change = "maintenance" | "retired" | "moved";
+
+  /** 設成維修中、除役或換到別的廠區，並送出通知 */
+  async function change(ctx: CommandContext, on: Lift, to: Change) {
+    if (to === "moved") {
+      const south = await store.sites.insert({ name: "南廠", status: "active" });
+      const result = await rules.commands.moveLift(ctx, on.id, { siteId: south.id, confirmed: true });
+      valueOf(result);
+      return line.deliverNotifications(result.ok ? result.notifications : []);
+    }
+    const result = await rules.commands.setLiftStatus(ctx, on.id, to);
+    valueOf(result);
+    return line.deliverNotifications(result.ok ? result.notifications : []);
+  }
+
+  /** 只有這位使用者發送失敗 */
+  function failPushTo(user: User) {
+    const push = client.push.bind(client);
+    client.push = async (to, messages) => {
+      if (to === user.lineUserId) throw new Error("LINE API 500");
+      await push(to, messages);
+    };
+  }
+
+  it.each(["maintenance", "retired", "moved"] as const)("自走車異動（%s）：同一位預約人的每一筆預約都留下「取消、已發送」，但只送出一則訊息", async (to) => {
+    const a01 = await lift("A-01");
+    const ming = await person("王小明");
+    // 第一筆是進行中的預約，只有今天起的日子被取消
+    const ongoing = await reserve(ming, a01, "2026-12-20", "2026-12-22");
+    const later = await reserve(ming, a01, "2026-12-24", "2026-12-25");
+    const otherLift = await reserve(ming, await lift("B-02"), "2026-12-24");
+
+    const report = await change(admin, a01, to);
+
+    expect(pushes()).toHaveLength(1);
+    expect(report.results).toEqual([{ userId: ming.id, kind: "reservation.cancelled_by_lift", result: "sent", reservationIds: [ongoing.id, later.id] }]);
+    expect(await listed(ongoing.id)).toEqual(["cancelled", "sent", deliveredAt]);
+    expect(await listed(later.id)).toEqual(["cancelled", "sent", deliveredAt]);
+    expect(await listed(otherLift.id)).toBeNull();
+  });
+
+  it("自走車異動時有人發送失敗：每一筆的結果各自正確，自走車的變更和取消仍然成立", async () => {
+    const a01 = await lift("A-01");
+    const ming = await person("王小明");
+    const r = await reserve(ming, a01, "2026-12-24");
+    const s = await reserve(await person("李大華"), a01, "2026-12-25");
+    const t = await reserve(ming, a01, "2026-12-26");
+    failPushTo(ming);
+
+    const report = await change(admin, a01, "maintenance");
+
+    expect(report).toMatchObject({ delivered: 1, failed: 1 });
+    expect(await listed(r.id)).toEqual(["cancelled", "failed", deliveredAt]);
+    expect(await listed(s.id)).toEqual(["cancelled", "sent", deliveredAt]);
+    expect(await listed(t.id)).toEqual(["cancelled", "failed", deliveredAt]);
+    expect((await store.lifts.findById(a01.id))?.status).toBe("maintenance");
+    expect((await rules.queries.reservationList()).rows.map((row) => row.reservation.status)).toEqual(["cancelled", "cancelled", "cancelled"]);
+  });
+
+  it.each([
+    ["sent", false],
+    ["failed", true],
+  ] as const)("管理者自己也訂了異動的那台車時照樣發送，紀錄是 %s，不是「未發送（本人操作）」", async (expected, broken) => {
+    const boss = await person("陳經理", "manager");
+    const a01 = await lift("A-01");
+    const r = await reserve(boss, a01);
+    if (broken) failPush();
+
+    await change(as(boss), a01, "maintenance");
+
+    expect(pushes()).toHaveLength(broken ? 0 : 1);
+    expect(await listed(r.id)).toEqual(["cancelled", expected, deliveredAt]);
+  });
+
+  it("自走車異動後存紀錄失敗：變更仍然成立，仍回報每一則真正的發送結果，列表留白", async () => {
+    const a01 = await lift("A-01");
+    const ming = await person("王小明");
+    const r = await reserve(ming, a01, "2026-12-24");
+    const s = await reserve(await person("李大華"), a01, "2026-12-25");
+    failPushTo(ming);
+    const broken = new Error("資料庫斷線");
+    store.reservationNotifications.insert = async () => {
+      throw broken;
+    };
+
+    const report = await change(admin, a01, "retired");
+
+    expect((await store.lifts.findById(a01.id))?.status).toBe("retired");
+    expect(report.results.map((x) => [x.reservationIds, x.result])).toEqual([
+      [[r.id], "failed"],
+      [[s.id], "sent"],
+    ]);
+    expect(errors.mock.calls.flat()).toContain(broken);
+    expect(await listed(r.id)).toBeNull();
   });
 });

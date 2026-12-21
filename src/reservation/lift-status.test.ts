@@ -95,15 +95,15 @@ describe("設成維修中", () => {
   });
 
   it("每位受影響的使用者各一則推播，列出他被取消的日期", async () => {
-    const { a01, ming, hua } = await setup();
+    const { a01, ming, hua, today, later, huaDay } = await setup();
 
     const result = await rules.commands.setLiftStatus(admin, a01.id, "maintenance");
     if (!result.ok) throw new Error("failed");
 
     const liftRef = { id: a01.id, code: "A-01", name: "一號車", siteName: "北廠" };
     expect(result.notifications).toEqual([
-      { userId: ming.id, kind: "reservation.cancelled_by_lift", lift: liftRef, cause: "maintenance", dates: ["2026-12-15", "2026-12-20"] },
-      { userId: hua.id, kind: "reservation.cancelled_by_lift", lift: liftRef, cause: "maintenance", dates: ["2026-12-16"] },
+      { userId: ming.id, kind: "reservation.cancelled_by_lift", lift: liftRef, cause: "maintenance", dates: ["2026-12-15", "2026-12-20"], record: { event: "cancelled", reservationIds: [today.id, later.id] } },
+      { userId: hua.id, kind: "reservation.cancelled_by_lift", lift: liftRef, cause: "maintenance", dates: ["2026-12-16"], record: { event: "cancelled", reservationIds: [huaDay.id] } },
     ]);
   });
 
@@ -329,16 +329,17 @@ describe("推播清單（liftStatusNotifications）", () => {
   const a01: Lift = { id: 7, siteId: 3, serialNumber: "SN-7", code: "A-01", name: "一號車", note: "x", status: "maintenance" };
   const north: Site = { id: 3, name: "北廠", status: "active" };
 
-  it("同一位使用者的多筆合成一則，日期依先後排序；使用者依最早的日期排序", () => {
+  it("同一位使用者的多筆合成一則，日期依先後排序，記在每一筆預約（跨好幾天的只記一次）；使用者依最早的日期排序", () => {
     const notifications = liftStatusNotifications(a01, north, "maintenance", [
-      { userId: 2, date: "2026-12-20" },
-      { userId: 1, date: "2026-12-18" },
-      { userId: 2, date: "2026-12-16" },
+      { reservationId: 12, userId: 2, date: "2026-12-20" },
+      { reservationId: 11, userId: 1, date: "2026-12-18" },
+      { reservationId: 11, userId: 1, date: "2026-12-19" },
+      { reservationId: 10, userId: 2, date: "2026-12-16" },
     ]);
 
     expect(notifications).toEqual([
-      { userId: 2, kind: "reservation.cancelled_by_lift", lift: { id: 7, code: "A-01", name: "一號車", siteName: "北廠" }, cause: "maintenance", dates: ["2026-12-16", "2026-12-20"] },
-      { userId: 1, kind: "reservation.cancelled_by_lift", lift: { id: 7, code: "A-01", name: "一號車", siteName: "北廠" }, cause: "maintenance", dates: ["2026-12-18"] },
+      { userId: 2, kind: "reservation.cancelled_by_lift", lift: { id: 7, code: "A-01", name: "一號車", siteName: "北廠" }, cause: "maintenance", dates: ["2026-12-16", "2026-12-20"], record: { event: "cancelled", reservationIds: [10, 12] } },
+      { userId: 1, kind: "reservation.cancelled_by_lift", lift: { id: 7, code: "A-01", name: "一號車", siteName: "北廠" }, cause: "maintenance", dates: ["2026-12-18", "2026-12-19"], record: { event: "cancelled", reservationIds: [11] } },
     ]);
   });
 
@@ -384,8 +385,8 @@ describe("一段日期的預約遇到維修中、除役", () => {
     expect((await store.reservations.findById(upcoming.value.id))?.status).toBe("cancelled");
     const liftRef = { id: a01.id, code: "A-01", name: "一號車", siteName: "北廠" };
     expect(result.notifications).toEqual([
-      { userId: ming.id, kind: "reservation.cancelled_by_lift", lift: liftRef, cause: status, dates: ["2026-12-15", "2026-12-16", "2026-12-17"] },
-      { userId: hua.id, kind: "reservation.cancelled_by_lift", lift: liftRef, cause: status, dates: ["2026-12-18", "2026-12-19"] },
+      { userId: ming.id, kind: "reservation.cancelled_by_lift", lift: liftRef, cause: status, dates: ["2026-12-15", "2026-12-16", "2026-12-17"], record: { event: "cancelled", reservationIds: [ongoing.value.id] } },
+      { userId: hua.id, kind: "reservation.cancelled_by_lift", lift: liftRef, cause: status, dates: ["2026-12-18", "2026-12-19"], record: { event: "cancelled", reservationIds: [upcoming.value.id] } },
     ]);
     // 每筆受影響的預約各寫一筆取消紀錄，寫明被取消的日子
     const cancelled = await rules.queries.listAuditLog({ action: "reservation.cancelled" });
