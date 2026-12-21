@@ -1,12 +1,13 @@
-// 一筆預約的改派經過：從操作紀錄和拆段來源推算（GLOSSARY.md「改派」）。純函式，不讀資料庫，也不改操作紀錄。
+// 一筆預約的來源和改派經過：從操作紀錄和拆段來源推算（GLOSSARY.md「改派」）。純函式，不讀資料庫，也不改操作紀錄。
 
-import type { AuditEntry, Reservation } from "./types";
+import type { AuditEntry, Reservation, ReservationOrigin } from "./types";
 
 /** 拆段來源：這筆預約從哪一筆拆出來；不是拆出來的是 null */
 export type SplitSource = Pick<Reservation, "id" | "splitFromId">;
 
-/** 依操作紀錄的順序由舊到新 */
+/** 改派經過依操作紀錄的順序由舊到新 */
 export type ReassignmentEntries = {
+  origin: ReservationOrigin;
   /** 換車：這筆預約現在的日子換過車，包括拆段之前的 */
   moved: AuditEntry[];
   /** 改派出去：這筆預約的某幾天搬到新預約 */
@@ -14,7 +15,14 @@ export type ReassignmentEntries = {
 };
 
 /**
- * 回傳查一筆預約改派經過的函式。sources 要包含這筆預約和一路往上的來源，entries 是對這些預約的操作紀錄。
+ * 只看拆段來源判斷的來源：查不到是哪一次操作拆出來的時候，分不出改派和拆出，一律當作拆出，不會誤認成建立
+ */
+export function originWithoutEntry(source: Pick<Reservation, "splitFromId">): ReservationOrigin {
+  return source.splitFromId === null ? "created" : "split";
+}
+
+/**
+ * 回傳查一筆預約來源和改派經過的函式。sources 要包含這筆預約和一路往上的來源，entries 是對這些預約的操作紀錄。
  * - 整段改派（沒有產生新預約）是那筆預約的一次換車；只改派其中幾天是新預約的一次換車，也是原預約的一次改派出去。
  * - 拆出來的預約帶著原預約在拆段之前的換車，一路往上追；原預約的改派出去、拆段之後才發生的改派都不帶。
  * - 單純拆出來的後半段（改派或取消中間幾天），不把造成拆段的那次操作算成自己的換車。
@@ -61,6 +69,10 @@ export function reassignmentHistory(
       before = created.id;
       id = parent;
     }
-    return { moved: moved.sort((a, b) => a.id - b.id), movedOut: movedOut.get(reservationId) ?? [] };
+    const origin =
+      createdBy.get(reservationId)?.summary.reassignedReservationId === reservationId
+        ? "reassigned"
+        : originWithoutEntry({ splitFromId: splitFrom.get(reservationId) ?? null });
+    return { origin, moved: moved.sort((a, b) => a.id - b.id), movedOut: movedOut.get(reservationId) ?? [] };
   };
 }

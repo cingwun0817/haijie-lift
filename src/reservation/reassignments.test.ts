@@ -1,4 +1,4 @@
-// 預約列表帶出的改派經過（#174）：執行預約、改派、取消的指令，再從預約列表的查詢看結果。
+// 預約列表帶出的改派經過（#174）和來源（建立、改派、拆出，#175）：執行預約、改派、取消的指令，再從預約列表的查詢看結果。
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testSerialNumber } from "@/reservation/test-serial";
 import { createMemoryStore } from "./memory-store";
@@ -50,11 +50,25 @@ async function reserve(range = days(26, 31)): Promise<Reservation> {
 const reassign = async (id: number, to: Lift, range?: DateRange, ctx = systemAdmin) => must(await rules.commands.reassignReservation(ctx, id, to.id, range));
 const cancel = async (id: number, range?: DateRange) => must(await rules.commands.adminCancelReservation(systemAdmin, id, range));
 
-async function historyOf(id: number, query: ReservationListQuery = {}) {
+async function rowOf(id: number, query: ReservationListQuery = {}) {
   const { rows } = await rules.queries.reservationList(query);
   const row = rows.find((r) => r.reservation.id === id);
   if (!row) throw new Error(`列表裡沒有預約 ${id}`);
-  return row.reassignments;
+  return row;
+}
+
+const historyOf = async (id: number, query?: ReservationListQuery) => (await rowOf(id, query)).reassignments;
+
+/** 來源和建立、改派或拆出的人 */
+async function originOf(id: number, query?: ReservationListQuery) {
+  const { origin, createdByName } = await rowOf(id, query);
+  return [origin, createdByName];
+}
+
+async function manager(name: string): Promise<CommandContext> {
+  const user = await person(name);
+  must(await rules.commands.changeUserRole(systemAdmin, user.id, "manager"));
+  return { actor: { type: "user", userId: user.id }, channel: "platform", now };
 }
 
 /** 由新到舊的「原車 → 新車 日期」 */
@@ -247,6 +261,72 @@ describe("稱呼和查詢", () => {
 
     expect(await brief(r.id)).toEqual(none);
     expect(logged).toHaveBeenCalledWith("[reservation] 讀取改派經過失敗", failure);
+    logged.mockRestore();
+  });
+});
+
+describe("來源", () => {
+  it("使用者自己預約的和管理者補登的都是建立", async () => {
+    const own = must(
+      await rules.commands.reserve({ actor: { type: "user", userId: ming.id }, now }, { liftId: a.id, startDate: "2026-12-20", endDate: "2026-12-21" }),
+    );
+    const byManager = await reserve();
+
+    expect(await originOf(own.id)).toEqual(["created", "王小明"]);
+    expect(await originOf(byManager.id)).toEqual(["created", "系統管理員"]);
+  });
+
+  it("只改派開頭、中間、結尾幾天：新車上的新預約是改派，名字是改派的管理者；原預約仍是建立", async () => {
+    const chen = await manager("陳經理");
+    const r = await reserve();
+    const ids: number[] = [];
+    // 改派中間那天之後，後半段已經拆出去，所以先改派頭尾
+    for (const range of [days(26), days(31), days(28)]) ids.push((await reassign(r.id, c, range, chen)).reassigned.id);
+
+    for (const id of ids) expect(await originOf(id)).toEqual(["reassigned", "陳經理"]);
+    expect(await originOf(r.id)).toEqual(["created", "系統管理員"]);
+  });
+
+  it("改派中間幾天而拆出來的後半段是拆出，名字是改派的管理者", async () => {
+    const r = await reserve();
+    const { split } = await reassign(r.id, c, days(28, 29), await manager("陳經理"));
+
+    expect(await originOf(split!.id)).toEqual(["split", "陳經理"]);
+  });
+
+  it("取消中間幾天而拆出來的後半段是拆出，名字是取消的管理者", async () => {
+    const r = await reserve();
+    const { split } = must(await rules.commands.adminCancelReservation(await manager("陳經理"), r.id, days(28, 29)));
+
+    expect(await originOf(split!.id)).toEqual(["split", "陳經理"]);
+  });
+
+  it("整段改派不改變來源：建立的、改派的、拆出的都維持原本的來源和名字", async () => {
+    const r = await reserve();
+    const { reassigned, split } = await reassign(r.id, c, days(28, 29), await manager("陳經理"));
+    const lin = await manager("林經理");
+    for (const id of [r.id, reassigned.id, split!.id]) await reassign(id, b, undefined, lin);
+
+    expect(await originOf(r.id)).toEqual(["created", "系統管理員"]);
+    expect(await originOf(reassigned.id)).toEqual(["reassigned", "陳經理"]);
+    expect(await originOf(split!.id)).toEqual(["split", "陳經理"]);
+  });
+
+  it("原預約被篩選條件排除時，來源仍然正確", async () => {
+    const { reassigned } = await reassign((await reserve()).id, c, days(28, 29));
+
+    expect(await originOf(reassigned.id, { liftId: c.id })).toEqual(["reassigned", "系統管理員"]);
+  });
+
+  it("讀不到操作紀錄時，拆段產生的預約一律當作拆出，不會誤寫成建立", async () => {
+    const r = await reserve();
+    const { reassigned, split } = await reassign(r.id, c, days(28, 29));
+    vi.spyOn(store.auditLog, "list").mockRejectedValue(new Error("讀不到"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect(await originOf(r.id)).toEqual(["created", "系統管理員"]);
+    expect(await originOf(reassigned.id)).toEqual(["split", "系統管理員"]);
+    expect(await originOf(split!.id)).toEqual(["split", "系統管理員"]);
     logged.mockRestore();
   });
 });

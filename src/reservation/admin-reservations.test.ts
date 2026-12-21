@@ -750,6 +750,7 @@ describe("預約管理頁", () => {
       lift: a01,
       site: north,
       userName: "王小明",
+      origin: "created",
       createdByName: "系統管理員",
       cancelledByName: null,
       lastNotification: null,

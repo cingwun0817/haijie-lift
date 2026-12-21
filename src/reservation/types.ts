@@ -334,13 +334,22 @@ export type Reassignment = {
  */
 export type ReassignmentHistory = { moved: Reassignment[]; movedOut: Reassignment[] };
 
-/** 預約管理頁的一筆：預約、自走車、預約當時的廠區、預約人目前的名字，建立和取消的人，最近一次的 LINE 通知，以及改派經過 */
+/**
+ * 一筆預約的來源；之後整段改派不會改變：
+ * - created：使用者自己預約，或管理者補登。
+ * - reassigned：只改派其中幾天時，新車上的新預約。
+ * - split：處理（改派或取消）中間幾天而拆出來的後半段。
+ */
+export type ReservationOrigin = "created" | "reassigned" | "split";
+
+/** 預約管理頁的一筆：預約、自走車、預約當時的廠區、預約人目前的名字，建立和取消的人，最近一次的 LINE 通知，以及來源和改派經過 */
 export type ReservationListItem = {
   reservation: Reservation;
   lift: Lift;
   site: Site;
   userName: string;
-  /** 建立預約的人目前的名字；系統管理員顯示「系統管理員」 */
+  origin: ReservationOrigin;
+  /** 建立預約的人目前的名字，拆段產生的預約是改派或拆出它的管理者；系統管理員顯示「系統管理員」 */
   createdByName: string;
   /** 取消預約的人目前的名字；有效預約是 null */
   cancelledByName: string | null;
