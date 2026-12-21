@@ -1,7 +1,7 @@
-// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、補登時日期選擇器不能點的日子（#140）、連帶取消的日子（#74）、手機卡片（#141）、取消／改派預設的日子和過去的日子（#151）、LINE 通知的說明和結果（#170、#171）、自走車異動的發送結果（#172）、狀態下方的小字（#175）。
+// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、補登時日期選擇器不能點的日子（#140）、連帶取消的日子（#74）、手機卡片（#141）、取消／改派預設的日子和過去的日子（#151）、LINE 通知的說明和結果（#170、#171）、自走車異動的發送結果（#172）、狀態下方的小字（#175）、網址參數和篩選條件的互轉（#186）。
 import { describe, expect, it } from "vitest";
 import type { Lift, Reassignment, Reservation, ReservationListItem, Site } from "@/reservation/types";
-import { activeRangeNote, cancelledDaysItems, cardOrder, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, defaultManageDays, failedNotificationText, lineNotificationLabel, manageTarget, notificationNotice, notificationOutcome, notificationResultView, pastDays, reassignmentLabel, reservationRow, reserveErrorView, revealFilter, segmentsOf, statusByline, type ReservationFilterValues, type ReservationRow, withNotificationResults } from "./reservation-rows";
+import { activeRangeNote, cancelledDaysItems, cardOrder, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, defaultManageDays, EMPTY_RESERVATION_FILTER, failedNotificationText, lineNotificationLabel, manageTarget, isReservationFiltered, notificationNotice, notificationOutcome, notificationResultView, pastDays, reassignmentLabel, reservationFilterFromParams, reservationFilterQuery, reservationRow, reserveErrorView, revealFilter, segmentsOf, statusByline, type ReservationFilterValues, type ReservationRow, withNotificationResults } from "./reservation-rows";
 
 const north: Site = { id: 1, name: "北廠", status: "active" };
 const south: Site = { id: 2, name: "南廠", status: "active" };
@@ -606,5 +606,49 @@ describe("自走車異動的 LINE 通知結果（#172）", () => {
     const failed = (id: number, userId: number) => ({ ...cancelled(id, "王小明", userId), notification: "failed" as const });
 
     expect(failedNotificationText([failed(1, 5), failed(2, 9), failed(3, 5)])).toBe("LINE 通知發送失敗：王小明（2 位），請另外聯絡");
+  });
+});
+
+describe("預約列表的篩選條件和網址參數（#186）", () => {
+  const NONE: ReservationFilterValues = { from: null, to: null, site: null, lift: null, user: null };
+  const known = { sites: [north, south], lifts: [lift3, lift5], users: [{ id: 7 }] };
+
+  it("網址沒有參數時，日期範圍和其他條件都是不限", () => {
+    expect(reservationFilterFromParams({}, known)).toEqual(NONE);
+  });
+
+  it("日期是空字串或格式不對時當作不限", () => {
+    expect(reservationFilterFromParams({ from: "", to: "" }, known)).toEqual(NONE);
+    expect(reservationFilterFromParams({ from: "2026-02-30", to: "明天" }, known)).toEqual(NONE);
+  });
+
+  it("只帶一端日期時，另一端是不限", () => {
+    expect(reservationFilterFromParams({ from: "2026-12-01" }, known)).toEqual({ ...NONE, from: "2026-12-01" });
+    expect(reservationFilterFromParams({ to: "2026-12-31" }, known)).toEqual({ ...NONE, to: "2026-12-31" });
+  });
+
+  it("認得的廠區、自走車、使用者會保留，不認得的當作全部", () => {
+    expect(reservationFilterFromParams({ site: "2", lift: "5", user: "7" }, known)).toEqual({ ...NONE, site: 2, lift: 5, user: 7 });
+    expect(reservationFilterFromParams({ site: "99", lift: "abc", user: "" }, known)).toEqual(NONE);
+  });
+
+  it("全部不限時網址沒有任何參數", () => {
+    expect(reservationFilterQuery(NONE)).toBe("");
+  });
+
+  it("網址只寫入有設定的條件，轉回來是相同的條件", () => {
+    expect(reservationFilterQuery({ ...NONE, from: "2026-12-01", lift: 5 })).toBe("from=2026-12-01&lift=5");
+    const all: ReservationFilterValues = { from: "2026-12-01", to: "2026-12-31", site: 2, lift: 5, user: 7 };
+    expect(reservationFilterFromParams(Object.fromEntries(new URLSearchParams(reservationFilterQuery(all))), known)).toEqual(all);
+  });
+
+  it("任何一個條件有設定就算有篩選，包含只設日期其中一端", () => {
+    const patches: Partial<ReservationFilterValues>[] = [{ from: "2026-12-01" }, { to: "2026-12-31" }, { site: 2 }, { lift: 5 }, { user: 7 }];
+    for (const patch of patches) expect(isReservationFiltered({ ...NONE, ...patch })).toBe(true);
+  });
+
+  it("全部不限時不算有篩選；清除篩選用的條件是全部不限", () => {
+    expect(isReservationFiltered(NONE)).toBe(false);
+    expect(EMPTY_RESERVATION_FILTER).toEqual(NONE);
   });
 });

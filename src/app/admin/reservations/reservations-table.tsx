@@ -6,7 +6,6 @@ import dayjs from "dayjs";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
-import type { DateRange } from "@/reservation/types";
 import { DateRangePicker } from "../../date-pickers";
 import { LineNotificationText, manageModalProps, ManageReservation, ReserveForm, type ManagedReservation, type SiteOption, type UserOption } from "./reservation-dialogs";
 import { CardList, ListCard, ResponsiveList } from "../card-list/card-list";
@@ -16,7 +15,10 @@ import {
   cardOrder,
   compareByCreatedAt,
   compareByDateRange,
+  EMPTY_RESERVATION_FILTER,
+  isReservationFiltered,
   manageTarget,
+  reservationFilterQuery,
   statusByline,
   type ReservationFilterValues,
   type ReservationRow,
@@ -136,19 +138,14 @@ type Option<T> = { value: T; label: string };
 
 /**
  * 篩選條件寫在網址上，重新整理或分享連結時保留。
- * 日期和預設範圍相同時從網址拿掉；不限日期時寫成空字串（沒有參數表示預設範圍）。
+ * 只寫入有設定的條件，沒有參數表示不限。
  */
-function useFilterNavigation(filter: ReservationFilterValues, defaultRange: DateRange) {
+function useFilterNavigation(filter: ReservationFilterValues) {
   const router = useRouter();
   const pathname = usePathname();
   const [pending, startTransition] = useTransition();
   const go = (patch: Partial<ReservationFilterValues>) => {
-    const next = { ...filter, ...patch };
-    const params = new URLSearchParams();
-    if (next.from !== defaultRange.from) params.set("from", next.from ?? "");
-    if (next.to !== defaultRange.to) params.set("to", next.to ?? "");
-    for (const key of ["site", "lift", "user"] as const) if (next[key] !== null) params.set(key, String(next[key]));
-    const query = params.toString();
+    const query = reservationFilterQuery({ ...filter, ...patch });
     startTransition(() => router.push(query ? `${pathname}?${query}` : pathname, { scroll: false }));
   };
   return { go, pending };
@@ -161,7 +158,6 @@ export function ReservationsTable({
   truncated,
   limit,
   filter,
-  defaultRange,
   today,
   viewerUserId,
   options,
@@ -173,8 +169,6 @@ export function ReservationsTable({
   truncated: boolean;
   limit: number;
   filter: ReservationFilterValues;
-  /** 預設的日期範圍：今天到 14 天後 */
-  defaultRange: DateRange;
   /** 台灣時間的今天，補登的預設日期 */
   today: string;
   /** 登入者的使用者 id；系統管理員是 null */
@@ -189,13 +183,8 @@ export function ReservationsTable({
   reserveSites: SiteOption[];
 }) {
   const router = useRouter();
-  const { go, pending } = useFilterNavigation(filter, defaultRange);
-  const filtered =
-    filter.from !== defaultRange.from ||
-    filter.to !== defaultRange.to ||
-    filter.site !== null ||
-    filter.lift !== null ||
-    filter.user !== null;
+  const { go, pending } = useFilterNavigation(filter);
+  const filtered = isReservationFiltered(filter);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   // 取消、改派處理中和完成畫面時鎖住，見 manageModalProps
@@ -230,7 +219,7 @@ export function ReservationsTable({
     setCardPage(1);
   }
   // 沒有預約時的提示；表格和卡片清單共用
-  const empty = <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={filtered ? "沒有符合條件的預約" : "這段期間還沒有預約"} />;
+  const empty = <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={filtered ? "沒有符合條件的預約" : "還沒有預約"} />;
   // 選了廠區時，自走車選單只列出那個廠區的車
   const liftOptions = filter.site === null ? options.lifts : options.lifts.filter((l) => l.siteId === filter.site);
 
@@ -360,7 +349,7 @@ export function ReservationsTable({
             className={styles.range}
           />
           {filtered && (
-            <Button className={styles.clear} onClick={() => go({ from: defaultRange.from, to: defaultRange.to, site: null, lift: null, user: null })}>
+            <Button className={styles.clear} onClick={() => go(EMPTY_RESERVATION_FILTER)}>
               清除篩選
             </Button>
           )}
