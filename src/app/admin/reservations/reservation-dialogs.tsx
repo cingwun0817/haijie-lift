@@ -1,11 +1,11 @@
 "use client";
 
 import { SwapOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Descriptions, Divider, Flex, Form, Input, Popconfirm, Select, Typography } from "antd";
+import { Alert, App, Button, Descriptions, Divider, Flex, Form, Input, Popconfirm, Select, Typography, type ModalProps } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useState, useTransition } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
-import { liftLabel, RESERVATION_NOTE_MAX_LENGTH, type DateRange } from "@/reservation/types";
+import { liftLabel, RESERVATION_NOTE_MAX_LENGTH, type DateRange, type ReservationNotificationResult } from "@/reservation/types";
 import { DateRangePicker } from "../../date-pickers";
 import { FieldHint, formItemHint } from "../field-hint";
 import { MANAGE_DAYS_HINT, REASSIGN_LIFT_HINT, RESERVE_DATES_HINT } from "../field-hints";
@@ -17,7 +17,18 @@ import {
   type AvailableLiftOption,
   type ReservationActionResult,
 } from "./actions";
-import { defaultManageDays, isReserveDateDisabled, pastDays, reserveErrorView, revealFilter, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
+import {
+  defaultManageDays,
+  isReserveDateDisabled,
+  notificationNotice,
+  notificationResultView,
+  pastDays,
+  reserveErrorView,
+  revealFilter,
+  type LineNotificationLabel,
+  type ReservationFilterValues,
+  type ReservationRow,
+} from "./reservation-rows";
 
 export type UserOption = { id: number; name: string };
 export type SiteOption = { id: number; name: string };
@@ -34,9 +45,22 @@ export type ManagedReservation = {
   liftId: number;
   /** 「廠區＋編號」 */
   liftLabel: string;
+  /** 預約人 */
+  userId: number;
   userName: string;
   note: string;
+  /** 最近一次的 LINE 通知；沒有紀錄時是 null */
+  lineNotification: LineNotificationLabel | null;
 };
+
+/** 最近一次的 LINE 通知，發送失敗用紅字；預約列表和管理對話框共用 */
+export function LineNotificationText({ notification, fontSize }: { notification: LineNotificationLabel; fontSize?: number }) {
+  return (
+    <Typography.Text type={notification.failed ? "danger" : "secondary"} style={{ fontSize }}>
+      {notification.text}
+    </Typography.Text>
+  );
+}
 
 /** 某段日期（endDate 沒有給時是一天）整段都可以預約的自走車；日期改變時重新讀取 */
 function useAvailableLifts(date: string | null, endDate?: string) {
@@ -54,15 +78,6 @@ function useAvailableLifts(date: string | null, endDate?: string) {
   }, [date, endDate, key]);
   const ready = key !== null && lifts?.key === key;
   return { lifts: ready ? lifts.lifts : [], loading: date !== null && !ready };
-}
-
-/** 成功後的提示：推播失敗時另外提醒管理者自己通知 */
-function useDoneMessage() {
-  const { message } = App.useApp();
-  return (result: Extract<ReservationActionResult, { ok: true }>, text: string) => {
-    message.success(text);
-    if (result.notifyFailed > 0) message.warning("推播通知失敗，請另外通知預約的使用者");
-  };
 }
 
 type ReserveValues = { dates: [Dayjs, Dayjs]; siteId?: number; liftId?: number; userId?: number; note?: string };
@@ -98,7 +113,6 @@ export function ReserveForm({
   onDone: () => void;
 }) {
   const { message } = App.useApp();
-  const done = useDoneMessage();
   const [form] = Form.useForm<ReserveValues>();
   const [pending, startTransition] = useTransition();
   // 補好的那段不在列表範圍內時才有值：改成列出那段和提示
@@ -130,7 +144,7 @@ export function ReserveForm({
         else form.setFields([{ name: view.field, errors }]);
         return;
       }
-      done(result, "已補登預約");
+      message.success("已補登預約");
       if (list && revealFilter(list.filter, result.segments)) setReserved(result.segments);
       else onDone();
     });
@@ -225,23 +239,29 @@ export type ListContext = { filter: ReservationFilterValues; onReveal: (filter: 
 
 /**
  * 處理之後這段預約拆成的各段。有段不在目前列表的篩選結果裡時提示，
- * 「顯示這段」把列表的篩選條件改成看得到全部的段（onReveal）
+ * 「顯示這段」把列表的篩選條件改成看得到全部的段（onReveal）。
+ * 取消、改派之後固定顯示這次 LINE 通知的結果，沒有剩下有效的日子時也一樣。
  */
-function Segments({
+export function Segments({
   heading,
   segments,
+  notification,
   list,
   onDone,
 }: {
   /** 列出各段前的說明；沒給時是「處理後這段預約是以下 N 段：」 */
   heading?: string;
   segments: ReservationRow[];
+  /** 這次 LINE 通知的結果和預約人的名字；沒有通知（補登）時不給 */
+  notification?: { result: ReservationNotificationResult; userName: string };
   list?: ListContext;
   onDone: () => void;
 }) {
   const reveal = list ? revealFilter(list.filter, segments) : null;
+  const notified = notification && notificationResultView(notification.result, notification.userName);
   return (
     <Flex vertical gap={16} style={{ marginTop: 20 }}>
+      {notified && <Alert type={notified.type} showIcon title={notified.text} />}
       <Typography.Text>
         {segments.length === 0 ? "這段預約已經沒有有效的日子。" : (heading ?? `處理後這段預約是以下 ${segments.length} 段：`)}
       </Typography.Text>
@@ -289,33 +309,48 @@ function Segments({
 }
 
 /**
+ * 管理對話框外層 Modal 的關閉方式：處理中和完成畫面（locked）時，右上角的叉叉、Esc 和點旁邊都不能關，
+ * 只能按「完成」（或「顯示這段」），才不會漏看 LINE 通知的結果
+ */
+export function manageModalProps(locked: boolean): Pick<ModalProps, "closable" | "keyboard" | "mask"> {
+  return locked ? { closable: false, keyboard: false, mask: { closable: false } } : {};
+}
+
+/**
  * 管理一筆有效預約：整段或挑其中連續的幾天，取消，或改派到那幾天都空著的另一台車（可以是別的廠區）；
- * 兩種都會推播給預約的使用者。取消的日子包含過去時，確認視窗會提醒。處理後列出這段預約拆成的各段，有段不在目前列表範圍內時提示並可一鍵顯示。
+ * 兩種都會發送 LINE 通知給預約人（自己的預約不發送），操作前寫明會不會發送，處理後固定顯示結果。
+ * 取消的日子包含過去時，確認視窗會提醒。處理後列出這段預約拆成的各段，有段不在目前列表範圍內時提示並可一鍵顯示。
  */
 export function ManageReservation({
   reservation,
   today,
+  viewerUserId,
   clickedDate,
   list,
+  onLockChange,
   onClose,
   onDone,
 }: {
   reservation: ManagedReservation;
   /** 台灣時間的今天 */
   today: string;
+  /** 登入者的使用者 id，判斷是不是自己的預約；系統管理員是 null */
+  viewerUserId: number | null;
   /** 從車況表開啟時點的那一天：預設只處理這一天（預約列表不給，預設整段） */
   clickedDate?: string;
   /** 從預約列表開啟時：處理後有段不在列表範圍內就提示（車況表不給） */
   list?: ListContext;
+  /** 開始處理時鎖住對話框（見 manageModalProps），失敗時解開；成立後一直鎖到按「完成」 */
+  onLockChange: (locked: boolean) => void;
   onClose: () => void;
   onDone: () => void;
 }) {
   const { message } = App.useApp();
-  const done = useDoneMessage();
   const [pending, startTransition] = useTransition();
   const [target, setTarget] = useState<number | undefined>(undefined);
   const [days, setDays] = useState<DateRange>(() => defaultManageDays(reservation, clickedDate));
-  const [segments, setSegments] = useState<ReservationRow[] | null>(null);
+  const [result, setResult] = useState<Extract<ReservationActionResult, { ok: true }> | null>(null);
+  const notice = notificationNotice(reservation, viewerUserId);
   const whole = days.from === reservation.activeFrom && days.to === reservation.activeTo;
   const { lifts, loading } = useAvailableLifts(days.from, days.to);
   const options = lifts
@@ -324,18 +359,24 @@ export function ManageReservation({
   const past = pastDays(days, today);
   const daysLabel = whole ? "整段" : formatRangeLabel(days);
 
-  const run = (action: () => Promise<ReservationActionResult>, text: string) =>
+  const run = (action: () => Promise<ReservationActionResult>, text: string) => {
+    onLockChange(true);
     startTransition(async () => {
       const result = await action();
       if (!result.ok) {
+        onLockChange(false);
         message.error(result.error.message);
         return;
       }
-      done(result, text);
-      setSegments(result.segments);
+      message.success(text);
+      setResult(result);
     });
+  };
 
-  if (segments) return <Segments segments={segments} list={list} onDone={onDone} />;
+  if (result) {
+    const notification = result.notification ? { result: result.notification, userName: reservation.userName } : undefined;
+    return <Segments segments={result.segments} notification={notification} list={list} onDone={onDone} />;
+  }
 
   return (
     <Flex vertical gap={16} style={{ marginTop: 20 }}>
@@ -358,6 +399,9 @@ export function ManageReservation({
               <Typography.Text type="secondary">—</Typography.Text>
             ),
           },
+          ...(reservation.lineNotification
+            ? [{ key: "lineNotification", label: "LINE 通知", children: <LineNotificationText notification={reservation.lineNotification} /> }]
+            : []),
         ]}
       />
       <Divider style={{ margin: 0 }} />
@@ -424,6 +468,9 @@ export function ManageReservation({
             改派{whole ? "" : "這幾天"}
           </Button>
         </Flex>
+        <Typography.Text type="secondary" style={{ display: "block", marginTop: 8 }}>
+          {notice}
+        </Typography.Text>
       </div>
       <Divider style={{ margin: 0 }} />
       <Flex justify="space-between" gap={8}>
@@ -431,7 +478,7 @@ export function ManageReservation({
           title={whole ? "取消整段預約？" : `取消 ${daysLabel}？`}
           description={
             <>
-              <div>會推播通知 {reservation.userName}</div>
+              <div>{notice}</div>
               {past && <div>包含已經過去的 {formatRangeLabel(past)}，取消後不再算使用紀錄</div>}
             </>
           }
@@ -446,7 +493,9 @@ export function ManageReservation({
             {whole ? "取消整段" : "取消這幾天"}
           </Button>
         </Popconfirm>
-        <Button onClick={onClose}>關閉</Button>
+        <Button onClick={onClose} disabled={pending}>
+          關閉
+        </Button>
       </Flex>
     </Flex>
   );

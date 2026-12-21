@@ -23,7 +23,7 @@ function dateParam(raw: string | undefined, fallback: string): string | null {
  * 可以補登一段日期（開始日不限制），也可以對有效的預約整段或其中幾天取消、改派。
  */
 export default async function ReservationsPage({ searchParams }: { searchParams: Promise<Params> }) {
-  await requireManager();
+  const viewer = await requireManager();
   const params = await searchParams;
   const now = new Date();
   const window = reservationWindow(now);
@@ -60,6 +60,7 @@ export default async function ReservationsPage({ searchParams }: { searchParams:
       filter={filter}
       defaultRange={window}
       today={today}
+      viewerUserId={viewer.operator.userId}
       options={{
         users: users.map((u) => ({ value: u.id, label: u.name })),
         lifts: lifts.map((l) => ({ value: l.id, label: liftOptionLabel(l, siteName.get(l.siteId) ?? ""), siteId: l.siteId })),
