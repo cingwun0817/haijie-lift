@@ -44,6 +44,7 @@ import cardStyles from "../card-list/card-list.module.css";
 import { LIST_PAGE_SIZE } from "../card-list/paging";
 import { formItemHint } from "../field-hint";
 import { LIFT_CODE_RETIRED_HINT, liftCodeHint, serialNumberHint } from "../field-hints";
+import { manageModalProps } from "../reservations/reservation-dialogs";
 import type { CancelledReservationItem, NotifiedReservationItem } from "../reservations/reservation-rows";
 import {
   LIFT_DISPLAY_STATUS_HELP,
@@ -51,6 +52,7 @@ import {
   filterLifts,
   liftActions,
   liftCodeText,
+  liftDialogLockedAfter,
   liftDisplayStatus,
   liftMenuEntries,
   liftStats,
@@ -116,12 +118,15 @@ function StatusConfirm({
   lift,
   to,
   upcoming,
+  onLockChange,
   onCancel,
   onDone,
 }: {
   lift: Lift;
   to: LiftStatus;
   upcoming: number;
+  /** 開始處理時鎖住對話框（見 manageModalProps），處理後照 liftDialogLockedAfter 決定要不要解開 */
+  onLockChange: (locked: boolean) => void;
   onCancel: () => void;
   onDone: (cancelled: NotifiedReservationItem[]) => void;
 }) {
@@ -129,15 +134,18 @@ function StatusConfirm({
   const [pending, startTransition] = useTransition();
   const change = STATUS_CHANGE[to];
 
-  const confirm = () =>
+  const confirm = () => {
+    onLockChange(true);
     startTransition(async () => {
       const result = await setLiftStatusAction(lift.id, to);
+      onLockChange(liftDialogLockedAfter(result));
       if (!result.ok) {
         message.error(result.error.message);
         return;
       }
       onDone(result.cancelled);
     });
+  };
 
   return (
     <Flex vertical gap={16} style={{ marginTop: 16 }}>
@@ -374,12 +382,15 @@ function MoveForm({
   lift,
   sites,
   label,
+  onLockChange,
   onCancel,
   onSaved,
 }: {
   lift: Lift;
   sites: Site[];
   label: string;
+  /** 開始處理時鎖住對話框（見 manageModalProps），處理後照 liftDialogLockedAfter 決定要不要解開 */
+  onLockChange: (locked: boolean) => void;
   onCancel: () => void;
   onSaved: () => void;
 }) {
@@ -400,10 +411,13 @@ function MoveForm({
     if (formError) form.setFields([{ name: formError.field, errors: [formError.message] }]);
   }, [form, formError]);
 
-  const move = (values: MoveValues, confirmed: boolean) =>
+  const move = (values: MoveValues, confirmed: boolean) => {
+    const { siteId } = values;
+    if (!siteId) return;
+    onLockChange(true);
     startTransition(async () => {
-      if (!values.siteId) return;
-      const result = await moveLiftAction(lift.id, { siteId: values.siteId, code: values.code ?? "", confirmed });
+      const result = await moveLiftAction(lift.id, { siteId, code: values.code ?? "", confirmed });
+      onLockChange(liftDialogLockedAfter(result));
       if (!result.ok) {
         // 換廠區被擋下的原因：車號重複顯示在車號下方，其他（廠區停用、已滿等）顯示在廠區下方；保留剛才填的內容
         setStep({
@@ -418,13 +432,14 @@ function MoveForm({
         return;
       }
       if (result.cancelled.length === 0) {
-        message.success(`已把 ${label} 換到${siteName(values.siteId)}`);
+        message.success(`已把 ${label} 換到${siteName(siteId)}`);
         onSaved();
         return;
       }
       router.refresh();
-      setStep({ kind: "done", siteName: siteName(values.siteId), cancelled: result.cancelled });
+      setStep({ kind: "done", siteName: siteName(siteId), cancelled: result.cancelled });
     });
+  };
 
   if (step.kind === "confirm") {
     return (
@@ -575,6 +590,8 @@ export function LiftsTable({
   };
   const { message } = App.useApp();
   const router = useRouter();
+  // 設定狀態、換廠區處理中和完成畫面時鎖住，見 manageModalProps；同時只會開一個對話框，兩個共用
+  const [dialogLocked, setDialogLocked] = useState(false);
   const [statusDialog, setStatusDialog] = useState<StatusDialog | null>(null);
   const [statusOpen, setStatusOpen] = useState(false);
   const [statusCount, setStatusCount] = useState(0);
@@ -583,6 +600,7 @@ export function LiftsTable({
     setStatusDialog({ step: "confirm", lift, to });
     setStatusCount((n) => n + 1);
     setStatusOpen(true);
+    setDialogLocked(false);
   };
 
   const statusDone = (dialog: StatusDialog, cancelled: NotifiedReservationItem[]) => {
@@ -608,6 +626,7 @@ export function LiftsTable({
     setEditing(next);
     setOpenCount((n) => n + 1);
     setDialogOpen(true);
+    setDialogLocked(false);
   };
   const hasActiveSite = sites.some((s) => s.status === "active");
   // 正在篩選某個使用中的廠區時，新增的車預設放在那個廠區
@@ -876,6 +895,7 @@ export function LiftsTable({
         onCancel={() => setDialogOpen(false)}
         footer={null}
         destroyOnHidden
+        {...manageModalProps(dialogLocked)}
       >
         {/* 每次開啟都重新掛載表單，不殘留上次取消時的輸入和錯誤 */}
         {editing?.mode === "move" ? (
@@ -884,6 +904,7 @@ export function LiftsTable({
             lift={editing.lift}
             sites={sites}
             label={labelOf(editing.lift, sitesById)}
+            onLockChange={setDialogLocked}
             onCancel={() => setDialogOpen(false)}
             onSaved={saved}
           />
@@ -912,7 +933,7 @@ export function LiftsTable({
         onCancel={() => setStatusOpen(false)}
         footer={null}
         destroyOnHidden
-        mask={{ closable: statusDialog?.step !== "done" }}
+        {...manageModalProps(dialogLocked)}
       >
         {statusDialog?.step === "confirm" && (
           <StatusConfirm
@@ -920,6 +941,7 @@ export function LiftsTable({
             lift={statusDialog.lift}
             to={statusDialog.to}
             upcoming={upcoming[statusDialog.lift.id] ?? 0}
+            onLockChange={setDialogLocked}
             onCancel={() => setStatusOpen(false)}
             onDone={(cancelled) => statusDone(statusDialog, cancelled)}
           />

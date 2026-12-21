@@ -309,7 +309,7 @@ export function Segments({
 }
 
 /**
- * 管理對話框外層 Modal 的關閉方式：處理中和完成畫面（locked）時，右上角的叉叉、Esc 和點旁邊都不能關，
+ * 管理預約、設定自走車狀態和換廠區的對話框，外層 Modal 的關閉方式：處理中和完成畫面（locked）時，右上角的叉叉、Esc 和點旁邊都不能關，
  * 只能按「完成」（或「顯示這段」），才不會漏看 LINE 通知的結果
  */
 export function manageModalProps(locked: boolean): Pick<ModalProps, "closable" | "keyboard" | "mask"> {
