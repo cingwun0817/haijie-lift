@@ -17,6 +17,7 @@ import {
   compareByCreatedAt,
   compareByDateRange,
   manageTarget,
+  statusByline,
   type ReservationFilterValues,
   type ReservationRow,
 } from "./reservation-rows";
@@ -30,12 +31,6 @@ function StatusTag({ row }: { row: ReservationRow }) {
       {row.statusLabel}
     </Tag>
   );
-}
-
-/** 狀態下面的小字：誰建立的，已取消時是誰取消的 */
-function statusByline(row: ReservationRow): string | null {
-  if (row.status === "cancelled") return row.cancelledByName ? `由 ${row.cancelledByName} 取消` : null;
-  return `由 ${row.createdByName} 建立`;
 }
 
 /** 車號下方的改派狀況（#174）；點文字（或用鍵盤）展開每一次改派，沒有改派過時不顯示 */

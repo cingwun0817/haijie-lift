@@ -3,7 +3,7 @@
 import { addDaysToDate, formatDatesLabel, formatRangeLabel, formatTaipeiShortDateTime } from "@/lib/taipei-time";
 import { endDateWindow } from "@/reservation/reservation-days";
 import type { ManagedReservation } from "./reservation-dialogs";
-import { liftLabel, RESERVATION_MAX_DAYS, type Actor, type DateRange, type Reservation, type ReservationListItem, type ReservationNotification, type ReservationNotificationResult, type RuleError, type Site, type Reassignment, type ReassignmentHistory } from "@/reservation/types";
+import { liftLabel, RESERVATION_MAX_DAYS, type Actor, type DateRange, type Reservation, type ReservationListItem, type ReservationNotification, type ReservationNotificationResult, type ReservationOrigin, type RuleError, type Site, type Reassignment, type ReassignmentHistory } from "@/reservation/types";
 
 /** 列表上的狀態：有效、提早結束（使用者提早結束過，還有有效的日子）、已取消（每一天都取消了） */
 export type ReservationRowStatus = "active" | "ended_early" | "cancelled";
@@ -40,6 +40,8 @@ export type ReservationRow = {
   statusLabel: string;
   /** 狀態標籤的顏色 */
   statusColor: string;
+  /** 來源，和建立、改派或拆出這筆預約的人 */
+  origin: ReservationOrigin;
   createdByName: string;
   cancelledByName: string | null;
   /** 建立時間：排序用的原始時間（ISO 8601，UTC），和顯示用的文字（台灣時間 MM/DD HH:mm，不是今年的加上年份） */
@@ -163,6 +165,7 @@ export function reservationRow(item: ReservationListItem, today: string): Reserv
     status,
     statusLabel: RESERVATION_ROW_STATUS[status].label,
     statusColor: RESERVATION_ROW_STATUS[status].color,
+    origin: item.origin,
     createdByName: item.createdByName,
     cancelledByName: item.cancelledByName,
     createdAt: r.createdAt.toISOString(),
@@ -170,6 +173,14 @@ export function reservationRow(item: ReservationListItem, today: string): Reserv
     lineNotification: item.lastNotification && lineNotificationLabel(item.lastNotification, today),
     reassignment: reassignmentLabel(item.reassignments, today),
   };
+}
+
+const ORIGIN_LABEL: Record<ReservationOrigin, string> = { created: "建立", reassigned: "改派", split: "拆出" };
+
+/** 狀態下方的小字，桌機列表和手機卡片共用：由誰建立、改派或拆出，已取消時是由誰取消 */
+export function statusByline(row: ReservationRow): string | null {
+  if (row.status === "cancelled") return row.cancelledByName ? `由 ${row.cancelledByName} 取消` : null;
+  return `由 ${row.createdByName} ${ORIGIN_LABEL[row.origin]}`;
 }
 
 /** 「日期範圍」欄的排序：依開始日由早到晚，開始日相同時依預約編號 */

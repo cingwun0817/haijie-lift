@@ -8,7 +8,7 @@ import {
   taipeiDate,
   taipeiDayStart,
 } from "@/lib/taipei-time";
-import { reassignmentHistory } from "./reassignments";
+import { originWithoutEntry, reassignmentHistory } from "./reassignments";
 import { describeAuditEntry, describeReassignment, type AuditEntryView, type AuditLookups } from "./audit-view";
 import { datesOf, dayCount } from "./reservation-days";
 import { can, canAssignRole, canManageUser, isRole, type Operator, type Permission } from "./permissions";
@@ -52,7 +52,6 @@ import {
   type Reservation,
   type ReservationDay,
   type ReservationFilter,
-  type ReassignmentHistory,
   type ReservationListItem,
   type ReservationNotification,
   type ReservationNotificationResult,
@@ -2484,21 +2483,24 @@ export function createReservationRules(store: Store) {
   }
 
   /**
-   * 這些預約的改派經過（見 ReassignmentHistory）。來源預約和操作紀錄各用一次查詢取得，
-   * 來源不在目前的篩選範圍裡時也追得到。讀取失敗時當作沒有改派過，只寫進伺服器記錄，理由同 latestNotifications。
+   * 這些預約的來源（見 ReservationOrigin）和改派經過（見 ReassignmentHistory）。來源預約和操作紀錄各用一次查詢取得，
+   * 來源不在目前的篩選範圍裡時也追得到。讀取失敗時當作沒有改派過，來源只看 splitFromId，錯誤只寫進伺服器記錄，理由同 latestNotifications。
    */
-  async function reassignmentsOf(reservationIds: number[], lookups: AuditLookups): Promise<(reservationId: number) => ReassignmentHistory> {
+  async function reassignmentsOf(
+    reservations: readonly Reservation[],
+    lookups: AuditLookups,
+  ): Promise<(reservation: Reservation) => Pick<ReservationListItem, "origin" | "reassignments">> {
     try {
-      const sources = await store.reservations.splitSources(reservationIds);
+      const sources = await store.reservations.splitSources(reservations.map((r) => r.id));
       const historyOf = reassignmentHistory(sources, await store.auditLog.list({ reservationIds: sources.map((s) => s.id) }));
       const newestFirst = (entries: AuditEntry[]) => entries.map((e) => describeReassignment(e, lookups)).reverse();
-      return (id) => {
-        const { moved, movedOut } = historyOf(id);
-        return { moved: newestFirst(moved), movedOut: newestFirst(movedOut) };
+      return ({ id }) => {
+        const { origin, moved, movedOut } = historyOf(id);
+        return { origin, reassignments: { moved: newestFirst(moved), movedOut: newestFirst(movedOut) } };
       };
     } catch (err) {
       console.error("[reservation] 讀取改派經過失敗", err);
-      return () => ({ moved: [], movedOut: [] });
+      return (reservation) => ({ origin: originWithoutEntry(reservation), reassignments: { moved: [], movedOut: [] } });
     }
   }
 
@@ -2780,7 +2782,7 @@ export function createReservationRules(store: Store) {
      * 符合的預約比這更多時 truncated 為 true。
      * 格式不對的日期忽略。使用者、自走車、廠區顯示目前的名字。
      * 每筆附上最近一次的 LINE 通知，整頁用一次查詢取得；讀不到時留白，不影響列表。
-     * 每筆附上改派經過，整頁一起取得；讀不到時同樣留白。
+     * 每筆附上來源和改派經過，整頁一起取得；讀不到時改派經過同樣留白，拆段產生的預約一律當作拆出。
      */
     async reservationList(query: ReservationListQuery = {}): Promise<{ rows: ReservationListItem[]; truncated: boolean }> {
       const { from, to, ...rest } = query;
@@ -2802,7 +2804,7 @@ export function createReservationRules(store: Store) {
       const pageIds = page.map((r) => r.id);
       const [notificationById, reassignments] = await Promise.all([
         latestNotifications(pageIds),
-        reassignmentsOf(pageIds, { users: usersById, lifts: liftsById, sites: sitesById }),
+        reassignmentsOf(page, { users: usersById, lifts: liftsById, sites: sitesById }),
       ]);
       const rows = page.flatMap((reservation): ReservationListItem[] => {
         const lift = liftsById.get(reservation.liftId);
@@ -2817,7 +2819,7 @@ export function createReservationRules(store: Store) {
             createdByName: nameOf(reservation.createdBy),
             cancelledByName: reservation.cancelledBy ? nameOf(reservation.cancelledBy) : null,
             lastNotification: notificationById.get(reservation.id) ?? null,
-            reassignments: reassignments(reservation.id),
+            ...reassignments(reservation),
           },
         ];
       });

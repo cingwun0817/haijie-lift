@@ -1,7 +1,7 @@
-// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、補登時日期選擇器不能點的日子（#140）、連帶取消的日子（#74）、手機卡片（#141）、取消／改派預設的日子和過去的日子（#151）、LINE 通知的說明和結果（#170、#171）、自走車異動的發送結果（#172）。
+// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、補登時日期選擇器不能點的日子（#140）、連帶取消的日子（#74）、手機卡片（#141）、取消／改派預設的日子和過去的日子（#151）、LINE 通知的說明和結果（#170、#171）、自走車異動的發送結果（#172）、狀態下方的小字（#175）。
 import { describe, expect, it } from "vitest";
 import type { Lift, Reassignment, Reservation, ReservationListItem, Site } from "@/reservation/types";
-import { activeRangeNote, cancelledDaysItems, cardOrder, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, defaultManageDays, failedNotificationText, lineNotificationLabel, manageTarget, notificationNotice, notificationOutcome, notificationResultView, pastDays, reassignmentLabel, reservationRow, reserveErrorView, revealFilter, segmentsOf, type ReservationFilterValues, type ReservationRow, withNotificationResults } from "./reservation-rows";
+import { activeRangeNote, cancelledDaysItems, cardOrder, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, defaultManageDays, failedNotificationText, lineNotificationLabel, manageTarget, notificationNotice, notificationOutcome, notificationResultView, pastDays, reassignmentLabel, reservationRow, reserveErrorView, revealFilter, segmentsOf, statusByline, type ReservationFilterValues, type ReservationRow, withNotificationResults } from "./reservation-rows";
 
 const north: Site = { id: 1, name: "北廠", status: "active" };
 const south: Site = { id: 2, name: "南廠", status: "active" };
@@ -33,7 +33,7 @@ function reservation(patch: Partial<Reservation>): Reservation {
 }
 
 function item(r: Reservation, lift = lift3, site = north): ReservationListItem {
-  return { reservation: r, lift, site, userName: "王小明", createdByName: "系統管理員", cancelledByName: r.status === "cancelled" ? "陳經理" : null, lastNotification: null, reassignments: { moved: [], movedOut: [] } };
+  return { reservation: r, lift, site, userName: "王小明", origin: "created", createdByName: "系統管理員", cancelledByName: r.status === "cancelled" ? "陳經理" : null, lastNotification: null, reassignments: { moved: [], movedOut: [] } };
 }
 
 /** 台灣時間的今天 */
@@ -82,6 +82,23 @@ describe("預約列表的一列", () => {
     expect(rowOf(item(cancelled))).toEqual(
       expect.objectContaining({ status: "cancelled", statusLabel: "已取消", activeFrom: null, activeTo: null, activeDays: 0, cancelledByName: "陳經理" }),
     );
+  });
+});
+
+describe("狀態下方的小字", () => {
+  const byline = (patch: Partial<ReservationListItem>, r = reservation({})) => statusByline(rowOf({ ...item(r), createdByName: "陳經理", ...patch }));
+
+  it("依來源寫由誰建立、改派、拆出", () => {
+    expect(byline({ origin: "created" })).toBe("由 陳經理 建立");
+    expect(byline({ origin: "reassigned" })).toBe("由 陳經理 改派");
+    expect(byline({ origin: "split" })).toBe("由 陳經理 拆出");
+  });
+
+  it("已取消的不管來源都寫由誰取消", () => {
+    const cancelled = reservation({ status: "cancelled", activeRange: null, activeDays: 0 });
+    for (const origin of ["created", "reassigned", "split"] as const) {
+      expect(byline({ origin, cancelledByName: "林經理" }, cancelled)).toBe("由 林經理 取消");
+    }
   });
 });
 
