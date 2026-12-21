@@ -5,7 +5,7 @@ import type { CreateLiftInput, UpdateLiftInput } from "@/reservation/rules";
 import type { LiftStatus, RuleError } from "@/reservation/types";
 import { app } from "@/server/app";
 import { adminContext, asString } from "../admin-context";
-import { cancelledDaysItems, type CancelledReservationItem } from "../reservations/reservation-rows";
+import { cancelledDaysItems, withNotificationResults, type CancelledReservationItem, type NotifiedReservationItem } from "../reservations/reservation-rows";
 
 export type LiftActionResult = { ok: true } | { ok: false; error: RuleError };
 
@@ -48,11 +48,11 @@ export async function correctLiftSerialNumberAction(liftId: number, serialNumber
 /**
  * 換廠區的結果：
  * - needs_confirmation：這台車今天起還有預約，什麼都沒改；affected 是確認後會被取消的預約，給畫面提示。
- * - moved：已經換廠區；cancelled 是因此被取消的預約（給管理者改派），notifyFailed 是推播失敗的則數。
+ * - moved：已經換廠區；cancelled 是因此被取消的預約（給管理者改派），每筆標出 LINE 通知的結果。
  */
 export type MoveLiftActionResult =
   | { ok: true; status: "needs_confirmation"; affected: CancelledReservationItem[] }
-  | { ok: true; status: "moved"; cancelled: CancelledReservationItem[]; notifyFailed: number }
+  | { ok: true; status: "moved"; cancelled: NotifiedReservationItem[] }
   | { ok: false; error: RuleError };
 
 export async function moveLiftAction(
@@ -73,18 +73,14 @@ export async function moveLiftAction(
   }
   const report = await line.deliverNotifications(result.notifications);
   revalidatePath("/admin", "layout");
-  return { ok: true, status: "moved", cancelled: cancelledDaysItems(result.value.cancelled, { sites }), notifyFailed: report.failed };
+  return { ok: true, status: "moved", cancelled: withNotificationResults(cancelledDaysItems(result.value.cancelled, { sites }), report.results) };
 }
-
-/** 因為設定狀態而被取消的預約：畫面列出來，給管理者改派；被取消的日子從 date 到 endDate */
-export type { CancelledReservationItem } from "../reservations/reservation-rows";
 
 export type SetLiftStatusResult =
   | {
       ok: true;
-      cancelled: CancelledReservationItem[];
-      /** 推播失敗的通知則數；狀態變更和取消已經成立，不因推播失敗撤回 */
-      notifyFailed: number;
+      /** 因此被取消的預約（給管理者改派），每筆標出 LINE 通知的結果；狀態變更和取消已經成立，不因發送失敗撤回 */
+      cancelled: NotifiedReservationItem[];
     }
   | { ok: false; error: RuleError };
 
@@ -97,7 +93,6 @@ export async function setLiftStatusAction(liftId: number, status: LiftStatus): P
   revalidatePath("/admin", "layout");
   return {
     ok: true,
-    cancelled: cancelledDaysItems(result.value.cancelled, { sites: await rules.queries.listSites() }),
-    notifyFailed: report.failed,
+    cancelled: withNotificationResults(cancelledDaysItems(result.value.cancelled, { sites: await rules.queries.listSites() }), report.results),
   };
 }

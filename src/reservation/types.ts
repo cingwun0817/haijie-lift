@@ -691,6 +691,7 @@ export type Notification =
       lift: NotifiedLift;
       cause: LiftCancelCause;
       dates: string[];
+      record: NotificationRecordTarget;
     };
 
 export type NotificationKind = Notification["kind"];
