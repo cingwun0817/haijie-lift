@@ -9,6 +9,7 @@ const item = (id: number, userName: string, notification: NotifiedReservationIte
   id,
   date: "2026-12-24",
   endDate: "2026-12-25",
+  userId: userName === "王小明" ? 5 : 6,
   userName,
   liftLabel: "北廠 3",
   notification,

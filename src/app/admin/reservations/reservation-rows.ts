@@ -273,14 +273,14 @@ export function reserveErrorView(error: RuleError): { field: ReserveErrorField; 
 }
 
 /** 因為自走車維修中、除役、換廠區或使用者停用而被取消的一筆預約：被取消的日子從 date 到 endDate；liftLabel 是預約當時的廠區＋車號 */
-export type CancelledReservationItem = { id: number; date: string; endDate: string; userName: string; liftLabel: string };
+export type CancelledReservationItem = { id: number; date: string; endDate: string; userId: number; userName: string; liftLabel: string };
 
 /**
  * 連帶取消的預約，給畫面列出受影響的預約：每筆寫出預約人、預約當時的廠區和車號、被取消的是哪幾天（今天起的日子，不是整段的範圍）。
  * lookups.userName 是預約上沒有名字時用的名字（停用使用者時就是被停用的人）。
  */
 export function cancelledDaysItems(
-  cancelled: readonly { reservation: Pick<Reservation, "id" | "siteId" | "liftCode"> & { userName?: string }; days: DateRange }[],
+  cancelled: readonly { reservation: Pick<Reservation, "id" | "siteId" | "liftCode" | "userId"> & { userName?: string }; days: DateRange }[],
   lookups: { sites: readonly Pick<Site, "id" | "name">[]; userName?: string },
 ): CancelledReservationItem[] {
   const siteNames = new Map(lookups.sites.map((s) => [s.id, s.name]));
@@ -288,6 +288,7 @@ export function cancelledDaysItems(
     id: r.id,
     date: days.from,
     endDate: days.to,
+    userId: r.userId,
     userName: r.userName ?? lookups.userName ?? "",
     liftLabel: liftLabel(siteNames.get(r.siteId) ?? "", r.liftCode),
   }));
@@ -305,8 +306,13 @@ export function withNotificationResults(
   return items.map((item) => ({ ...item, notification: byReservation.get(item.id) ?? null }));
 }
 
-/** 完成畫面上方的提示：發送失敗、要另外聯絡的人，名字不重複；沒有人失敗時是 null */
+/** 完成畫面上方的提示：發送失敗、要另外聯絡的人，同一個人只列一次，不同人同名時寫出人數；沒有人失敗時是 null */
 export function failedNotificationText(items: readonly NotifiedReservationItem[]): string | null {
-  const names = new Set(items.filter((i) => i.notification === "failed").map((i) => i.userName));
-  return names.size === 0 ? null : `LINE 通知發送失敗：${[...names].join("、")}，請另外聯絡`;
+  const idsByName = new Map<string, Set<number>>();
+  for (const { notification, userName, userId } of items) {
+    if (notification === "failed") idsByName.set(userName, (idsByName.get(userName) ?? new Set()).add(userId));
+  }
+  if (idsByName.size === 0) return null;
+  const people = [...idsByName].map(([name, ids]) => (ids.size > 1 ? `${name}（${ids.size} 位）` : name));
+  return `LINE 通知發送失敗：${people.join("、")}，請另外聯絡`;
 }

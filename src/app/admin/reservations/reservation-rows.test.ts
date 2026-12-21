@@ -321,7 +321,7 @@ describe("連帶取消的預約", () => {
     const r = { ...reservation({ startDate: "2026-12-10", endDate: "2026-12-20" }), userName: "王小明", userPhone: null, userTrade: null };
 
     expect(cancelledDaysItems([{ reservation: r, days: { from: "2026-12-15", to: "2026-12-20" } }], lookups)).toEqual([
-      { id: 1, date: "2026-12-15", endDate: "2026-12-20", userName: "王小明", liftLabel: "北廠 3" },
+      { id: 1, date: "2026-12-15", endDate: "2026-12-20", userId: 7, userName: "王小明", liftLabel: "北廠 3" },
     ]);
   });
 
@@ -335,8 +335,8 @@ describe("連帶取消的預約", () => {
     );
 
     expect(items).toEqual([
-      { id: 2, date: "2026-12-15", endDate: "2026-12-15", userName: "李小華", liftLabel: "北廠 3" },
-      { id: 3, date: "2026-12-18", endDate: "2026-12-19", userName: "李小華", liftLabel: "南廠 5" },
+      { id: 2, date: "2026-12-15", endDate: "2026-12-15", userId: 7, userName: "李小華", liftLabel: "北廠 3" },
+      { id: 3, date: "2026-12-18", endDate: "2026-12-19", userId: 7, userName: "李小華", liftLabel: "南廠 5" },
     ]);
   });
 });
@@ -501,7 +501,8 @@ describe("管理對話框的 LINE 通知（#171）", () => {
 });
 
 describe("自走車異動的 LINE 通知結果（#172）", () => {
-  const cancelled = (id: number, userName: string) => ({ id, date: "2026-12-24", endDate: "2026-12-24", userName, liftLabel: "北廠 3" });
+  const USER_IDS: Record<string, number> = { 王小明: 5, 李大華: 6, 陳經理: 8 };
+  const cancelled = (id: number, userName: string, userId = USER_IDS[userName]) => ({ id, date: "2026-12-24", endDate: "2026-12-24", userId, userName, liftLabel: "北廠 3" });
 
   it("一則通知的結果標在它涵蓋的每一筆預約；沒有對應通知的不猜測結果", () => {
     const items = withNotificationResults(
@@ -527,5 +528,11 @@ describe("自走車異動的 LINE 通知結果（#172）", () => {
     expect(failedNotificationText([failed(1, "王小明"), sent, failed(2, "李大華"), failed(3, "王小明")])).toBe("LINE 通知發送失敗：王小明、李大華，請另外聯絡");
     expect(failedNotificationText([sent])).toBeNull();
     expect(failedNotificationText([])).toBeNull();
+  });
+
+  it("不同人同名、都發送失敗時寫出人數，不會少聯絡一位", () => {
+    const failed = (id: number, userId: number) => ({ ...cancelled(id, "王小明", userId), notification: "failed" as const });
+
+    expect(failedNotificationText([failed(1, 5), failed(2, 9), failed(3, 5)])).toBe("LINE 通知發送失敗：王小明（2 位），請另外聯絡");
   });
 });
