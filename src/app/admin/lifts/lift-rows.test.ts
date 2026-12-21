@@ -6,6 +6,7 @@ import {
   filterLifts,
   liftActions,
   liftCodeText,
+  liftDialogLockedAfter,
   liftDisplayStatus,
   liftMenuEntries,
   liftOptionLabel,
@@ -152,5 +153,20 @@ describe("手機卡片的「⋯」選單", () => {
 
   it("已除役的車只有編輯，沒有換廠區和分隔線", () => {
     expect(liftMenuEntries({ status: "retired" })).toEqual([{ kind: "edit" }]);
+  });
+});
+
+describe("自走車異動處理後的對話框（#182）", () => {
+  it("處理成功後繼續鎖住，完成畫面只能按「完成」關掉", () => {
+    expect(liftDialogLockedAfter({ ok: true })).toBe(true);
+    expect(liftDialogLockedAfter({ ok: true, status: "moved" })).toBe(true);
+  });
+
+  it("處理失敗時解開，可以關掉", () => {
+    expect(liftDialogLockedAfter({ ok: false })).toBe(false);
+  });
+
+  it("換廠區還要確認時解開，因為什麼都還沒改", () => {
+    expect(liftDialogLockedAfter({ ok: true, status: "needs_confirmation" })).toBe(false);
   });
 });

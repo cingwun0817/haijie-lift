@@ -100,3 +100,11 @@ export function liftMenuEntries(lift: Pick<Lift, "status">): LiftMenuEntry[] {
   const statuses = actions.filter((a) => a.kind === "status");
   return statuses.length === 0 ? basic : [...basic, { kind: "divider" }, ...statuses];
 }
+
+/**
+ * 設定狀態、換廠區處理後，對話框要不要繼續鎖住（見 manageModalProps）：成立後鎖到按「完成」；
+ * 失敗，或換廠區還要管理者確認（什麼都還沒改）時解開
+ */
+export function liftDialogLockedAfter(result: { ok: boolean; status?: "needs_confirmation" | "moved" }): boolean {
+  return result.ok && result.status !== "needs_confirmation";
+}
