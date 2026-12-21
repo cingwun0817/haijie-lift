@@ -2,7 +2,7 @@ import dayjs from "dayjs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { DateRangePicker, SingleDatePicker } from "./date-pickers";
+import { DateRangePicker, SingleDatePicker, singlePanelMonths } from "./date-pickers";
 import styles from "./date-pickers.module.css";
 
 /** 選擇器最外層的 class */
@@ -40,5 +40,24 @@ describe("共用的日期選擇器（#166）", () => {
     expect(day).toContain('value="2026/12/21"');
     expect(rootClasses(month)).toContain(styles.field);
     expect(month).toContain('value="2026 年 12 月"');
+  });
+});
+
+describe("手機上只顯示一個月時日曆停在哪個月（#166）", () => {
+  const start = dayjs("2026-10-05");
+  const end = dayjs("2026-12-20");
+
+  it("還沒選時，開始日和結束日各停在自己的月份", () => {
+    expect(singlePanelMonths([start, end], null)).toEqual([start, end]);
+  });
+
+  it("剛選好一端時，換到另一端還留在剛選的月份", () => {
+    const picked = dayjs("2027-02-10");
+    expect(singlePanelMonths([start, end], picked)).toEqual([picked, picked]);
+  });
+
+  it("沒填的一端不指定月份", () => {
+    expect(singlePanelMonths([start, null], null)).toEqual([start, null]);
+    expect(singlePanelMonths(null, null)).toEqual([undefined, undefined]);
   });
 });
