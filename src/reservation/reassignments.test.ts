@@ -236,4 +236,17 @@ describe("稱呼和查詢", () => {
     expect((await rules.queries.reservationList()).rows).toHaveLength(3);
     expect([sources.mock.calls.length, audit.mock.calls.length]).toEqual([1, 1]);
   });
+
+  it.each(["來源預約", "操作紀錄"])("讀不到%s時，預約列表照常列出預約、改派留白，錯誤寫進伺服器記錄", async (what) => {
+    const r = await reserve();
+    await reassign(r.id, b);
+    const failure = new Error("讀不到");
+    if (what === "來源預約") vi.spyOn(store.reservations, "splitSources").mockRejectedValue(failure);
+    else vi.spyOn(store.auditLog, "list").mockRejectedValue(failure);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect(await brief(r.id)).toEqual(none);
+    expect(logged).toHaveBeenCalledWith("[reservation] 讀取改派經過失敗", failure);
+    logged.mockRestore();
+  });
 });

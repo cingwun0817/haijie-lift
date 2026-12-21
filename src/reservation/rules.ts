@@ -2482,16 +2482,21 @@ export function createReservationRules(store: Store) {
 
   /**
    * 這些預約的改派經過（見 ReassignmentHistory）。來源預約和操作紀錄各用一次查詢取得，
-   * 來源不在目前的篩選範圍裡時也追得到。
+   * 來源不在目前的篩選範圍裡時也追得到。讀取失敗時當作沒有改派過，只寫進伺服器記錄，理由同 latestNotifications。
    */
   async function reassignmentsOf(reservationIds: number[], lookups: AuditLookups): Promise<(reservationId: number) => ReassignmentHistory> {
-    const sources = await store.reservations.splitSources(reservationIds);
-    const historyOf = reassignmentHistory(sources, await store.auditLog.list({ reservationIds: sources.map((s) => s.id) }));
-    const newestFirst = (entries: AuditEntry[]) => entries.map((e) => describeReassignment(e, lookups)).reverse();
-    return (id) => {
-      const { moved, movedOut } = historyOf(id);
-      return { moved: newestFirst(moved), movedOut: newestFirst(movedOut) };
-    };
+    try {
+      const sources = await store.reservations.splitSources(reservationIds);
+      const historyOf = reassignmentHistory(sources, await store.auditLog.list({ reservationIds: sources.map((s) => s.id) }));
+      const newestFirst = (entries: AuditEntry[]) => entries.map((e) => describeReassignment(e, lookups)).reverse();
+      return (id) => {
+        const { moved, movedOut } = historyOf(id);
+        return { moved: newestFirst(moved), movedOut: newestFirst(movedOut) };
+      };
+    } catch (err) {
+      console.error("[reservation] 讀取改派經過失敗", err);
+      return () => ({ moved: [], movedOut: [] });
+    }
   }
 
   const queries = {
@@ -2765,7 +2770,7 @@ export function createReservationRules(store: Store) {
      * 符合的預約比這更多時 truncated 為 true。
      * 格式不對的日期忽略。使用者、自走車、廠區顯示目前的名字。
      * 每筆附上最近一次的 LINE 通知，整頁用一次查詢取得；讀不到時留白，不影響列表。
-     * 每筆附上改派經過，整頁一起取得。
+     * 每筆附上改派經過，整頁一起取得；讀不到時同樣留白。
      */
     async reservationList(query: ReservationListQuery = {}): Promise<{ rows: ReservationListItem[]; truncated: boolean }> {
       const { from, to, ...rest } = query;
