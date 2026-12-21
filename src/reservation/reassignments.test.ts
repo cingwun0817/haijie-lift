@@ -1,4 +1,4 @@
-// 預約列表帶出的改派經過（#174）和來源（建立、改派、拆出，#175）：執行預約、改派、取消的指令，再從預約列表的查詢看結果。
+// 預約列表和車況表（#176）帶出的改派經過（#174）和來源（建立、改派、拆出，#175）：執行預約、改派、取消的指令，再從預約列表的查詢看結果。
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testSerialNumber } from "@/reservation/test-serial";
 import { createMemoryStore } from "./memory-store";
@@ -261,6 +261,74 @@ describe("稱呼和查詢", () => {
 
     expect(await brief(r.id)).toEqual(none);
     expect(logged).toHaveBeenCalledWith("[reservation] 讀取改派經過失敗", failure);
+    logged.mockRestore();
+  });
+});
+
+describe("車況表的改派經過（#176）", () => {
+  /** 車況表上每筆預約的改派經過；同一筆預約的每一格都要相同 */
+  async function onBoard() {
+    const { rows } = await rules.queries.board(now);
+    const byId = new Map<number, unknown>();
+    for (const { reservation: r } of rows.flatMap((row) => row.cells)) {
+      if (!r) continue;
+      if (byId.has(r.id)) expect(r.reassignments).toEqual(byId.get(r.id));
+      byId.set(r.id, r.reassignments);
+    }
+    return byId;
+  }
+
+  it("和預約列表相同：先整段改派再改派中間幾天，三筆都一樣；沒有改派過的是空的", async () => {
+    const r = await reserve(days(20, 25));
+    await reassign(r.id, b);
+    const { reassigned, split } = await reassign(r.id, c, days(22, 23), await manager("陳經理"));
+    const plain = await reserve(days(26));
+
+    const board = await onBoard();
+
+    expect([...board.keys()].sort((x, y) => x - y)).toEqual([r.id, reassigned.id, split!.id, plain.id]);
+    for (const [id, history] of board) expect(history).toEqual(await historyOf(id));
+    expect((await historyOf(reassigned.id)).moved).toHaveLength(2);
+    expect(board.get(plain.id)).toEqual({ moved: [], movedOut: [] });
+  });
+
+  it("原預約不在這一段日期裡時，仍帶出完整經過", async () => {
+    const r = must(
+      await rules.commands.adminReserve(systemAdmin, { userId: ming.id, liftId: a.id, startDate: "2026-12-12", endDate: "2026-12-16" }),
+    );
+    await reassign(r.id, b);
+    const { reassigned } = await reassign(r.id, c, days(15, 16));
+
+    const board = await onBoard();
+
+    expect([...board.keys()]).toEqual([reassigned.id]);
+    expect(board.get(reassigned.id)).toEqual(await historyOf(reassigned.id));
+    expect((await historyOf(reassigned.id)).moved).toHaveLength(2);
+  });
+
+  it("來源預約和操作紀錄整段各查一次，不隨格子或預約筆數增加，跨好幾天的預約只問一次", async () => {
+    const ids: number[] = [];
+    for (const range of [days(16, 18), days(19, 21), days(22)]) {
+      const r = await reserve(range);
+      await reassign(r.id, b);
+      ids.push(r.id);
+    }
+    const sources = vi.spyOn(store.reservations, "splitSources");
+    const audit = vi.spyOn(store.auditLog, "list");
+
+    await rules.queries.board(now);
+
+    expect(sources.mock.calls).toEqual([[ids]]);
+    expect(audit).toHaveBeenCalledTimes(1);
+  });
+
+  it("讀不到操作紀錄時，車況表照常列出預約、改派留白", async () => {
+    const r = await reserve(days(20, 21));
+    await reassign(r.id, b);
+    vi.spyOn(store.auditLog, "list").mockRejectedValue(new Error("讀不到"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect([...(await onBoard())]).toEqual([[r.id, { moved: [], movedOut: [] }]]);
     logged.mockRestore();
   });
 });

@@ -1,14 +1,14 @@
 "use client";
 
 import { EnvironmentOutlined, FileTextOutlined, PlusOutlined } from "@ant-design/icons";
-import { Alert, Button, Card, Empty, Flex, Modal, Popover, Select, Table, Tag, Typography, type TableColumnsType } from "antd";
+import { Alert, Button, Card, Empty, Flex, Modal, Select, Table, Tag, Typography, type TableColumnsType } from "antd";
 import dayjs from "dayjs";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
 import type { DateRange } from "@/reservation/types";
 import { DateRangePicker } from "../../date-pickers";
-import { LineNotificationText, manageModalProps, ManageReservation, ReserveForm, type ManagedReservation, type SiteOption, type UserOption } from "./reservation-dialogs";
+import { LineNotificationText, manageModalProps, ManageReservation, ReassignmentText, ReserveForm, type ManagedReservation, type SiteOption, type UserOption } from "./reservation-dialogs";
 import { CardList, ListCard, ResponsiveList } from "../card-list/card-list";
 import cardStyles from "../card-list/card-list.module.css";
 import {
@@ -30,50 +30,6 @@ function StatusTag({ row }: { row: ReservationRow }) {
     <Tag color={row.statusColor} style={{ marginInlineEnd: 0, width: "fit-content" }}>
       {row.statusLabel}
     </Tag>
-  );
-}
-
-/** 車號下方的改派狀況（#174）；點文字（或用鍵盤）展開每一次改派，沒有改派過時不顯示 */
-function ReassignmentText({ row }: { row: ReservationRow }) {
-  const [open, setOpen] = useState(false);
-  if (!row.reassignment) return null;
-  const { lines, steps } = row.reassignment;
-  return (
-    <Popover
-      trigger="click"
-      open={open}
-      onOpenChange={setOpen}
-      title="改派經過"
-      content={
-        <ol className={styles.reassignments}>
-          {steps.map((s) => (
-            <li key={s.id}>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {s.atLabel}　由 {s.actorName} 改派
-              </Typography.Text>
-              <div>
-                {s.daysLabel}
-                {s.movedOut && <Typography.Text type="secondary">　改派出去</Typography.Text>}
-              </div>
-              <div>
-                {s.fromLabel} → {s.toLabel}
-              </div>
-            </li>
-          ))}
-        </ol>
-      }
-    >
-      {/* 原生按鈕：Enter、空白鍵打開和關閉；Esc 由 Popover 關閉 */}
-      <button
-        type="button"
-        className={styles.reassignment}
-        aria-expanded={open}
-      >
-        {lines.map((line) => (
-          <span key={line}>{line}</span>
-        ))}
-      </button>
-    </Popover>
   );
 }
 
@@ -110,7 +66,7 @@ function ReservationCard({ row, onManage }: { row: ReservationRow; onManage: (()
             </Typography.Text>
           </span>
         </CardField>
-        <ReassignmentText row={row} />
+        {row.reassignment && <ReassignmentText reassignment={row.reassignment} />}
         <CardField label="預約人">{row.userName}</CardField>
         <CardField label="有效天數">{row.activeDays} 天</CardField>
         <CardField label="建立時間">
@@ -273,7 +229,7 @@ export function ReservationsTable({
           <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
             {r.liftSerialNumber}　{r.liftName}
           </Typography.Text>
-          <ReassignmentText row={r} />
+          {r.reassignment && <ReassignmentText reassignment={r.reassignment} />}
         </Flex>
       ),
     },

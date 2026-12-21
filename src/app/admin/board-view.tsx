@@ -34,7 +34,7 @@ import { LIFT_DISPLAY_STATUS_LABEL, liftCodeLabel, liftLabel, type LiftDayState 
 import { SingleDatePicker } from "../date-pickers";
 import { blockedCellLabel, isBlocked, type BlockedState } from "./board-rows";
 import { manageModalProps, ManageReservation, ReserveForm, type UserOption } from "./reservations/reservation-dialogs";
-import type { LineNotificationLabel } from "./reservations/reservation-rows";
+import type { LineNotificationLabel, ReassignmentLabel } from "./reservations/reservation-rows";
 import styles from "./board.module.css";
 
 /** 有待處理報修的車，在車況表上的標示 */
@@ -69,6 +69,8 @@ type Cell = {
   note: string;
   /** 預約最近一次的 LINE 通知；沒有紀錄時是 null */
   lineNotification: LineNotificationLabel | null;
+  /** 預約的改派狀況和經過，只在管理對話框顯示，格子上不標示；沒有改派過時是 null */
+  reassignment: ReassignmentLabel | null;
 };
 /** openRepairs：這台車的待處理報修件數 */
 type Row = { lift: LiftSummary; openRepairs: number; cells: Cell[] };
@@ -543,6 +545,7 @@ export function BoardView({
               userName: dialog.cell.userName ?? "",
               note: dialog.cell.note,
               lineNotification: dialog.cell.lineNotification,
+              reassignment: dialog.cell.reassignment,
             }}
             today={today}
             viewerUserId={viewerUserId}

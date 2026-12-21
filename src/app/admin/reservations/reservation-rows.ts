@@ -220,6 +220,7 @@ export function manageTarget(row: ReservationRow): ManagedReservation | null {
     userName: row.userName,
     note: row.note,
     lineNotification: row.lineNotification,
+    reassignment: row.reassignment,
   };
 }
 

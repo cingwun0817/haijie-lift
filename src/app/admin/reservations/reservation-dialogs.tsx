@@ -1,7 +1,7 @@
 "use client";
 
 import { SwapOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Descriptions, Divider, Flex, Form, Input, Popconfirm, Select, Typography, type ModalProps } from "antd";
+import { Alert, App, Button, Descriptions, Divider, Flex, Form, Input, Popconfirm, Popover, Select, Typography, type ModalProps } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useState, useTransition } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
@@ -26,9 +26,11 @@ import {
   reserveErrorView,
   revealFilter,
   type LineNotificationLabel,
+  type ReassignmentLabel,
   type ReservationFilterValues,
   type ReservationRow,
 } from "./reservation-rows";
+import styles from "./reservations.module.css";
 
 export type UserOption = { id: number; name: string };
 export type SiteOption = { id: number; name: string };
@@ -51,6 +53,8 @@ export type ManagedReservation = {
   note: string;
   /** 最近一次的 LINE 通知；沒有紀錄時是 null */
   lineNotification: LineNotificationLabel | null;
+  /** 改派狀況和經過；沒有改派過時是 null */
+  reassignment: ReassignmentLabel | null;
 };
 
 /** 最近一次的 LINE 通知，發送失敗用紅字；預約列表和管理對話框共用 */
@@ -59,6 +63,49 @@ export function LineNotificationText({ notification, fontSize }: { notification:
     <Typography.Text type={notification.failed ? "danger" : "secondary"} style={{ fontSize }}>
       {notification.text}
     </Typography.Text>
+  );
+}
+
+/** 車號下方的改派狀況（#174）；點文字（或用鍵盤）展開每一次改派。預約列表和管理對話框（#176）共用 */
+export function ReassignmentText({ reassignment }: { reassignment: ReassignmentLabel }) {
+  const [open, setOpen] = useState(false);
+  const { lines, steps } = reassignment;
+  return (
+    <Popover
+      trigger="click"
+      open={open}
+      onOpenChange={setOpen}
+      title="改派經過"
+      content={
+        <ol className={styles.reassignments}>
+          {steps.map((s) => (
+            <li key={s.id}>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {s.atLabel}　由 {s.actorName} 改派
+              </Typography.Text>
+              <div>
+                {s.daysLabel}
+                {s.movedOut && <Typography.Text type="secondary">　改派出去</Typography.Text>}
+              </div>
+              <div>
+                {s.fromLabel} → {s.toLabel}
+              </div>
+            </li>
+          ))}
+        </ol>
+      }
+    >
+      {/* 原生按鈕：Enter、空白鍵打開和關閉；Esc 由 Popover 關閉 */}
+      <button
+        type="button"
+        className={styles.reassignment}
+        aria-expanded={open}
+      >
+        {lines.map((line) => (
+          <span key={line}>{line}</span>
+        ))}
+      </button>
+    </Popover>
   );
 }
 
@@ -388,7 +435,18 @@ export function ManageReservation({
           ...(reservation.activeFrom !== reservation.date || reservation.activeTo !== reservation.endDate
             ? [{ key: "active", label: "有效的日子", children: formatRangeLabel({ from: reservation.activeFrom, to: reservation.activeTo }) }]
             : []),
-          { key: "lift", label: "自走車", children: reservation.liftLabel },
+          {
+            key: "lift",
+            label: "自走車",
+            children: reservation.reassignment ? (
+              <Flex vertical>
+                {reservation.liftLabel}
+                <ReassignmentText reassignment={reservation.reassignment} />
+              </Flex>
+            ) : (
+              reservation.liftLabel
+            ),
+          },
           { key: "user", label: "預約人", children: reservation.userName },
           {
             key: "note",
