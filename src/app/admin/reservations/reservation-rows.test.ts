@@ -388,10 +388,15 @@ describe("手機的預約卡片（#141）", () => {
 
   it("有效的日子和整段不同時（取消或提早結束過），寫出還有效的日子；相同或整段取消時不寫", () => {
     const partly = rowOf(item(reservation({ activeRange: { from: "2026-12-22", to: "2026-12-25" }, activeDays: 4 })));
-    expect(activeRangeNote(partly)).toMatch(/^有效：/);
-    expect(activeRangeNote(rowOf(item(reservation({}))))).toBeNull();
+    expect(activeRangeNote(partly, TODAY)).toMatch(/^有效：/);
+    expect(activeRangeNote(rowOf(item(reservation({}))), TODAY)).toBeNull();
     const cancelled = rowOf(item(reservation({ status: "cancelled", activeRange: null, activeDays: 0 })));
-    expect(activeRangeNote(cancelled)).toBeNull();
+    expect(activeRangeNote(cancelled, TODAY)).toBeNull();
+  });
+
+  it("有效的日子不是今年時寫出年份（#186）", () => {
+    const partly = rowOf(item(reservation({ activeRange: { from: "2026-12-22", to: "2026-12-25" }, activeDays: 4 })));
+    expect(activeRangeNote(partly, "2027-01-05")).toBe("有效：2026/12/22（二）–2026/12/25（五）");
   });
 
   it("「取消／改派」：還有有效日子的預約帶出有效的日子、車和預約人；車寫成「廠區＋車號（名稱）」", () => {
@@ -532,6 +537,13 @@ describe("改派標示（#174）", () => {
     const row = rowOf({ ...cancelled, reassignments: { moved: [step(1)], movedOut: [] } });
 
     expect([row.statusLabel, row.reassignment?.lines]).toEqual(["已取消", ["已改派 1 次，原為 北廠 3"]]);
+  });
+
+  it("改派的日子不是今年時寫出年份（#186）", () => {
+    const out: Reassignment = { id: 1, at: new Date("2026-12-20T02:00:00Z"), actorName: "陳經理", days: { from: "2026-12-28", to: "2026-12-28" }, fromLabel: "北廠 3", toLabel: "南廠 5" };
+    const label = reassignmentLabel({ moved: [], movedOut: [out] }, "2027-01-05");
+    expect(label?.lines).toEqual(["2026/12/28（一）已改派到 南廠 5"]);
+    expect(label?.steps[0].daysLabel).toBe("2026/12/28（一）");
   });
 });
 

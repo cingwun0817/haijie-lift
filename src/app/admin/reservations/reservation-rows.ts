@@ -1,6 +1,6 @@
 // 預約管理頁和車況表的畫面資料：把規則模組的結果轉成瀏覽器用得到的欄位。純函式，不讀資料庫。
 
-import { addDaysToDate, formatDatesLabel, formatRangeLabel, formatTaipeiShortDateTime, isDateString } from "@/lib/taipei-time";
+import { addDaysToDate, formatDatesLabel, formatShortRangeLabel, formatTaipeiShortDateTime, isDateString } from "@/lib/taipei-time";
 import { endDateWindow } from "@/reservation/reservation-days";
 import type { ManagedReservation } from "./reservation-dialogs";
 import { liftLabel, RESERVATION_MAX_DAYS, type Actor, type DateRange, type Reservation, type ReservationListItem, type ReservationNotification, type ReservationNotificationResult, type ReservationOrigin, type RuleError, type Site, type Reassignment, type ReassignmentHistory } from "@/reservation/types";
@@ -74,13 +74,13 @@ export function reassignmentLabel({ moved, movedOut }: ReassignmentHistory, toda
   if (moved.length > 0) lines.push(`已改派 ${moved.length} 次，原為 ${moved[0].fromLabel}`);
   if (movedOut.length > 0) {
     const times = movedOut.length > 1 ? ` 等 ${movedOut.length} 次` : "";
-    lines.push(`${formatRangeLabel(movedOut[0].days)}已改派到 ${movedOut[0].toLabel}${times}`);
+    lines.push(`${formatShortRangeLabel(movedOut[0].days, today)}已改派到 ${movedOut[0].toLabel}${times}`);
   }
   const step = (isOut: boolean) => (r: Reassignment): ReassignmentStep => ({
     id: r.id,
     atLabel: formatTaipeiShortDateTime(r.at, today),
     actorName: r.actorName,
-    daysLabel: formatRangeLabel(r.days),
+    daysLabel: formatShortRangeLabel(r.days, today),
     fromLabel: r.fromLabel,
     toLabel: r.toLabel,
     movedOut: isOut,
@@ -199,10 +199,10 @@ export function cardOrder(rows: readonly ReservationRow[]): ReservationRow[] {
 }
 
 /** 有日子被取消或提早結束釋出時，另外寫出還有效的日子；有效的日子就是整段，或每一天都取消時是 null */
-export function activeRangeNote(row: ReservationRow): string | null {
+export function activeRangeNote(row: ReservationRow, today: string): string | null {
   if (!row.activeFrom || !row.activeTo) return null;
   if (row.activeFrom === row.date && row.activeTo === row.endDate) return null;
-  return `有效：${formatRangeLabel({ from: row.activeFrom, to: row.activeTo })}`;
+  return `有效：${formatShortRangeLabel({ from: row.activeFrom, to: row.activeTo }, today)}`;
 }
 
 /** 「取消／改派」要處理的預約；已取消（沒有有效的日子）時沒有這個操作，是 null */

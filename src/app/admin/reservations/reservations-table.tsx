@@ -5,7 +5,7 @@ import { Alert, Button, Card, Empty, Flex, Modal, Popover, Select, Table, Tag, T
 import dayjs from "dayjs";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
-import { formatRangeLabel } from "@/lib/taipei-time";
+import { formatShortRangeLabel } from "@/lib/taipei-time";
 import { DateRangePicker } from "../../date-pickers";
 import { LineNotificationText, manageModalProps, ManageReservation, ReserveForm, type ManagedReservation, type SiteOption, type UserOption } from "./reservation-dialogs";
 import { CardList, ListCard, ResponsiveList } from "../card-list/card-list";
@@ -92,13 +92,13 @@ function CardField({ label, children }: { label: string; children: ReactNode }) 
  * 手機的預約卡片（#141）：第一行日期範圍和狀態標籤，往下是最近一次的 LINE 通知（有紀錄時，#170）、有效的日子（跟整段不同時）、自走車、改派狀況（改派過時，#174）、預約人、
  * 有效天數、建立時間，有備註才顯示備註；還有有效日子的預約最下面直接有「取消／改派」。已取消的整張淡一點。
  */
-function ReservationCard({ row, onManage }: { row: ReservationRow; onManage: (() => void) | null }) {
-  const active = activeRangeNote(row);
+function ReservationCard({ row, today, onManage }: { row: ReservationRow; today: string; onManage: (() => void) | null }) {
+  const active = activeRangeNote(row, today);
   const byline = statusByline(row);
   return (
     <div className={row.status === "cancelled" ? styles.cancelled : undefined}>
       <ListCard
-        title={<div className={cardStyles.cardTitle}>{formatRangeLabel({ from: row.date, to: row.endDate })}</div>}
+        title={<div className={cardStyles.cardTitle}>{formatShortRangeLabel({ from: row.date, to: row.endDate }, today)}</div>}
         tag={<StatusTag row={row} />}
         more={null}
       >
@@ -169,7 +169,7 @@ export function ReservationsTable({
   truncated: boolean;
   limit: number;
   filter: ReservationFilterValues;
-  /** 台灣時間的今天，補登的預設日期 */
+  /** 台灣時間的今天：補登的預設日期，也用來判斷日期要不要加年份 */
   today: string;
   /** 登入者的使用者 id；系統管理員是 null */
   viewerUserId: number | null;
@@ -233,11 +233,11 @@ export function ReservationsTable({
       sortDirections: ["ascend", "descend", "ascend"],
       render: (_: string, r) => (
         <Flex vertical gap={2}>
-          <span style={{ whiteSpace: "nowrap" }}>{formatRangeLabel({ from: r.date, to: r.endDate })}</span>
+          <span style={{ whiteSpace: "nowrap" }}>{formatShortRangeLabel({ from: r.date, to: r.endDate }, today)}</span>
           {/* 有日子被取消或提早結束釋出時，另外寫出還有效的日子 */}
-          {activeRangeNote(r) && (
+          {activeRangeNote(r, today) && (
             <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
-              {activeRangeNote(r)}
+              {activeRangeNote(r, today)}
             </Typography.Text>
           )}
         </Flex>
@@ -410,7 +410,7 @@ export function ReservationsTable({
                 page={cardPage}
                 onPageChange={setCardPage}
                 empty={empty}
-                renderCard={(r) => <ReservationCard key={r.id} row={r} onManage={manageHandler(r)} />}
+                renderCard={(r) => <ReservationCard key={r.id} row={r} today={today} onManage={manageHandler(r)} />}
               />
             }
             table={
@@ -432,7 +432,7 @@ export function ReservationsTable({
       </Card>
 
       <Modal
-        title={dialog?.kind === "manage" ? `預約：${formatRangeLabel({ from: dialog.reservation.date, to: dialog.reservation.endDate })} ${dialog.reservation.liftLabel}` : "補登預約"}
+        title={dialog?.kind === "manage" ? `預約：${formatShortRangeLabel({ from: dialog.reservation.date, to: dialog.reservation.endDate }, today)} ${dialog.reservation.liftLabel}` : "補登預約"}
         open={dialogOpen}
         onCancel={() => setDialogOpen(false)}
         footer={null}
@@ -442,6 +442,7 @@ export function ReservationsTable({
         {dialog?.kind === "reserve" && (
           <ReserveForm
             key={openCount}
+            today={today}
             // 正在篩選某個廠區時，預設那個廠區
             initial={{ date: today, siteId: filter.site !== null && reserveSites.some((s) => s.id === filter.site) ? filter.site : undefined }}
             users={reserveUsers}

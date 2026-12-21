@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDaysToDate, addMonthsToDate, formatTaipeiDateTime, formatTaipeiDateTimeSeconds, formatTaipeiTime, taipeiDate, taipeiIsoString } from "./taipei-time";
+import { formatShortRangeLabel, addDaysToDate, addMonthsToDate, formatTaipeiDateTime, formatTaipeiDateTimeSeconds, formatTaipeiTime, taipeiDate, taipeiIsoString } from "./taipei-time";
 
 describe("台灣時間", () => {
   it("日期以 Asia/Taipei 計算，在 UTC 16:00 換日", () => {
@@ -39,5 +39,19 @@ describe("taipeiIsoString", () => {
 
   it("UTC 跨日時用台灣的日期", () => {
     expect(taipeiIsoString(new Date("2026-12-31T16:05:09Z"))).toBe("2027-01-01T00:05:09+08:00");
+  });
+});
+
+describe("列表用的一段日期（#186）", () => {
+  const today = "2026-12-21";
+
+  it("今年的日期只寫月日和星期", () => {
+    expect(formatShortRangeLabel({ from: "2026-12-20", to: "2026-12-20" }, today)).toBe("12/20（日）");
+    expect(formatShortRangeLabel({ from: "2026-12-20", to: "2026-12-25" }, today)).toBe("12/20（日）–12/25（五）");
+  });
+
+  it("不是今年的日期加上年份，跨年時只有不是今年的那一端加", () => {
+    expect(formatShortRangeLabel({ from: "2025-12-20", to: "2025-12-20" }, today)).toBe("2025/12/20（六）");
+    expect(formatShortRangeLabel({ from: "2026-12-30", to: "2027-01-02" }, today)).toBe("12/30（三）–2027/1/2（六）");
   });
 });
