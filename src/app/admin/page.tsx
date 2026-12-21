@@ -3,6 +3,7 @@ import { isDateString, taipeiDate } from "@/lib/taipei-time";
 import { TRADE_LABEL } from "@/reservation/types";
 import { app } from "@/server/app";
 import { BoardView, type BoardData } from "./board-view";
+import { lineNotificationLabel } from "./reservations/reservation-rows";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,7 @@ export default async function BoardPage({
 }: {
   searchParams: Promise<{ date?: string; site?: string; page?: string }>;
 }) {
-  await requireManager();
+  const viewer = await requireManager();
   const now = new Date();
   const today = taipeiDate(now);
   const { date: rawDate, site: rawSite, page: rawPage } = await searchParams;
@@ -49,10 +50,12 @@ export default async function BoardPage({
         reservationEnd: c.reservation?.endDate ?? null,
         activeFrom: c.reservation?.activeRange?.from ?? null,
         activeTo: c.reservation?.activeRange?.to ?? null,
+        userId: c.reservation?.userId ?? null,
         userName: c.reservation?.userName ?? null,
         userPhone: c.reservation?.userPhone ?? null,
         userTrade: c.reservation?.userTrade ? TRADE_LABEL[c.reservation.userTrade] : null,
         note: c.reservation?.note ?? "",
+        lineNotification: c.reservation?.lastNotification ? lineNotificationLabel(c.reservation.lastNotification, today) : null,
       })),
     })),
   };
@@ -60,6 +63,7 @@ export default async function BoardPage({
     <BoardView
       board={data}
       today={today}
+      viewerUserId={viewer.operator.userId}
       date={date}
       site={site?.id ?? null}
       // 停用的廠區不會有未除役的車，篩選只列出使用中的廠區

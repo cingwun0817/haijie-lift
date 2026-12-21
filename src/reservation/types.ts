@@ -355,6 +355,9 @@ export const RESERVATION_NOTE_MAX_LENGTH = 200;
 /** 查詢結果裡的預約，附上預約人目前的名字、電話和工種 */
 export type ReservationView = Reservation & { userName: string; userPhone: string | null; userTrade: Trade | null };
 
+/** 車況表上的預約：另外附上最近一次的 LINE 通知，沒有紀錄時是 null。只有管理者看得到車況表 */
+export type BoardReservation = ReservationView & { lastNotification: ReservationNotification | null };
+
 /** 某台自走車在某一天的狀態：可預約、已被預約、維修中、進場檢查中（還沒有車號，不能預約） */
 export type LiftDayState = "available" | "reserved" | "maintenance" | "pending_check";
 
@@ -383,7 +386,7 @@ export type Board = {
   page: number;
   lastPage: number;
   dates: string[];
-  rows: { lift: Lift; site: Site; cells: { date: string; state: LiftDayState; reservation: ReservationView | null }[] }[];
+  rows: { lift: Lift; site: Site; cells: { date: string; state: LiftDayState; reservation: BoardReservation | null }[] }[];
 };
 
 /** 報修狀態：待處理、已處理。 */

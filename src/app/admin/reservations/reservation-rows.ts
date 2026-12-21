@@ -3,7 +3,7 @@
 import { addDaysToDate, formatDatesLabel, formatRangeLabel, formatTaipeiShortDateTime } from "@/lib/taipei-time";
 import { endDateWindow } from "@/reservation/reservation-days";
 import type { ManagedReservation } from "./reservation-dialogs";
-import { liftLabel, RESERVATION_MAX_DAYS, type DateRange, type Reassignment, type ReassignmentHistory, type Reservation, type ReservationListItem, type ReservationNotification, type RuleError, type Site } from "@/reservation/types";
+import { liftLabel, RESERVATION_MAX_DAYS, type Actor, type DateRange, type Reservation, type ReservationListItem, type ReservationNotification, type ReservationNotificationResult, type RuleError, type Site, type Reassignment, type ReassignmentHistory } from "@/reservation/types";
 
 /** 列表上的狀態：有效、提早結束（使用者提早結束過，還有有效的日子）、已取消（每一天都取消了） */
 export type ReservationRowStatus = "active" | "ended_early" | "cancelled";
@@ -109,6 +109,36 @@ export function lineNotificationLabel(notification: ReservationNotification, tod
   };
 }
 
+/** 管理對話框在操作前的說明：取消、改派會不會發送 LINE 通知、發給誰。viewerUserId 是登入者的使用者 id，系統管理員是 null */
+export function notificationNotice(reservation: Pick<ManagedReservation, "userId" | "userName">, viewerUserId: number | null): string {
+  return reservation.userId === viewerUserId ? "這是你自己的預約，不會發送 LINE 通知" : `會發送 LINE 通知給${reservation.userName}`;
+}
+
+/**
+ * 取消或改派之後這次 LINE 通知的結果：results 是送出的通知，holderId 是預約人。
+ * 處理自己的預約時不發送；不是自己的預約、也沒有送出任何通知時是 null（不顯示）。
+ */
+export function notificationOutcome(
+  actor: Actor,
+  holderId: number,
+  results: readonly { result: "sent" | "failed" }[],
+): ReservationNotificationResult | null {
+  if (actor.type === "user" && actor.userId === holderId) return "skipped_self";
+  return results[0]?.result ?? null;
+}
+
+/** 完成畫面上這次 LINE 通知的結果；type 是提示框的樣式 */
+export function notificationResultView(result: ReservationNotificationResult, userName: string): { type: "success" | "error" | "info"; text: string } {
+  switch (result) {
+    case "sent":
+      return { type: "success", text: `已發送 LINE 通知給${userName}` };
+    case "failed":
+      return { type: "error", text: `LINE 通知發送失敗，請另外聯絡${userName}` };
+    case "skipped_self":
+      return { type: "info", text: "這是你自己的預約，不發送 LINE 通知" };
+  }
+}
+
 /** today 是台灣時間的今天（YYYY-MM-DD），判斷建立時間和 LINE 通知的時間要不要加年份 */
 export function reservationRow(item: ReservationListItem, today: string): ReservationRow {
   const r = item.reservation;
@@ -175,8 +205,10 @@ export function manageTarget(row: ReservationRow): ManagedReservation | null {
     activeTo: row.activeTo,
     liftId: row.liftId,
     liftLabel: `${row.liftLabel}（${row.liftName}）`,
+    userId: row.userId,
     userName: row.userName,
     note: row.note,
+    lineNotification: row.lineNotification,
   };
 }
 

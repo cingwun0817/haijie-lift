@@ -8,7 +8,7 @@ import { useState, useTransition, type ReactNode } from "react";
 import { formatRangeLabel } from "@/lib/taipei-time";
 import type { DateRange } from "@/reservation/types";
 import { DateRangePicker } from "../../date-pickers";
-import { ManageReservation, ReserveForm, type ManagedReservation, type SiteOption, type UserOption } from "./reservation-dialogs";
+import { LineNotificationText, manageModalProps, ManageReservation, ReserveForm, type ManagedReservation, type SiteOption, type UserOption } from "./reservation-dialogs";
 import { CardList, ListCard, ResponsiveList } from "../card-list/card-list";
 import cardStyles from "../card-list/card-list.module.css";
 import {
@@ -36,16 +36,6 @@ function StatusTag({ row }: { row: ReservationRow }) {
 function statusByline(row: ReservationRow): string | null {
   if (row.status === "cancelled") return row.cancelledByName ? `由 ${row.cancelledByName} 取消` : null;
   return `由 ${row.createdByName} 建立`;
-}
-
-/** 最近一次的 LINE 通知；發送失敗用紅字，沒有紀錄時不顯示 */
-function LineNotificationText({ row }: { row: ReservationRow }) {
-  if (!row.lineNotification) return null;
-  return (
-    <Typography.Text type={row.lineNotification.failed ? "danger" : "secondary"} style={{ fontSize: 12 }}>
-      {row.lineNotification.text}
-    </Typography.Text>
-  );
 }
 
 /** 車號下方的改派狀況（#174）；點文字（或用鍵盤）展開每一次改派，沒有改派過時不顯示 */
@@ -115,7 +105,7 @@ function ReservationCard({ row, onManage }: { row: ReservationRow; onManage: (()
         tag={<StatusTag row={row} />}
         more={null}
       >
-        <LineNotificationText row={row} />
+        {row.lineNotification && <LineNotificationText notification={row.lineNotification} fontSize={12} />}
         {active && <Typography.Text type="secondary">{active}</Typography.Text>}
         <CardField label="自走車">
           <span>
@@ -178,6 +168,7 @@ export function ReservationsTable({
   filter,
   defaultRange,
   today,
+  viewerUserId,
   options,
   reserveUsers,
   reserveSites,
@@ -191,6 +182,8 @@ export function ReservationsTable({
   defaultRange: DateRange;
   /** 台灣時間的今天，補登的預設日期 */
   today: string;
+  /** 登入者的使用者 id；系統管理員是 null */
+  viewerUserId: number | null;
   options: {
     users: Option<number>[];
     lifts: (Option<number> & { siteId: number })[];
@@ -210,10 +203,13 @@ export function ReservationsTable({
     filter.user !== null;
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
+  // 取消、改派處理中和完成畫面時鎖住，見 manageModalProps
+  const [dialogLocked, setDialogLocked] = useState(false);
   const [openCount, setOpenCount] = useState(0);
   const open = (next: Dialog) => {
     setDialog(next);
     setDialogOpen(true);
+    setDialogLocked(false);
     setOpenCount((n) => n + 1);
   };
   const done = () => {
@@ -322,7 +318,7 @@ export function ReservationsTable({
               {statusByline(r)}
             </Typography.Text>
           )}
-          <LineNotificationText row={r} />
+          {r.lineNotification && <LineNotificationText notification={r.lineNotification} fontSize={12} />}
         </Flex>
       ),
     },
@@ -457,6 +453,7 @@ export function ReservationsTable({
         onCancel={() => setDialogOpen(false)}
         footer={null}
         destroyOnHidden
+        {...manageModalProps(dialogLocked)}
       >
         {dialog?.kind === "reserve" && (
           <ReserveForm
@@ -475,7 +472,9 @@ export function ReservationsTable({
             key={openCount}
             reservation={dialog.reservation}
             today={today}
+            viewerUserId={viewerUserId}
             list={{ filter, onReveal: reveal }}
+            onLockChange={setDialogLocked}
             onClose={() => setDialogOpen(false)}
             onDone={done}
           />

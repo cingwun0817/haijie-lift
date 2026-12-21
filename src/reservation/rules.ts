@@ -2509,11 +2509,14 @@ export function createReservationRules(store: Store) {
     /**
      * 車況表：自走車 × 台灣時間的今天起第 page 段（每段 BOARD_PAGE_DAYS 天），依廠區分組；可以只看某個廠區。
      * page 沒有給時是第一段；超出範圍時見 boardPage。
+     * 每筆預約附上最近一次的 LINE 通知，整段用一次查詢取得；讀不到時留白，不影響車況表。
      */
     async board(now: Date, filter: { siteId?: number; page?: number } = {}): Promise<Board> {
       const page = boardPage(filter.page);
       const { from, to } = boardWindow(now, page);
       const { dates, rows } = await liftDays(from, to, filter.siteId);
+      const reservationIds = new Set(rows.flatMap((row) => row.days.flatMap((d) => (d.reservation ? [d.reservation.id] : []))));
+      const notificationById = await latestNotifications([...reservationIds]);
       return {
         page,
         lastPage: BOARD_LAST_PAGE,
@@ -2521,7 +2524,11 @@ export function createReservationRules(store: Store) {
         rows: rows.map(({ lift, site, days }) => ({
           lift,
           site,
-          cells: days.map((d, i) => ({ date: dates[i], state: d.state, reservation: d.reservation })),
+          cells: days.map((d, i) => ({
+            date: dates[i],
+            state: d.state,
+            reservation: d.reservation && { ...d.reservation, lastNotification: notificationById.get(d.reservation.id) ?? null },
+          })),
         })),
       };
     },
