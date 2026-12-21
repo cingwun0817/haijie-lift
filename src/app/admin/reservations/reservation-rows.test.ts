@@ -1,7 +1,7 @@
 // 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、補登時日期選擇器不能點的日子（#140）、連帶取消的日子（#74）、手機卡片（#141）、取消／改派預設的日子和過去的日子（#151）。
 import { describe, expect, it } from "vitest";
 import type { Lift, Reservation, ReservationListItem, Site } from "@/reservation/types";
-import { activeRangeNote, cancelledDaysItems, cardOrder, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, defaultManageDays, manageTarget, pastDays, reservationRow, reserveErrorView, revealFilter, segmentsOf, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
+import { activeRangeNote, cancelledDaysItems, cardOrder, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, defaultManageDays, lineNotificationLabel, manageTarget, pastDays, reservationRow, reserveErrorView, revealFilter, segmentsOf, type ReservationFilterValues, type ReservationRow } from "./reservation-rows";
 
 const north: Site = { id: 1, name: "北廠", status: "active" };
 const south: Site = { id: 2, name: "南廠", status: "active" };
@@ -33,7 +33,7 @@ function reservation(patch: Partial<Reservation>): Reservation {
 }
 
 function item(r: Reservation, lift = lift3, site = north): ReservationListItem {
-  return { reservation: r, lift, site, userName: "王小明", createdByName: "系統管理員", cancelledByName: r.status === "cancelled" ? "陳經理" : null };
+  return { reservation: r, lift, site, userName: "王小明", createdByName: "系統管理員", cancelledByName: r.status === "cancelled" ? "陳經理" : null, lastNotification: null };
 }
 
 /** 台灣時間的今天 */
@@ -430,5 +430,33 @@ describe("要處理的日子裡已經過去的日子（#151）", () => {
 
   it("全部未來：沒有過去的日子", () => {
     expect(pastDays({ from: "2026-12-22", to: "2026-12-23" }, today)).toBeNull();
+  });
+});
+
+describe("最近一次的 LINE 通知（#170）", () => {
+  const notification = { id: 1, reservationId: 1, event: "cancelled", result: "sent", occurredAt: new Date("2026-12-21T14:30:00+08:00") } as const;
+
+  it("寫出取消或改派、結果和時間；只有發送失敗標成失敗", () => {
+    expect(lineNotificationLabel(notification, TODAY)).toEqual({ text: "取消的 LINE 通知已發送 12/21 14:30", failed: false });
+    expect(lineNotificationLabel({ ...notification, event: "reassigned" }, TODAY)).toEqual({ text: "改派的 LINE 通知已發送 12/21 14:30", failed: false });
+    expect(lineNotificationLabel({ ...notification, event: "reassigned", result: "failed" }, TODAY)).toEqual({
+      text: "改派的 LINE 通知發送失敗 12/21 14:30",
+      failed: true,
+    });
+    expect(lineNotificationLabel({ ...notification, result: "skipped_self" }, TODAY)).toEqual({
+      text: "取消的 LINE 通知未發送（本人操作）12/21 14:30",
+      failed: false,
+    });
+  });
+
+  it("不是今年的通知，時間加上年份", () => {
+    expect(lineNotificationLabel(notification, "2027-01-05").text).toBe("取消的 LINE 通知已發送 2026/12/21 14:30");
+  });
+
+  it("列表的一列帶出通知的文字；沒有紀錄時是 null", () => {
+    const listed = item(reservation({}));
+
+    expect(rowOf(listed).lineNotification).toBeNull();
+    expect(rowOf({ ...listed, lastNotification: notification }).lineNotification).toEqual({ text: "取消的 LINE 通知已發送 12/21 14:30", failed: false });
   });
 });

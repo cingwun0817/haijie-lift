@@ -1,6 +1,6 @@
 import { UniqueViolationError, type Admin, type Store } from "./store";
 import { datesOf, summarizeReservation, type ReservationHeader } from "./reservation-days";
-import type { AuditEntry, AuditFilter, Lift, RegistrationDraft, RepairReport, ReservationDay, Site, UnchargedFine, UnchargedViolation, User } from "./types";
+import type { AuditEntry, AuditFilter, Lift, RegistrationDraft, RepairReport, ReservationDay, ReservationNotification, Site, UnchargedFine, UnchargedViolation, User } from "./types";
 
 type State = {
   sites: Site[];
@@ -9,12 +9,13 @@ type State = {
   registrationDrafts: RegistrationDraft[];
   reservations: ReservationHeader[];
   reservationDays: ReservationDay[];
+  reservationNotifications: ReservationNotification[];
   repairReports: RepairReport[];
   unchargedViolations: UnchargedViolation[];
   unchargedFines: UnchargedFine[];
   auditLog: AuditEntry[];
   admins: Admin[];
-  nextId: { site: number; lift: number; user: number; reservation: number; repair: number; uncharged: number; fine: number; audit: number; admin: number };
+  nextId: { site: number; lift: number; user: number; reservation: number; notification: number; repair: number; uncharged: number; fine: number; audit: number; admin: number };
 };
 
 /** 依建立時間由新到舊、再依 id 由大到小排序 */
@@ -79,12 +80,13 @@ export function createMemoryStore(): Store {
     registrationDrafts: [],
     reservations: [],
     reservationDays: [],
+    reservationNotifications: [],
     repairReports: [],
     unchargedViolations: [],
     unchargedFines: [],
     auditLog: [],
     admins: [],
-    nextId: { site: 1, lift: 1, user: 1, reservation: 1, repair: 1, uncharged: 1, fine: 1, audit: 1, admin: 1 },
+    nextId: { site: 1, lift: 1, user: 1, reservation: 1, notification: 1, repair: 1, uncharged: 1, fine: 1, audit: 1, admin: 1 },
   };
 
   // 交易以快照實作；為了不讓一個交易的撤回蓋掉別人的寫入，
@@ -350,6 +352,21 @@ export function createMemoryStore(): Store {
       },
     },
 
+    reservationNotifications: {
+      async insert(notifications) {
+        // 和 MariaDB 的外鍵一致：有任何一筆預約不存在時，全部不寫入
+        const missing = notifications.find((n) => !state.reservations.some((r) => r.id === n.reservationId));
+        if (missing) throw new Error(`預約 ${missing.reservationId} 不存在`);
+        for (const n of notifications) state.reservationNotifications.push(structuredClone({ id: state.nextId.notification++, ...n }));
+      },
+      async latest(reservationIds) {
+        const wanted = new Set(reservationIds);
+        // 依 id 由小到大新增，所以後面的蓋掉前面的
+        const last = new Map(state.reservationNotifications.filter((n) => wanted.has(n.reservationId)).map((n) => [n.reservationId, n]));
+        return [...last.values()].sort((a, b) => a.reservationId - b.reservationId).map((n) => structuredClone(n));
+      },
+    },
+
     repairReports: {
       async insert(input) {
         const report: RepairReport = structuredClone({
@@ -515,6 +532,7 @@ export function createMemoryStore(): Store {
     users: locked(inTx.users),
     registrationDrafts: locked(inTx.registrationDrafts),
     reservations: locked(inTx.reservations),
+    reservationNotifications: locked(inTx.reservationNotifications),
     repairReports: locked(inTx.repairReports),
     unchargedViolations: locked(inTx.unchargedViolations),
     unchargedFines: locked(inTx.unchargedFines),

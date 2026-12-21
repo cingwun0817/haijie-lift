@@ -16,6 +16,7 @@ import type {
   Reservation,
   ReservationDay,
   ReservationFilter,
+  ReservationNotification,
   Site,
   SiteStatus,
   UnchargedFine,
@@ -43,6 +44,8 @@ export type NewReservation = Pick<
 
 /** 預約（或改派、拆段出去的那段）記下的自走車：哪台車、當時的廠區、車號和出廠序號 */
 export type ReservationLift = Pick<Reservation, "liftId" | "siteId" | "liftCode" | "liftSerialNumber">;
+
+export type NewReservationNotification = Omit<ReservationNotification, "id">;
 
 export type NewRepairReport = Pick<RepairReport, "liftId" | "siteId" | "reporterId" | "description" | "createdAt">;
 
@@ -223,6 +226,14 @@ export interface Store {
      * 在交易中呼叫時鎖住這些日子直到交易結束，其他交易不能同時取消它們。
      */
     lockActiveDaysForUser(userId: number, from: string): Promise<ReservationDay[]>;
+  };
+
+  /** 預約的 LINE 通知發送紀錄：只能新增和查詢 */
+  reservationNotifications: {
+    /** 依順序新增幾筆紀錄，全部成立或全部不成立；空陣列時不做任何事 */
+    insert(notifications: readonly NewReservationNotification[]): Promise<void>;
+    /** 這些預約各自最近一次（id 最大）的紀錄，依預約 id 排序；沒有紀錄的預約不在結果裡。一次查詢取得 */
+    latest(reservationIds: readonly number[]): Promise<ReservationNotification[]>;
   };
 
   repairReports: {

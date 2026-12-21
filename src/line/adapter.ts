@@ -13,7 +13,7 @@ import {
   userCanEndEarly,
   type ReservationRules,
 } from "@/reservation/rules";
-import { isTrade, liftLabel, TRADE_LABEL, TRADES, type DateRange, type LiftDay, type MyReservation, type Notification, type Reservation, type RuleError, type RegistrationDraft, type Site, type Trade, type User } from "@/reservation/types";
+import { isTrade, liftLabel, TRADE_LABEL, TRADES, type DateRange, type LiftDay, type MyReservation, type Notification, type NotificationKind, type NotificationRecordTarget, type Reservation, type RuleError, type RegistrationDraft, type Site, type Trade, type User } from "@/reservation/types";
 import type { LineClient, LineMessage, PostbackAction } from "./client";
 import type { MessageEvent, PostbackEvent, WebhookBody, WebhookEvent } from "./events";
 import { listLiftLabel } from "./flex";
@@ -326,6 +326,12 @@ function groupBySite(days: LiftDay[]): { site: Site; days: LiftDay[] }[] {
   }
   return [...groups.values()];
 }
+
+/** 一則通知的發送結果；reservationIds 是留下紀錄的預約，不留紀錄的通知是空陣列 */
+export type DeliveryResult = { userId: number; kind: NotificationKind; result: "sent" | "failed"; reservationIds: number[] };
+
+/** 送出一批通知的結果：成功和失敗的則數，以及依送出順序的每一則 */
+export type DeliveryReport = { delivered: number; failed: number; results: DeliveryResult[] };
 
 function notificationMessages(notification: Notification, platformUrl: string | null): LineMessage[] {
   switch (notification.kind) {
@@ -942,22 +948,36 @@ export function createLineAdapter({
     }
   }
 
-  /** 把預約規則模組產生的通知推播給收件的使用者。推播失敗只記錄，不丟出錯誤。 */
-  async function deliverNotifications(notifications: Notification[]): Promise<{ delivered: number; failed: number }> {
-    let delivered = 0;
-    let failed = 0;
+  /**
+   * 把預約規則模組產生的通知推播給收件的使用者，並替受影響的預約留下發送紀錄，回報每一則的結果。
+   * 推播失敗、存紀錄失敗都只寫進伺服器記錄，不丟出錯誤；存紀錄失敗不影響回報的結果。
+   */
+  async function deliverNotifications(notifications: Notification[]): Promise<DeliveryReport> {
+    const results: DeliveryResult[] = [];
     for (const notification of notifications) {
+      let result: DeliveryResult["result"] = "sent";
       try {
         const user = await rules.queries.findUser(notification.userId);
         if (!user) throw new Error(`找不到使用者 ${notification.userId}`);
         await client.push(user.lineUserId, notificationMessages(notification, platformUrl));
-        delivered++;
       } catch (err) {
-        failed++;
+        result = "failed";
         console.error("[line] 推播失敗", notification, err);
       }
+      const record = "record" in notification ? notification.record : null;
+      if (record) await recordDelivery(record, result);
+      results.push({ userId: notification.userId, kind: notification.kind, result, reservationIds: record?.reservationIds ?? [] });
     }
-    return { delivered, failed };
+    const failed = results.filter((r) => r.result === "failed").length;
+    return { delivered: results.length - failed, failed, results };
+  }
+
+  async function recordDelivery(record: NotificationRecordTarget, result: DeliveryResult["result"]): Promise<void> {
+    try {
+      await rules.commands.recordNotificationDelivery(now(), record, result);
+    } catch (err) {
+      console.error("[line] 存 LINE 通知紀錄失敗", record, result, err);
+    }
   }
 
   async function handleEvent(event: WebhookEvent): Promise<void> {
@@ -992,7 +1012,7 @@ export function createLineAdapter({
     /** 不經簽章驗證直接處理一個事件；只給開發模式使用。 */
     handleEvent,
 
-    /** 把預約規則模組產生的通知推播給收件的使用者。推播失敗只記錄，不丟出錯誤。 */
+    /** 把預約規則模組產生的通知推播給收件的使用者，留下發送紀錄並回報每一則的結果；失敗不丟出錯誤。 */
     deliverNotifications,
   };
 }
