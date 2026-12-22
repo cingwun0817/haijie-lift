@@ -1,6 +1,6 @@
 import { UniqueViolationError, type Admin, type Store } from "./store";
 import { datesOf, summarizeReservation, type ReservationHeader } from "./reservation-days";
-import type { AuditEntry, AuditFilter, Lift, RegistrationDraft, RepairReport, ReservationDay, ReservationNotification, Site, UnchargedFine, UnchargedViolation, User } from "./types";
+import { compareLiftCode, type AuditEntry, type AuditFilter, type Lift, type RegistrationDraft, type RepairReport, type ReservationDay, type ReservationNotification, type Site, type UnchargedFine, type UnchargedViolation, type User } from "./types";
 
 type State = {
   sites: Site[];
@@ -50,12 +50,6 @@ function newDay(header: ReservationHeader, date: string): ReservationDay {
 /** 以字碼比較（和 MariaDB 的 utf8mb4_bin 一致） */
 function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
-}
-
-/** 依車號排序；沒有車號的排在最後 */
-function compareCode(a: string | null, b: string | null): number {
-  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
-  return compare(a, b);
 }
 
 /** 自走車和其他車的車號（同一廠區內，沒有車號的不衝突）或出廠序號重複時丟出唯一性錯誤 */
@@ -195,7 +189,7 @@ export function createMemoryStore(): Store {
         return lift ? { ...lift } : null;
       },
       async list() {
-        return state.lifts.map((l) => ({ ...l })).sort((a, b) => compareCode(a.code, b.code) || a.id - b.id);
+        return state.lifts.map((l) => ({ ...l })).sort((a, b) => compareLiftCode(a.code, b.code) || a.id - b.id);
       },
     },
 

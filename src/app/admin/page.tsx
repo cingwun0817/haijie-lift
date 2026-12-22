@@ -2,6 +2,7 @@ import { requireManager } from "@/auth/session";
 import { isDateString, taipeiDate } from "@/lib/taipei-time";
 import { TRADE_LABEL } from "@/reservation/types";
 import { app } from "@/server/app";
+import { siteFilterOptions } from "./board-rows";
 import { BoardView, type BoardData } from "./board-view";
 import { lineNotificationLabel, reassignmentLabel } from "./reservations/reservation-rows";
 
@@ -22,8 +23,8 @@ export default async function BoardPage({
   const { date: rawDate, site: rawSite, boardFrom } = await searchParams;
   const date = rawDate && isDateString(rawDate) ? rawDate : today;
   const { rules } = app();
-  const sites = await rules.queries.listSites();
-  // 不認得的廠區一律當作「全部」
+  const sites = siteFilterOptions(await rules.queries.listSites());
+  // 不認得的、已停用的廠區一律當作「全部」
   const site = sites.find((s) => String(s.id) === rawSite);
   const filter = { siteId: site?.id };
   const [board, available, openRepairs, activeUsers] = await Promise.all([
@@ -38,14 +39,17 @@ export default async function BoardPage({
     dates: board.dates,
     lastStart: board.lastStart,
     hasNext: board.hasNext,
-    rows: board.rows.map(({ lift, site, cells }) => ({
-      lift: { id: lift.id, code: lift.code, serialNumber: lift.serialNumber, name: lift.name, siteId: site.id, siteName: site.name },
-      openRepairs: openRepairs[lift.id] ?? 0,
+    rows: board.rows.map(({ lift, site, code, current, cells }) => ({
+      lift: { id: lift.id, code, serialNumber: lift.serialNumber, name: lift.name, siteId: site.id, siteName: site.name },
+      current,
+      // 報修是車子現在的狀況，只標示在現在廠區的那一列
+      openRepairs: current ? (openRepairs[lift.id] ?? 0) : 0,
       cells: cells.map((c) => ({
         date: c.date,
         state: c.state,
         canReserve: c.canReserve,
         canManage: c.canManage,
+        elsewhereSiteName: c.elsewhereSiteName,
         reservationId: c.reservation?.id ?? null,
         reservationStart: c.reservation?.startDate ?? null,
         reservationEnd: c.reservation?.endDate ?? null,
@@ -68,8 +72,7 @@ export default async function BoardPage({
       viewerUserId={viewer.operator.userId}
       date={date}
       site={site?.id ?? null}
-      // 停用的廠區不會有未除役的車，篩選只列出使用中的廠區
-      sites={sites.filter((s) => s.status === "active").map((s) => ({ id: s.id, name: s.name }))}
+      sites={sites}
       users={activeUsers.map((u) => ({ id: u.id, name: u.name }))}
       available={available.map(({ lift, site }) => ({
         id: lift.id,

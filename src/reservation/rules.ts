@@ -26,12 +26,14 @@ import {
   SITE_NAME_MAX_LENGTH,
   USER_NAME_MAX_LENGTH,
   type Actor,
+  compareLiftCode,
   liftCodeLabel,
   liftLabel,
   type AuditEntry,
   type AuditFilter,
   type Board,
   type BoardCellState,
+  type BoardRow,
   type CommandContext,
   type CommandResult,
   type DateRange,
@@ -300,14 +302,56 @@ export function boardWindow(now: Date, startDate?: string): DateRange {
 }
 
 /**
- * 車況表一格的狀態。今天和之後照車子目前的狀態（和 dayStatus 相同）；過去的日子不看車子現在是不是維修中或進場檢查中：
- * 有預約就是 reserved，沒有預約時依現在能不能補登分成 available 和 empty。
+ * 車況表現在廠區那一列的一格的狀態。今天和之後照車子目前的狀態（和 dayStatus 相同）；過去的日子不看車子現在是不是維修中或進場檢查中：
+ * 有預約就是 reserved（預約記在別的廠區時是 reserved_elsewhere），沒有預約時依現在能不能補登分成 available 和 empty。
  */
-function boardCellState({ lift, state, reservation }: LiftDay, past: boolean): BoardCellState {
+function boardCellState({ lift, site, state, reservation }: LiftDay, past: boolean): BoardCellState {
   if (!past) return state;
-  if (reservation) return "reserved";
+  if (reservation) return reservation.siteId === site.id ? "reserved" : "reserved_elsewhere";
   // 補登的規則看車子現在的狀態，和日期無關（見 adminReserve）
   return lift.status === "available" && lift.code !== null ? "available" : "empty";
+}
+
+/** 車況表的一列，預約還沒有附上 LINE 通知和改派經過 */
+type BoardRowDraft = Omit<BoardRow, "cells"> & { cells: { state: BoardCellState; reservation: ReservationView | null; elsewhereSiteName: string | null }[] };
+
+/**
+ * 一台車在車況表上的列：現在的廠區一列，過去的日子（pastDays 天，從這一段的第一天算起）有預約記在別的廠區時，每個舊廠區再各一列。
+ * 舊廠區的列只有記在那裡的預約，其餘都是不能補登的空格（補登會記到現在的廠區）；車號用這一段裡最近一筆預約的。
+ */
+function boardRowsOf(
+  { lift, site, days }: { lift: Lift; site: Site; days: LiftDay[] },
+  pastDays: number,
+  sitesById: ReadonlyMap<number, Site>,
+): BoardRowDraft[] {
+  const current: BoardRowDraft = {
+    lift,
+    site,
+    code: lift.code,
+    current: true,
+    cells: days.map((d, i) => {
+      const state = boardCellState(d, i < pastDays);
+      return state === "reserved_elsewhere"
+        ? { state, reservation: null, elsewhereSiteName: sitesById.get(d.reservation!.siteId)?.name ?? "" }
+        : { state, reservation: d.reservation, elsewhereSiteName: null };
+    }),
+  };
+  // 日期由舊到新，後面的車號蓋掉前面的，留下最近一筆的
+  const formerCodes = new Map<number, string>();
+  for (const { reservation: r } of days.slice(0, pastDays)) {
+    if (r && r.siteId !== site.id) formerCodes.set(r.siteId, r.liftCode);
+  }
+  const former = [...formerCodes].flatMap(([siteId, code]): BoardRowDraft[] => {
+    const formerSite = sitesById.get(siteId);
+    if (!formerSite) return [];
+    const cells = days.map(({ reservation: r }, i): BoardRowDraft["cells"][number] =>
+      i < pastDays && r?.siteId === siteId
+        ? { state: "reserved", reservation: r, elsewhereSiteName: null }
+        : { state: "empty", reservation: null, elsewhereSiteName: null },
+    );
+    return [{ lift, site: formerSite, code, current: false, cells }];
+  });
+  return [current, ...former];
 }
 
 /**
@@ -2453,13 +2497,13 @@ export function createReservationRules(store: Store) {
 
   /**
    * from 到 to（含）的車況：每台未除役的自走車，每一天的狀態與預約人。
-   * 依廠區名稱、再依編號排序；給了 siteId 時只列出那個廠區的車。lookups 是這次查到的全部使用者、自走車和廠區。
+   * 依廠區名稱、再依編號排序；給了 siteId 時只列出那個廠區的車。sites 是全部廠區（依名稱排序），lookups 是這次查到的全部使用者、自走車和廠區。
    */
   async function liftDays(
     from: string,
     to: string,
     siteId?: number,
-  ): Promise<{ dates: string[]; rows: { lift: Lift; site: Site; days: LiftDay[] }[]; lookups: AuditLookups }> {
+  ): Promise<{ dates: string[]; rows: { lift: Lift; site: Site; days: LiftDay[] }[]; sites: Site[]; lookups: AuditLookups }> {
     const [sites, lifts, days, reservations, users] = await Promise.all([
       store.sites.list(),
       store.lifts.list(),
@@ -2494,7 +2538,7 @@ export function createReservationRules(store: Store) {
           return { lift, site, state, reservation };
         }),
       }));
-    return { dates, rows, lookups: { users: byUserId, lifts: new Map(lifts.map((l) => [l.id, l])), sites: sitesById } };
+    return { dates, rows, sites, lookups: { users: byUserId, lifts: new Map(lifts.map((l) => [l.id, l])), sites: sitesById } };
   }
 
   const auditCommands = {
@@ -2563,16 +2607,27 @@ export function createReservationRules(store: Store) {
     },
 
     /**
-     * 車況表：自走車 × 從 startDate 起 BOARD_PAGE_DAYS 天，依廠區分組；可以只看某個廠區。
-     * startDate 沒有給、無效或太晚時見 boardWindow；過去的日子怎麼顯示見 boardCellState。
+     * 車況表：自走車 × 從 startDate 起 BOARD_PAGE_DAYS 天，依廠區分組；可以只看某個廠區（依那一列的廠區，不是車子現在的廠區）。
+     * startDate 沒有給、無效或太晚時見 boardWindow；過去的日子怎麼顯示、換過廠區的車怎麼列見 boardCellState 和 boardRowsOf。
      * 每筆預約附上最近一次的 LINE 通知和改派經過，整段一起取得，不逐格、逐筆查；讀不到時留白，不影響車況表。
      */
     async board(now: Date, filter: { siteId?: number; startDate?: string } = {}): Promise<Board> {
       const today = taipeiDate(now);
       const lastStart = boardLastStart(now);
       const { from, to } = boardWindow(now, filter.startDate);
-      const { dates, rows, lookups } = await liftDays(from, to, filter.siteId);
-      const reservations = new Map(rows.flatMap((row) => row.days.flatMap((d) => (d.reservation ? [[d.reservation.id, d.reservation]] : []))));
+      // 換過廠區的車也要列在舊廠區，所以先查全部的車，排好列之後才依廠區篩選
+      const { dates, rows: lifts, sites, lookups } = await liftDays(from, to);
+      const pastDays = dates.filter((d) => d < today).length;
+      const siteOrder = new Map(sites.map((s, i) => [s.id, i]));
+      const sitesById = new Map(sites.map((s) => [s.id, s]));
+      const rows = lifts
+        .flatMap((row) => boardRowsOf(row, pastDays, sitesById))
+        .filter((row) => filter.siteId === undefined || row.site.id === filter.siteId)
+        .sort(
+          (a, b) =>
+            (siteOrder.get(a.site.id) ?? 0) - (siteOrder.get(b.site.id) ?? 0) || compareLiftCode(a.code, b.code) || a.lift.id - b.lift.id,
+        );
+      const reservations = new Map(rows.flatMap((row) => row.cells.flatMap((d) => (d.reservation ? [[d.reservation.id, d.reservation]] : []))));
       const [notificationById, reassignments] = await Promise.all([
         latestNotifications([...reservations.keys()]),
         reassignmentsOf([...reservations.values()], lookups),
@@ -2581,23 +2636,20 @@ export function createReservationRules(store: Store) {
         dates,
         lastStart,
         hasNext: to < lastStart,
-        rows: rows.map(({ lift, site, days }) => ({
-          lift,
-          site,
-          cells: days.map((d, i) => {
-            const state = boardCellState(d, dates[i] < today);
-            return {
-              date: dates[i],
-              state,
-              canReserve: state === "available",
-              canManage: state === "reserved",
-              reservation: d.reservation && {
-                ...d.reservation,
-                lastNotification: notificationById.get(d.reservation.id) ?? null,
-                reassignments: reassignments(d.reservation).reassignments,
-              },
-            };
-          }),
+        rows: rows.map((row) => ({
+          ...row,
+          cells: row.cells.map(({ state, reservation, elsewhereSiteName }, i) => ({
+            date: dates[i],
+            state,
+            canReserve: state === "available",
+            canManage: state === "reserved",
+            reservation: reservation && {
+              ...reservation,
+              lastNotification: notificationById.get(reservation.id) ?? null,
+              reassignments: reassignments(reservation).reassignments,
+            },
+            elsewhereSiteName,
+          })),
         })),
       };
     },
