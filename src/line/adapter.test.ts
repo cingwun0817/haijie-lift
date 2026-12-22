@@ -1044,7 +1044,7 @@ describe("預約自走車", () => {
 
     await send(postback("U1", quickReplies().at(-1)!.data));
 
-    expect(lastReply()).toEqual([{ type: "text", text: "好的，這次不預約了。要預約時，請重新點「預約自走車」。" }]);
+    expect(lastReply()).toEqual([{ type: "text", text: "好的，這次不預約了，已經成立的預約不受影響。要預約時，請重新點「預約自走車」。" }]);
     expect((await rules.queries.myReservations(u1.id, now)).map((m) => m.reservation.startDate)).toEqual(["2026-12-20"]);
     expect(await rules.queries.listAuditLog()).toHaveLength(audits);
   });
@@ -1057,7 +1057,7 @@ describe("預約自走車", () => {
     await send(postback("U1", (book as { data: string }).data));
 
     await send(postback("U1", quickReplies().at(-1)!.data));
-    expect(lastReplyText()).toBe("好的，這次不預約了。要預約時，請重新點「預約自走車」。");
+    expect(lastReplyText()).toBe("好的，這次不預約了，已經成立的預約不受影響。要預約時，請重新點「預約自走車」。");
     await send(text("U1", "早上 7 點到場"));
 
     expect(lastReplyText()).toContain("請使用下方選單");
@@ -1072,7 +1072,7 @@ describe("預約自走車", () => {
     await send(postback("U1", (book as { data: string }).data));
 
     await send(text("U1", " 算了 "));
-    expect(lastReplyText()).toBe("好的，這次不預約了。要預約時，請重新點「預約自走車」。");
+    expect(lastReplyText()).toBe("好的，這次不預約了，已經成立的預約不受影響。要預約時，請重新點「預約自走車」。");
     await send(text("U1", "早上 7 點到場"));
 
     expect(lastReplyText()).toContain("請使用下方選單");

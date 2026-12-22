@@ -341,8 +341,8 @@ export const replies = {
     textWithQuickReply("請用文字回覆備註；不用備註的話，按下方的「不用備註」直接預約；不預約了的話，按「算了」。", [skip, giveUp]),
   reservationNoteInvalid: (reason: string, skip: PostbackAction, giveUp: PostbackAction) =>
     textWithQuickReply(`${reason}，請重新輸入備註；不用備註的話，按下方的「不用備註」直接預約；不預約了的話，按「算了」。`, [skip, giveUp]),
-  /** 預約流程中按「算了」：還沒有建立預約，不用再確認 */
-  reserveGivenUp: () => text("好的，這次不預約了。要預約時，請重新點「預約自走車」。"),
+  /** 預約流程中按「算了」：還沒有建立預約，不用再確認。選廠區的卡片會留在聊天室，預約成功後仍按得到，所以寫明不影響已經成立的預約 */
+  reserveGivenUp: () => text("好的，這次不預約了，已經成立的預約不受影響。要預約時，請重新點「預約自走車」。"),
 
   /**
    * 預約成功的收據：日期範圍（含天數）、廠區、自走車、備註，附「我的預約」和「同一段日期再預約一台」（another）按鈕；
