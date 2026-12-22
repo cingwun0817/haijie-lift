@@ -13,6 +13,7 @@ import {
   userCanCancel,
   userCanEndEarly,
   type ReservationRules,
+  type UnchargedCandidate,
 } from "@/reservation/rules";
 import { isTrade, liftLabel, TRADE_LABEL, TRADES, type DateRange, type Lift, type LiftDay, type MyReservation, type Notification, type NotificationKind, type NotificationRecordTarget, type Reservation, type RuleError, type RegistrationDraft, type Site, type Trade, type User } from "@/reservation/types";
 import type { LineClient, LineMessage, PostbackAction } from "./client";
@@ -310,12 +311,13 @@ export function unchargedLiftAction(liftId: number, label: string): PostbackActi
   };
 }
 
-function unchargedConfirmAction(liftId: number, usageDate: string, userId: number): PostbackAction {
+/** 成立未充電回報的按鈕：確認卡上的「確認」，或選擇記給誰時的人名。data 的格式要能接受以前發出的卡片 */
+function unchargedConfirmAction(liftId: number, { usageDate, user }: UnchargedCandidate, label = "確認", displayText = label): PostbackAction {
   return {
     type: "postback",
-    label: "確認",
-    data: new URLSearchParams({ action: UNCHARGED_CONFIRM_ACTION, lift: String(liftId), date: usageDate, user: String(userId) }).toString(),
-    displayText: "確認",
+    label,
+    data: new URLSearchParams({ action: UNCHARGED_CONFIRM_ACTION, lift: String(liftId), date: usageDate, user: String(user.id) }).toString(),
+    displayText,
   };
 }
 
@@ -348,7 +350,7 @@ export type DeliveryResult = { userId: number; kind: NotificationKind; result: "
 /** 送出一批通知的結果：成功和失敗的則數，以及依送出順序的每一則 */
 export type DeliveryReport = { delivered: number; failed: number; results: DeliveryResult[] };
 
-function notificationMessages(notification: Notification, platformUrl: string | null): LineMessage[] {
+function notificationMessages(notification: Notification, platformUrl: string | null, today: string): LineMessage[] {
   switch (notification.kind) {
     case "user.activated":
       return [replies.activated(platformUrl)];
@@ -361,7 +363,7 @@ function notificationMessages(notification: Notification, platformUrl: string | 
     case "reservation.reassigned":
       return [replies.reassigned(notification.range, notification.from, notification.to)];
     case "uncharged.recorded":
-      return [replies.unchargedRecordedNotice(notification.usageDate, notification.lift, notification.monthCount)];
+      return [replies.unchargedRecordedNotice(notification.usageDate, notification.lift, notification.monthCount, today)];
     case "uncharged.revoked":
       return [replies.unchargedRevokedNotice(notification.usageDate, notification.lift, notification.reason, notification.monthCount)];
   }
@@ -503,7 +505,7 @@ export function createLineAdapter({
     return [replies.unchargedPickSite(groups.map(({ site, days }) => ({ site, lifts: days.length })), unchargedSiteAction)];
   }
 
-  /** 選好廠區：列出這個廠區可以回報的車（維修中的也列），各附「未充電」按鈕；最近使用日已經有人回報的標成「已回報」 */
+  /** 選好廠區：列出這個廠區可以回報的車（維修中的也列），各附「未充電」按鈕；今天回報過、或可以記給的人都已經有人回報的標成「已回報」 */
   async function onUnchargedSite(user: User, params: URLSearchParams): Promise<LineMessage[]> {
     if (!canReportUncharged(user)) return [replies.unchargedFailed("只有工種是工務的人或管理者可以做未充電回報")];
     const siteId = idParam(params, "site");
@@ -517,17 +519,29 @@ export function createLineAdapter({
     ];
   }
 
-  /** 選好車：確認卡列出車、使用日和會被記違規的使用者；不能回報（沒有使用紀錄、已有人回報等）時回覆原因 */
+  /** 選好車：確認卡列出車、使用日和會被記違規的使用者，今天和前一個使用日是不同人時由回報的人選；不能回報（沒有使用紀錄、已有人回報等）時回覆原因 */
   async function onUnchargedLift(user: User, params: URLSearchParams): Promise<LineMessage[]> {
     const liftId = idParam(params, "lift");
     if (liftId === null) return [replies.unchargedFailed("找不到這台自走車，或它已經除役")];
-    const preview = await rules.queries.previewUncharged(asUser(user), liftId);
+    const ctx = asUser(user);
+    const preview = await rules.queries.previewUncharged(ctx, liftId);
     if (!preview.ok) return [replies.unchargedFailed(preview.error.message)];
-    const target = preview.value;
-    return [replies.confirmUncharged(target, unchargedConfirmAction(target.lift.id, target.usageDate, target.user.id), UNCHARGED_CANCEL)];
+    const { lift, site, candidates } = preview.value;
+    if (candidates.length > 1) {
+      return [
+        replies.chooseUnchargedUser(
+          preview.value,
+          taipeiDate(ctx.now),
+          (candidate, label, displayText) => unchargedConfirmAction(lift.id, candidate, label, displayText),
+          UNCHARGED_CANCEL,
+        ),
+      ];
+    }
+    const [only] = candidates;
+    return [replies.confirmUncharged({ lift, site, ...only }, unchargedConfirmAction(lift.id, only), UNCHARGED_CANCEL)];
   }
 
-  /** 確認卡上按「確認」：成立違規、回覆「已記錄」並推播給當事人；資料變動或已有人回報時回覆原因 */
+  /** 確認卡上按「確認」或人名：成立違規、回覆「已記錄」並推播給當事人；資料變動或已有人回報時回覆原因 */
   async function onUnchargedConfirm(user: User, params: URLSearchParams): Promise<LineMessage[]> {
     const liftId = idParam(params, "lift");
     const userId = idParam(params, "user");
@@ -1026,7 +1040,7 @@ export function createLineAdapter({
       try {
         const user = await rules.queries.findUser(notification.userId);
         if (!user) throw new Error(`找不到使用者 ${notification.userId}`);
-        await client.push(user.lineUserId, notificationMessages(notification, platformUrl));
+        await client.push(user.lineUserId, notificationMessages(notification, platformUrl, taipeiDate(now())));
       } catch (err) {
         result = "failed";
         console.error("[line] 推播失敗", notification, err);

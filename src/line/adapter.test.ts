@@ -2509,7 +2509,7 @@ describe("未充電回報", () => {
     await reserveFor(hua.id, a01.id, "2026-12-12");
     const oldCard = await pickUnchargedLift("U1", "A-01");
     const today = await reserveFor(ming.id, a01.id, "2026-12-13");
-    await send(postback("U1", confirmButton(await pickUnchargedLift("U1", "A-01"))));
+    await send(postback("U1", buttonData(await pickUnchargedLift("U1", "A-01"), "記給 王小明")));
     expect(lastReplyText()).toContain("已記給 王小明");
     await rules.commands.adminCancelReservation(admin, today.id);
 
@@ -2570,6 +2570,160 @@ describe("未充電回報", () => {
       ["2026-12-22", ming.id, "記錯人"],
       ["2026-12-22", ming.id, null],
     ]);
+  });
+
+  /** A-01 今天（12/13）是王小明（U2）、前一個使用日 12/12 是李小華（U4）；U1 是工務 */
+  async function twoCandidates(names: { today?: string; previous?: string } = {}) {
+    const a01 = await createLift("A-01", "一號車");
+    const ming = await activeUser("U2", names.today ?? "王小明");
+    const hua = await activeUser("U4", names.previous ?? "李小華");
+    await worker("U1", "陳工務");
+    await reserveFor(hua.id, a01.id, "2026-12-12");
+    await reserveFor(ming.id, a01.id, "2026-12-13");
+    client.sent.length = 0;
+    return { a01, ming, hua };
+  }
+
+  /** 確認卡上文字開頭是 prefix 的按鈕的 data */
+  function buttonData(card: ReturnType<typeof bubbles>[number], prefix: string) {
+    const button = card.buttons.find((b) => b.label.startsWith(prefix));
+    if (!button || button.type !== "postback") throw new Error(`找不到按鈕：${prefix}`);
+    return button.data;
+  }
+
+  const pushed = () => client.sent.flatMap((s) => (s.kind === "push" ? [[s.to, s.messages.map((m) => (m.type === "flex" ? m.altText : m.text))]] : []));
+
+  it("今天和前一個使用日是不同人：一張卡列出車和兩個人的使用日與名字，按鈕是記給兩個人和不回報了，兩個人的按鈕樣式相同", async () => {
+    await twoCandidates();
+
+    const card = await pickUnchargedLift("U1", "A-01");
+
+    expect(lastReply()).toHaveLength(1);
+    expect(card.texts).toEqual(expect.arrayContaining(["北廠 A-01（一號車）", "12/13（日）今天", "王小明", "12/12（六）", "李小華"]));
+    expect(card.texts).not.toContain("已有人回報");
+    expect(card.buttons.map((b) => b.label)).toEqual(["記給 王小明（今天 12/13）", "記給 李小華（12/12）", "不回報了"]);
+    const [today, previous] = flatten((lastReply()[0] as FlexMessage).contents).filter((p): p is FlexButton => p.type === "button");
+    expect({ ...today, action: null }).toEqual({ ...previous, action: null });
+    expect(await store.unchargedViolations.list()).toEqual([]);
+  });
+
+  it("按下前一個使用日的人名：直接成立，回覆已記給他，並只推播給他", async () => {
+    const { hua } = await twoCandidates();
+
+    await send(postback("U1", buttonData(await pickUnchargedLift("U1", "A-01"), "記給 李小華")));
+
+    expect(lastReplyText()).toBe("已記錄。\n12/12（六）使用的 北廠 A-01 未充電，已記給 李小華。");
+    expect(pushed()).toEqual([["U4", ["12/12 使用的 北廠 A-01 未充電，本月第 1 次"]]]);
+    expect((await store.unchargedViolations.list()).map((v) => [v.usageDate, v.userId])).toEqual([["2026-12-12", hua.id]]);
+  });
+
+  it("按下今天的人名：直接成立，回覆已記給他，並只推播給他", async () => {
+    const { ming } = await twoCandidates();
+
+    await send(postback("U1", buttonData(await pickUnchargedLift("U1", "A-01"), "記給 王小明")));
+
+    expect(lastReplyText()).toBe("已記錄。\n12/13（日）使用的 北廠 A-01 未充電，已記給 王小明。");
+    expect(pushed()).toEqual([["U2", ["12/13 使用的 北廠 A-01 未充電，本月第 1 次"]]]);
+    expect((await store.unchargedViolations.list()).map((v) => [v.usageDate, v.userId])).toEqual([["2026-12-13", ming.id]]);
+  });
+
+  it("前一個使用日已有人回報：車不標「已回報」，卡片標「已有人回報」、沒有他的按鈕；用舊卡片選他被拒絕，選今天的人成立", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const hua = await activeUser("U4", "李小華");
+    const ming = await activeUser("U2", "王小明");
+    await worker("U1", "陳工務");
+    await reserveFor(hua.id, a01.id, "2026-12-12");
+    line = createLineAdapter({ rules, client, channelSecret: SECRET, now: () => new Date("2026-12-12T20:00:00+08:00") });
+    const oldCard = await pickUnchargedLift("U1", "A-01");
+    await send(postback("U1", confirmButton(oldCard)));
+    await reserveFor(ming.id, a01.id, "2026-12-13");
+    line = createLineAdapter({ rules, client, channelSecret: SECRET, now: () => now });
+
+    expect((await pickUnchargedSite("U1"))[0].texts).not.toContain("已回報");
+    const card = await pickUnchargedLift("U1", "A-01");
+    expect(card.texts).toEqual(expect.arrayContaining(["王小明", "李小華", "已有人回報"]));
+    expect(card.buttons.map((b) => b.label)).toEqual(["記給 王小明（今天 12/13）", "不回報了"]);
+
+    await send(postback("U1", confirmButton(oldCard)));
+    expect(lastReplyText()).toBe("已有人回報");
+    await send(postback("U1", buttonData(card, "記給 王小明")));
+    expect(lastReplyText()).toContain("已記給 王小明");
+    expect((await store.unchargedViolations.list()).map((v) => v.userId)).toEqual([hua.id, ming.id]);
+  });
+
+  it("前一個使用日也是今天的使用者：確認卡和按鈕和原本一樣，只有「確認」和「不回報了」", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const ming = await activeUser("U2", "王小明");
+    await worker("U1", "陳工務");
+    await reserveFor(ming.id, a01.id, "2026-12-12");
+    await reserveFor(ming.id, a01.id, "2026-12-13");
+
+    const card = await pickUnchargedLift("U1", "A-01");
+
+    expect(card.texts).toEqual(expect.arrayContaining(["確認未充電回報", "使用日", "12/13（日）", "使用者", "王小明"]));
+    expect(card.buttons.map((b) => b.label)).toEqual(["確認", "不回報了"]);
+  });
+
+  it("名字太長：按鈕截短名字、保留日期，卡片內文顯示完整名字", async () => {
+    const today = "王".repeat(50);
+    const previous = "Alexander Christopher Montgomery";
+    await twoCandidates({ today, previous });
+
+    const card = await pickUnchargedLift("U1", "A-01");
+
+    expect(card.texts).toEqual(expect.arrayContaining([today, previous]));
+    const labels = card.buttons.map((b) => b.label);
+    expect(labels).toEqual(["記給 王王王王…（今天 12/13）", "記給 Alexander Chri…（12/12）", "不回報了"]);
+    for (const label of labels) expect([...label].length).toBeLessThanOrEqual(40);
+  });
+
+  it("部署前發出的確認卡仍然可以按：上面的人是候選人之一就成立，不是就回覆資料已變動", async () => {
+    const { a01, ming, hua } = await twoCandidates();
+    // 部署前確認按鈕的資料格式
+    const old = (date: string, userId: number) => send(postback("U1", `action=uncharged-confirm&lift=${a01.id}&date=${date}&user=${userId}`));
+
+    await old("2026-12-12", ming.id);
+    expect(lastReplyText()).toBe("資料已變動，請重新回報");
+    expect(await store.unchargedViolations.list()).toEqual([]);
+
+    await old("2026-12-12", hua.id);
+    expect(lastReplyText()).toContain("已記給 李小華");
+  });
+
+  it("跨月回報（1/1 選 12/31 的使用者）：推播的次數標上使用日的月份，不寫成「本月」", async () => {
+    const hua = await activeUser("U4", "李小華");
+    const ming = await activeUser("U2", "王小明");
+    await worker("U1", "陳工務");
+    for (const [i, date] of ["2026-12-10", "2026-12-11"].entries()) {
+      await reserveFor(hua.id, (await createLift(`B-0${i + 1}`, "其他車")).id, date);
+      await send(postback("U1", confirmButton(await pickUnchargedLift("U1", `B-0${i + 1}`))));
+    }
+    const a01 = await createLift("A-01", "一號車");
+    await reserveFor(hua.id, a01.id, "2026-12-31");
+    await reserveFor(ming.id, a01.id, "2027-01-01");
+    line = createLineAdapter({ rules, client, channelSecret: SECRET, now: () => new Date("2027-01-01T08:00:00+08:00") });
+    client.sent.length = 0;
+
+    await send(postback("U1", buttonData(await pickUnchargedLift("U1", "A-01"), "記給 李小華")));
+
+    expect(pushed()).toEqual([["U4", ["12/31 使用的 北廠 A-01 未充電，12 月第 3 次，12 月已達 3 次"]]]);
+    const [push] = client.sent.flatMap((s) => (s.kind === "push" ? [s] : []));
+    const { texts } = bubbles(push.messages)[0];
+    expect(texts).toEqual(expect.arrayContaining(["12 月次數", "第 3 次", "12 月已達 3 次"]));
+    expect(texts.join()).not.toContain("本月");
+  });
+
+  it("兩個人看著同一張卡選了不同的人：只成立先按的，另一個回覆今天已經有人回報", async () => {
+    const { ming } = await twoCandidates();
+    await worker("U3", "張工務");
+    const mine = await pickUnchargedLift("U1", "A-01");
+    const theirs = await pickUnchargedLift("U3", "A-01");
+
+    await send(postback("U1", buttonData(mine, "記給 王小明")));
+    await send(postback("U3", buttonData(theirs, "記給 李小華")));
+
+    expect(lastReplyText()).toBe("這台車今天已經有人回報未充電");
+    expect((await store.unchargedViolations.list()).map((v) => v.userId)).toEqual([ming.id]);
   });
 
   it("工種不是工務的一般使用者用舊按鈕或直接送出未充電回報：拒絕，不記違規", async () => {

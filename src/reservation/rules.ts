@@ -609,10 +609,16 @@ export function canReportUncharged(user: Pick<User, "status" | "trade" | "role">
   return user.status === "active" && (user.trade === "public_works" || user.role === "manager" || user.role === "super_manager");
 }
 
-/** 未充電回報的確認卡：哪台車（目前的廠區）、使用日、會被記違規的使用者 */
-export type UnchargedTarget = { lift: Lift; site: Site; usageDate: string; user: User };
+/** 未充電回報可以記給誰：使用日和那天的使用者；reported 是那個使用日已有未撤銷的違規，不能選 */
+export type UnchargedCandidate = { usageDate: string; user: User; reported: boolean };
 
-/** 照確認卡送出的未充電回報：按下確認時重新算一次，和這裡不同就不成立 */
+/**
+ * 未充電回報的確認卡：哪台車（目前的廠區）、可以記給誰。候選人有一個或兩個；
+ * 兩個時第一個是今天的使用者，第二個是前一個使用日的使用者，由回報的人選擇
+ */
+export type UnchargedPreview = { lift: Lift; site: Site; candidates: UnchargedCandidate[] };
+
+/** 照確認卡送出的未充電回報：送出時重新算一次候選人，這一組不在裡面就不成立 */
 export type ReportUnchargedInput = { liftId: number; usageDate: string; userId: number };
 
 /** 未充電違規成立：違規，和當事人在使用日所在月份的違規次數（含這筆） */
@@ -654,7 +660,7 @@ const isReportedOn = (v: Pick<UnchargedViolation, "reportedAt">, date: string): 
 
 /** 這個回報日（不管記給誰）已經回報過這台車 */
 const UNCHARGED_REPORTED_TODAY: RuleError = { code: "uncharged_reported_today", message: "這台車今天已經有人回報未充電" };
-/** 不是今天回報的，但這台車的最近使用日已經有違規 */
+/** 不是今天回報的，但選的使用日（或全部候選人的使用日）已經有違規 */
 const UNCHARGED_ALREADY_REPORTED: RuleError = { code: "uncharged_already_reported", message: "已有人回報" };
 const UNCHARGED_CHANGED: RuleError = { code: "uncharged_changed", message: "資料已變動，請重新回報" };
 const NO_RECENT_USAGE: RuleError = { code: "no_recent_usage", message: `最近 ${UNCHARGED_LOOKBACK_DAYS} 天沒有使用紀錄，無法記違規` };
@@ -2065,14 +2071,23 @@ export function createReservationRules(store: Store) {
   }
 
   /**
-   * 每台車在回報日當天或之前、往回 UNCHARGED_LOOKBACK_DAYS 天內最近一個有效的預約日（被取消和提早結束釋出的日子不算）。
-   * 一台車一天只有一個有效預約日，所以那天的使用者是唯一的
+   * 每台車的未充電回報可以記給哪一天（GLOSSARY.md「未充電回報」），由晚到早；往回 UNCHARGED_LOOKBACK_DAYS 天內沒有使用日的車不列出。
+   * 使用日是有效的預約日（被取消和提早結束釋出的日子不算）；一台車一天只有一個有效預約日，所以那天的使用者是唯一的。
+   * 一定有最近一個使用日；它就是回報日當天、而前一個使用日是別人時，再加上前一個使用日。前一個使用日是同一個人時不再往更早找
    */
-  async function lastUsageDays(db: Store, now: Date): Promise<Map<number, ReservationDay>> {
-    const latest = new Map<number, ReservationDay>();
-    // 依日期由早到晚排序，後面的覆蓋前面的
-    for (const day of await db.reservations.listActiveDays(unchargedLookback(now))) latest.set(day.liftId, day);
-    return latest;
+  async function candidateDays(db: Store, now: Date): Promise<Map<number, ReservationDay[]>> {
+    const today = taipeiDate(now);
+    // 每台車最近的兩個使用日；listActiveDays 依日期由早到晚排序
+    const recent = new Map<number, ReservationDay[]>();
+    for (const day of await db.reservations.listActiveDays(unchargedLookback(now))) {
+      recent.set(day.liftId, [day, ...(recent.get(day.liftId) ?? [])].slice(0, 2));
+    }
+    return new Map(
+      [...recent].map(([liftId, [latest, previous]]) => [
+        liftId,
+        previous && latest.date === today && previous.userId !== latest.userId ? [latest, previous] : [latest],
+      ]),
+    );
   }
 
   /**
@@ -2085,20 +2100,21 @@ export function createReservationRules(store: Store) {
   }
 
   /**
-   * 未充電回報的對象：可以回報的車（有車號、沒有除役）、使用日和那天的使用者；不能回報時回傳原因。
-   * 先檢查今天有沒有人回報過這台車，再找使用日：回報後預約被取消或改派，使用日會變，但同一天還是不能再回報
+   * 未充電回報的對象：可以回報的車（有車號、沒有除役），和可以記給誰（candidateDays）；不能回報時回傳原因。
+   * 先檢查今天有沒有人回報過這台車，再找候選人：回報後預約被取消或改派，候選人會變，但同一天還是不能再回報
    */
-  async function unchargedTargetOf(db: Store, liftId: number, now: Date): Promise<UnchargedTarget | RuleError> {
+  async function unchargedPreviewOf(db: Store, liftId: number, now: Date): Promise<UnchargedPreview | RuleError> {
     const lift = await db.lifts.findById(liftId);
     if (!lift || lift.status === "retired" || lift.code === null) return UNCHARGED_LIFT_GONE;
     const site = await db.sites.findById(lift.siteId);
     if (!site) return UNCHARGED_LIFT_GONE;
     if (await reportedToday(db, lift.id, now)) return UNCHARGED_REPORTED_TODAY;
-    const day = (await lastUsageDays(db, now)).get(lift.id);
-    if (!day) return NO_RECENT_USAGE;
-    const user = await db.users.findById(day.userId);
-    if (!user) return NO_RECENT_USAGE;
-    return { lift, site, usageDate: day.date, user };
+    const candidates: UnchargedCandidate[] = [];
+    for (const day of (await candidateDays(db, now)).get(lift.id) ?? []) {
+      const user = await db.users.findById(day.userId);
+      if (user) candidates.push({ usageDate: day.date, user, reported: await alreadyReported(db, lift.id, day.date) });
+    }
+    return candidates.length > 0 ? { lift, site, candidates } : NO_RECENT_USAGE;
   }
 
   /** 這台車這個使用日有沒有未撤銷的違規 */
@@ -2110,8 +2126,8 @@ export function createReservationRules(store: Store) {
     /**
      * 未充電回報（GLOSSARY.md「違規」）：照確認卡（previewUncharged）上的車、使用日和使用者送出。
      * 鎖住自走車之後才檢查：今天已經有人回報過這台車（不管記給誰、不算已撤銷的）時回覆「這台車今天已經有人回報未充電」，
-     * 所以兩個人同時確認也只成立一筆；再重新算一次會記給誰，和確認卡不同時回覆「資料已變動」；
-     * 同一台車、同一個使用日已有未撤銷的違規時回覆「已有人回報」（儲存的唯一性也會把關）。成立時寫操作紀錄，並推播給當事人本月第幾次（當事人已停用時不推播）。
+     * 所以兩個人同時確認（包括選不同的人）也只成立一筆；再重新算一次候選人，送出的使用日和使用者不是其中一個時回覆「資料已變動」；
+     * 選的使用日已有未撤銷的違規時回覆「已有人回報」（儲存的唯一性也會把關）。成立時寫操作紀錄，並推播給當事人本月第幾次（當事人已停用時不推播）。
      */
     async reportUncharged(ctx: CommandContext, input: ReportUnchargedInput): Promise<CommandResult<UnchargedReported>> {
       const who = await unchargedReporter(store, ctx);
@@ -2122,18 +2138,20 @@ export function createReservationRules(store: Store) {
       const planned = await store.lifts.findById(Number(input.liftId));
       if (!planned) return fail(UNCHARGED_LIFT_GONE);
       const userIds = [reporter.id, Number(input.userId)].filter((id) => Number.isInteger(id) && id > 0);
-      let outcome: (UnchargedReported & { target: UnchargedTarget }) | RuleError;
+      let outcome: (UnchargedReported & { target: Pick<UnchargedPreview, "lift" | "site"> & UnchargedCandidate }) | RuleError;
       try {
         outcome = await store.transaction(async (tx) => {
           await tx.sites.lock(planned.siteId);
           const current = await tx.lifts.lock(planned.id);
           if (current && current.siteId !== planned.siteId) await tx.sites.lock(current.siteId);
           for (const id of ascendingIds(userIds)) await tx.users.lock(id);
-          const target = await unchargedTargetOf(tx, Number(input.liftId), ctx.now);
+          const preview = await unchargedPreviewOf(tx, Number(input.liftId), ctx.now);
           // 確認卡出現時還有使用紀錄，現在沒有了，是資料變動
-          if ("code" in target) return target.code === "no_recent_usage" ? UNCHARGED_CHANGED : target;
-          if (target.usageDate !== input.usageDate || target.user.id !== Number(input.userId)) return UNCHARGED_CHANGED;
-          if (await alreadyReported(tx, target.lift.id, target.usageDate)) return UNCHARGED_ALREADY_REPORTED;
+          if ("code" in preview) return preview.code === "no_recent_usage" ? UNCHARGED_CHANGED : preview;
+          const chosen = preview.candidates.find((c) => c.usageDate === input.usageDate && c.user.id === Number(input.userId));
+          if (!chosen) return UNCHARGED_CHANGED;
+          if (chosen.reported) return UNCHARGED_ALREADY_REPORTED;
+          const target = { lift: preview.lift, site: preview.site, ...chosen };
           const violation = await tx.unchargedViolations.insert({
             liftId: target.lift.id,
             siteId: target.site.id,
@@ -2711,27 +2729,28 @@ export function createReservationRules(store: Store) {
     },
 
     /**
-     * 未充電回報的確認卡：回報人可以回報時，算出這台車的使用日和會被記違規的使用者。
-     * 今天已經有人回報過這台車時回覆「這台車今天已經有人回報未充電」，已有人回報那個使用日時回覆「已有人回報」。真正成立時（reportUncharged）會在交易裡再算一次
+     * 未充電回報的確認卡：回報人可以回報時，算出這台車可以記給誰（一個或兩個候選人）。
+     * 今天已經有人回報過這台車時回覆「這台車今天已經有人回報未充電」，全部候選人的使用日都已有人回報時回覆「已有人回報」。真正成立時（reportUncharged）會在交易裡再算一次
      */
-    async previewUncharged(ctx: CommandContext, liftId: number): Promise<{ ok: true; value: UnchargedTarget } | { ok: false; error: RuleError }> {
+    async previewUncharged(ctx: CommandContext, liftId: number): Promise<{ ok: true; value: UnchargedPreview } | { ok: false; error: RuleError }> {
       const who = await unchargedReporter(store, ctx);
       if ("code" in who) return fail(who);
-      const target = await unchargedTargetOf(store, Number(liftId), ctx.now);
-      if ("code" in target) return fail(target);
-      if (await alreadyReported(store, target.lift.id, target.usageDate)) return fail(UNCHARGED_ALREADY_REPORTED);
-      return { ok: true, value: target };
+      const preview = await unchargedPreviewOf(store, Number(liftId), ctx.now);
+      if ("code" in preview) return fail(preview);
+      if (preview.candidates.every((c) => c.reported)) return fail(UNCHARGED_ALREADY_REPORTED);
+      return { ok: true, value: preview };
     },
 
-    /** 未充電回報的選車列表要標成「已回報」的車：今天已經有人回報過，或最近使用日（見 previewUncharged）已有未撤銷的違規；依 id 排序 */
+    /** 未充電回報的選車列表要標成「已回報」的車：今天已經有人回報過，或全部候選人（見 previewUncharged）的使用日都已有未撤銷的違規；依 id 排序 */
     async reportedUnchargedLiftIds(now: Date): Promise<number[]> {
-      const [latest, violations] = await Promise.all([
-        lastUsageDays(store, now),
+      const [candidates, violations] = await Promise.all([
+        candidateDays(store, now),
         store.unchargedViolations.list({ ...unchargedLookback(now), revoked: false }),
       ]);
       const today = taipeiDate(now);
-      const reported = violations.filter((v) => isReportedOn(v, today) || latest.get(v.liftId)?.date === v.usageDate);
-      return ascendingIds(reported.map((v) => v.liftId));
+      const reportedDays = new Set(violations.map((v) => `${v.liftId} ${v.usageDate}`));
+      const allReported = [...candidates].filter(([liftId, days]) => days.every((d) => reportedDays.has(`${liftId} ${d.date}`)));
+      return ascendingIds([...violations.filter((v) => isReportedOn(v, today)).map((v) => v.liftId), ...allReported.map(([liftId]) => liftId)]);
     },
 
     /**
