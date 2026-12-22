@@ -401,6 +401,14 @@ export const migrations: { id: string; statements: string[] }[] = [
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     ],
   },
+  {
+    id: "0018_reservation_notifications_reserved",
+    // 管理者補登也發送 LINE 通知（#202）：事件在最後加「預約成功」（reserved），既有的值、順序和紀錄不變。
+    statements: [
+      `ALTER TABLE reservation_notifications
+        MODIFY event ENUM('cancelled', 'reassigned', 'reserved') NOT NULL`,
+    ],
+  },
 ];
 
 /**

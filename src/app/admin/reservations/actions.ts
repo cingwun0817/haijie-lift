@@ -10,7 +10,7 @@ import { notificationOutcome, segmentsOf, type ReservationRow } from "./reservat
 export type ReservationActionResult =
   | {
       ok: true;
-      /** 這次 LINE 通知的結果；沒有通知（補登）時是 null。預約的變更已經成立，不因發送失敗撤回 */
+      /** 這次 LINE 通知的結果；沒有發送（日期都已經過去、或替自己補登）時是 null。預約的變更已經成立，不因發送失敗撤回 */
       notification: "sent" | "failed" | null;
       /** 取消或改派之後，這段預約拆成的各段（還有有效日子的，依日期排序）；補登時是補好的那段（讀不到時是空陣列） */
       segments: ReservationRow[];
@@ -42,7 +42,10 @@ async function segmentsAfter(userId: number, around: DateRange, ids: number[]): 
   return segmentsOf(rows, ids, taipeiDate(new Date()));
 }
 
-/** 管理者補登：替已啟用的使用者預約一段日期（開始日不限制，包括過去；每段最多 14 天），可以填備註；endDate 沒有給時只預約一天 */
+/**
+ * 管理者補登：替已啟用的使用者預約一段日期（開始日不限制，包括過去；每段最多 14 天），可以填備註；endDate 沒有給時只預約一天。
+ * 日期包含今天或之後的日子、而且不是替自己補登時，發送 LINE 通知給預約人，回傳發送的結果
+ */
 export async function adminReserveAction(input: {
   userId: number;
   liftId: number;
@@ -51,7 +54,8 @@ export async function adminReserveAction(input: {
   note?: string;
 }): Promise<ReservationActionResult> {
   const ctx = await adminContext();
-  const result = await app().rules.commands.adminReserve(ctx, {
+  const { rules, line } = app();
+  const result = await rules.commands.adminReserve(ctx, {
     userId: Number(input?.userId),
     liftId: Number(input?.liftId),
     startDate: asString(input?.date),
@@ -59,11 +63,12 @@ export async function adminReserveAction(input: {
     note: asString(input?.note),
   });
   if (!result.ok) return result;
+  const report = await line.deliverNotifications(result.notifications);
   revalidatePath("/admin", "layout");
   const reserved = result.value;
   // 預約已經成立：讀補好的那段失敗時不當成補登失敗，回傳空陣列（畫面照舊關掉對話框、不提示）
   const segments = await segmentsAfter(reserved.userId, { from: reserved.startDate, to: reserved.endDate }, [reserved.id]).catch(() => []);
-  return { ok: true, notification: null, segments };
+  return { ok: true, notification: notificationOutcome(report.results), segments };
 }
 
 /** 管理者取消預約的整段或其中連續的幾天（days）：發送 LINE 通知給預約人（自己的預約也發送），回傳發送的結果 */

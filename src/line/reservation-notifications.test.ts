@@ -1,4 +1,4 @@
-// 取消、改派（#170）和自走車異動（#172）的 LINE 通知發送紀錄：執行指令、送出通知之後，從預約列表的查詢看每筆預約最近一次的紀錄。
+// 補登（#202）、取消、改派（#170）和自走車異動（#172）的 LINE 通知發送紀錄：執行指令、送出通知之後，從預約列表的查詢看每筆預約最近一次的紀錄。
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryStore } from "@/reservation/memory-store";
 import { createReservationRules, type ReservationRules } from "@/reservation/rules";
@@ -7,6 +7,7 @@ import { testSerialNumber } from "@/reservation/test-serial";
 import type { CommandContext, CommandResult, DateRange, Lift, Role, User } from "@/reservation/types";
 import { createLineAdapter, type LineAdapter } from "./adapter";
 import { createRecordingLineClient, type RecordingLineClient } from "./client";
+import type { WebhookEvent } from "./events";
 
 const now = new Date("2026-12-21T14:00:00+08:00");
 /** 送出通知的時間：比按下取消、改派晚一點 */
@@ -78,6 +79,140 @@ async function listed(id: number) {
 }
 
 const pushes = () => client.sent.filter((s) => s.kind === "push");
+
+describe("補登的 LINE 通知（#202）", () => {
+  /** 補登一段日期並送出通知 */
+  async function book(ctx: CommandContext, user: User, on: Lift, from: string, to = from, note = "") {
+    const result = await rules.commands.adminReserve(ctx, { userId: user.id, liftId: on.id, startDate: from, endDate: to, note });
+    const value = valueOf(result);
+    return { value, report: await line.deliverNotifications(result.ok ? result.notifications : []) };
+  }
+
+  it("管理者替別人補登時，只送出一則訊息給預約人，預約列表和車況表都帶出「預約成功、已發送」和時間", async () => {
+    const boss = await person("陳經理", "manager");
+
+    const { value, report } = await book(as(boss), await person("王小明"), await lift("A-01"), "2026-12-24");
+
+    expect(pushes()).toHaveLength(1);
+    expect(pushes()[0]).toMatchObject({ to: "U-王小明" });
+    expect(report.results).toEqual([{ userId: value.userId, kind: "reservation.reserved_by_manager", result: "sent", reservationIds: [value.id] }]);
+    expect(await listed(value.id)).toEqual(["reserved", "sent", deliveredAt]);
+    const { rows } = await rules.queries.board(now);
+    const onBoard = rows.flatMap((r) => r.cells).find((c) => c.reservation?.id === value.id)?.reservation?.lastNotification;
+    expect(onBoard).toMatchObject({ event: "reserved", result: "sent", occurredAt: deliveredAt });
+  });
+
+  it("訊息寫出整段日期（包括過去的日子）、廠區、車號、車名和備註，附和圖文選單相同的「我的預約」按鈕", async () => {
+    await book(admin, await person("王小明"), await lift("A-01"), "2026-12-20", "2026-12-22", "早上 7 點到場");
+
+    const [message] = pushes()[0].messages;
+    expect(message).toMatchObject({ type: "flex", altText: "管理者已幫你預約 12/20（日）–12/22（二），共 3 天：北廠 A-01" });
+    const json = JSON.stringify(message);
+    for (const text of ["預約成功", "管理者已幫你預約", "A-01（A-01）", "早上 7 點到場", '"data":"action=my-reservations"']) expect(json).toContain(text);
+    expect(json).not.toContain("SN-");
+  });
+
+  it.each([
+    ["結束日是今天", "2026-12-19", "2026-12-21", 1],
+    ["日期跨過今天", "2026-12-19", "2026-12-23", 1],
+    ["結束日是昨天", "2026-12-19", "2026-12-20", 0],
+  ])("%s時（%s–%s）送出 %i 則", async (_, from, to, count) => {
+    const { value } = await book(admin, await person("王小明"), await lift("A-01"), from, to);
+
+    expect(pushes()).toHaveLength(count);
+    expect(await listed(value.id)).toEqual(count ? ["reserved", "sent", deliveredAt] : null);
+  });
+
+  it.each([
+    ["午夜前", "2026-12-21T23:59:59+08:00", 1],
+    ["午夜後", "2026-12-22T00:00:00+08:00", 0],
+  ])("今天以台灣時間為準：結束日 12/21，台灣時間%s（%s）補登時送出 %i 則", async (_, at, count) => {
+    const { value } = await book({ ...admin, now: new Date(at) }, await person("王小明"), await lift("A-01"), "2026-12-21");
+
+    expect(pushes()).toHaveLength(count);
+    expect((await listed(value.id)) !== null).toBe(count === 1);
+  });
+
+  it("管理者替自己補登時不送出訊息，也沒有紀錄", async () => {
+    const boss = await person("陳經理", "manager");
+
+    const { value } = await book(as(boss), boss, await lift("A-01"), "2026-12-24");
+
+    expect(pushes()).toEqual([]);
+    expect(await listed(value.id)).toBeNull();
+  });
+
+  it("系統管理員替別人補登時照樣發送", async () => {
+    const { value } = await book(admin, await person("王小明"), await lift("A-01"), "2026-12-24");
+
+    expect(pushes()).toHaveLength(1);
+    expect(await listed(value.id)).toEqual(["reserved", "sent", deliveredAt]);
+  });
+
+  it("LINE 發送失敗時，補登仍然成立，紀錄是「發送失敗」", async () => {
+    failPush();
+
+    const { value, report } = await book(admin, await person("王小明"), await lift("A-01"), "2026-12-24");
+
+    expect(report).toMatchObject({ delivered: 0, failed: 1 });
+    expect((await rules.queries.reservationList()).rows[0].reservation.status).toBe("active");
+    expect(await listed(value.id)).toEqual(["reserved", "failed", deliveredAt]);
+  });
+
+  it("存紀錄失敗時，補登仍然成立，回報真正的發送結果，錯誤寫進伺服器記錄", async () => {
+    const broken = new Error("資料庫斷線");
+    store.reservationNotifications.insert = async () => {
+      throw broken;
+    };
+
+    const { value, report } = await book(admin, await person("王小明"), await lift("A-01"), "2026-12-24");
+
+    expect(value.status).toBe("active");
+    expect(report).toMatchObject({ delivered: 1, failed: 0, results: [{ result: "sent" }] });
+    expect(errors.mock.calls.flat()).toContain(broken);
+    expect(await listed(value.id)).toBeNull();
+  });
+
+  it("有一天已被別人預約、補登失敗時，不產生通知", async () => {
+    const a01 = await lift("A-01");
+    await reserve(await person("李大華"), a01, "2026-12-25");
+    const ming = await person("王小明");
+
+    const result = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: a01.id, startDate: "2026-12-24", endDate: "2026-12-26" });
+
+    expect(result.ok).toBe(false);
+    expect("notifications" in result).toBe(false);
+  });
+
+  it("補登後改派其中幾天再取消時，只帶出最近一次；拆出來的預約不複製補登的紀錄", async () => {
+    const { value: r } = await book(admin, await person("王小明"), await lift("A-01"), "2026-12-24", "2026-12-28");
+
+    const moved = await reassign(admin, r.id, await lift("B-02"), { from: "2026-12-25", to: "2026-12-26" });
+    expect(await listed(r.id)).toEqual(["reassigned", "sent", deliveredAt]);
+    expect(await listed(moved.value.split!.id)).toBeNull();
+
+    await cancel(admin, r.id);
+    expect(await listed(r.id)).toEqual(["cancelled", "sent", deliveredAt]);
+  });
+
+  it("使用者在聊天室自己預約時，沒有推播，也沒有紀錄", async () => {
+    const ming = await person("王小明");
+    const a01 = await lift("A-01");
+    const event = {
+      type: "postback",
+      replyToken: "t",
+      source: { type: "user", userId: ming.lineUserId },
+      postback: { data: `action=book-no-note&lift=${a01.id}&start=2026-12-24&end=2026-12-24` },
+    } as WebhookEvent;
+
+    await line.handleEvent(event);
+
+    const { rows } = await rules.queries.reservationList();
+    expect(rows).toHaveLength(1);
+    expect(client.sent.map((s) => s.kind)).toEqual(["reply"]);
+    expect(await listed(rows[0].reservation.id)).toBeNull();
+  });
+});
 
 describe("取消、改派的 LINE 通知紀錄", () => {
   it("取消別人的預約並發送成功後，預約列表帶出「取消、已發送」和發送時間", async () => {

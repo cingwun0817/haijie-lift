@@ -823,6 +823,19 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         ]);
       });
 
+      it("「預約成功」（補登）的紀錄可以新增和讀取", async () => {
+        const occurredAt = at("2026-12-22T06:30:00.000Z");
+        await store.reservationNotifications.insert([
+          { reservationId: first, event: "reserved", result: "sent", occurredAt },
+          { reservationId: second, event: "reserved", result: "failed", occurredAt },
+        ]);
+
+        expect(await store.reservationNotifications.latest([first, second])).toEqual([
+          { id: expect.any(Number), reservationId: first, event: "reserved", result: "sent", occurredAt },
+          { id: expect.any(Number), reservationId: second, event: "reserved", result: "failed", occurredAt },
+        ]);
+      });
+
       it("空的清單：新增不做任何事，查詢回傳空陣列", async () => {
         await store.reservationNotifications.insert([]);
 

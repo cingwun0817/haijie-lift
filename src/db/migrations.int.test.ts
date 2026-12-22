@@ -478,3 +478,59 @@ describe("migration 0014_user_reserves_multiple_lifts", () => {
     expect(await dayIndexes()).toEqual(indexes);
   });
 });
+
+describe("migration 0018_reservation_notifications_reserved", () => {
+  beforeEach(async () => {
+    await migrateUntil("0017_reservation_notifications");
+  });
+
+  afterAll(async () => {
+    await migrate(db.pool);
+    await db.reset();
+  });
+
+  async function eventColumn() {
+    const [rows] = await db.pool.query<(RowDataPacket & { type: string; nullable: string })[]>(
+      `SELECT column_type AS type, is_nullable AS nullable FROM information_schema.columns
+       WHERE table_schema = DATABASE() AND table_name = 'reservation_notifications' AND column_name = 'event'`,
+    );
+    return rows[0];
+  }
+
+  it("事件 ENUM 只在最後加上 reserved，既有的值、順序和紀錄不變；升級後可以記「預約成功」", async () => {
+    const store = createMariaDbStore(db.pool);
+    const at = new Date("2026-12-22T06:30:00.000Z");
+    const siteId = (await store.sites.insert({ name: "北廠", status: "active" })).id;
+    const lift = await store.lifts.insert({ siteId, serialNumber: "SN-1", code: "A-01", name: "一號車", note: "", status: "available" });
+    const user = await store.users.insert({ lineUserId: "U1", name: "王小明", status: "active", role: "user", note: "", createdAt: at });
+    const book = async (date: string) =>
+      (
+        await store.reservations.insert({
+          startDate: date,
+          endDate: date,
+          liftId: lift.id,
+          siteId,
+          liftCode: "A-01",
+          liftSerialNumber: "SN-1",
+          userId: user.id,
+          createdAt: at,
+          createdBy: { type: "admin", adminId: 1 },
+          note: "",
+        })
+      ).id;
+    const [first, second, third] = [await book("2026-12-24"), await book("2026-12-25"), await book("2026-12-26")];
+    await store.reservationNotifications.insert([
+      { reservationId: first, event: "cancelled", result: "sent", occurredAt: at },
+      { reservationId: second, event: "reassigned", result: "failed", occurredAt: at },
+    ]);
+    const before = await store.reservationNotifications.latest([first, second]);
+    expect(await eventColumn()).toEqual(expect.objectContaining({ type: "enum('cancelled','reassigned')", nullable: "NO" }));
+
+    await migrate(db.pool);
+
+    expect(await eventColumn()).toEqual(expect.objectContaining({ type: "enum('cancelled','reassigned','reserved')", nullable: "NO" }));
+    expect(await store.reservationNotifications.latest([first, second])).toEqual(before);
+    await store.reservationNotifications.insert([{ reservationId: third, event: "reserved", result: "sent", occurredAt: at }]);
+    expect(await store.reservationNotifications.latest([third])).toEqual([expect.objectContaining({ event: "reserved", result: "sent" })]);
+  });
+});
