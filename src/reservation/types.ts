@@ -464,7 +464,7 @@ export const UNCHARGED_LOOKBACK_DAYS = 14;
 
 /**
  * 未充電違規：成立的未充電回報記在使用者身上的一筆紀錄（GLOSSARY.md「違規」），屬於使用日所在的月份。
- * 同一台車、同一個使用日最多只有一筆未撤銷的違規。撤銷不能復原；撤銷的欄位在撤銷以前是 null。
+ * 同一台車在同一個回報日（台灣時間）最多只成立一筆，不管記給誰；同一台車、同一個使用日也最多只有一筆。都不算已撤銷的。撤銷不能復原；撤銷的欄位在撤銷以前是 null。
  */
 export type UnchargedViolation = {
   id: number;
@@ -748,6 +748,7 @@ export type RuleErrorCode =
   | "repair_not_found"
   | "repair_already_resolved"
   | "no_recent_usage"
+  | "uncharged_reported_today"
   | "uncharged_already_reported"
   | "uncharged_changed"
   | "uncharged_not_found"

@@ -2479,7 +2479,7 @@ describe("未充電回報", () => {
     expect(await store.unchargedViolations.list()).toEqual([]);
   });
 
-  it("確認卡出現後被別人先回報：按確認回覆已有人回報；預約被取消：回覆資料已變動，請重新回報", async () => {
+  it("確認卡出現後被別人先回報：按確認回覆今天已經有人回報；預約被取消：回覆資料已變動，請重新回報", async () => {
     const a01 = await createLift("A-01", "一號車");
     const b01 = await createLift("B-01", "二號車");
     const ming = await activeUser("U2", "王小明");
@@ -2491,7 +2491,7 @@ describe("未充電回報", () => {
     const first = await pickUnchargedLift("U1", "A-01");
     await send(postback("U3", confirmButton(await pickUnchargedLift("U3", "A-01"))));
     await send(postback("U1", confirmButton(first)));
-    expect(lastReplyText()).toBe("已有人回報");
+    expect(lastReplyText()).toBe("這台車今天已經有人回報未充電");
 
     const second = await pickUnchargedLift("U1", "B-01");
     await rules.commands.adminCancelReservation(admin, r.id);
@@ -2499,6 +2499,77 @@ describe("未充電回報", () => {
     expect(lastReplyText()).toBe("資料已變動，請重新回報");
 
     expect((await store.unchargedViolations.list()).map((v) => v.liftId)).toEqual([a01.id]);
+  });
+
+  it("今天回報過的車：記給的人預約被取消後仍標「已回報」，點選和按舊的確認卡都回覆今天已經有人回報", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const ming = await activeUser("U2", "王小明");
+    const hua = await activeUser("U4", "李小華");
+    await worker("U1", "陳工務");
+    await reserveFor(hua.id, a01.id, "2026-12-12");
+    const oldCard = await pickUnchargedLift("U1", "A-01");
+    const today = await reserveFor(ming.id, a01.id, "2026-12-13");
+    await send(postback("U1", confirmButton(await pickUnchargedLift("U1", "A-01"))));
+    expect(lastReplyText()).toContain("已記給 王小明");
+    await rules.commands.adminCancelReservation(admin, today.id);
+
+    expect((await pickUnchargedSite("U1"))[0].texts).toContain("已回報");
+    await pickUnchargedLift("U1", "A-01");
+    expect(lastReplyText()).toBe("這台車今天已經有人回報未充電");
+    // 舊的確認卡上是 12/12 的李小華，正好是現在的最近使用日
+    await send(postback("U1", confirmButton(oldCard)));
+    expect(lastReplyText()).toBe("這台車今天已經有人回報未充電");
+
+    expect((await store.unchargedViolations.list()).map((v) => v.userId)).toEqual([ming.id]);
+  });
+
+  it("不是今天回報、但最近使用日已經有人回報：照舊標「已回報」，點選和按舊的確認卡都回覆已有人回報", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    const ming = await activeUser("U2", "王小明");
+    await worker("U1", "陳工務");
+    await reserveFor(ming.id, a01.id, "2026-12-12");
+    const card = await pickUnchargedLift("U1", "A-01");
+    await send(postback("U1", confirmButton(card)));
+    line = createLineAdapter({ rules, client, channelSecret: SECRET, now: () => new Date("2026-12-14T09:00:00+08:00") });
+
+    expect((await pickUnchargedSite("U1"))[0].texts).toContain("已回報");
+    await pickUnchargedLift("U1", "A-01");
+    expect(lastReplyText()).toBe("已有人回報");
+    await send(postback("U1", confirmButton(card)));
+    expect(lastReplyText()).toBe("已有人回報");
+
+    expect(await store.unchargedViolations.list()).toHaveLength(1);
+  });
+
+  it("F20-12346 的情境：回報後以「記錯人」撤銷，「已回報」消失，同一天在 LINE 再回報同一台車並成立", async () => {
+    const lift = await createLift("F20-12346", "20 米車");
+    const ming = await activeUser("U2", "王小明");
+    await worker("U1", "陳工務");
+    await reserveFor(ming.id, lift.id, "2026-12-22");
+    const at = (iso: string) => {
+      line = createLineAdapter({ rules, client, channelSecret: SECRET, now: () => new Date(iso) });
+    };
+    at("2026-12-22T23:08:00+08:00");
+    await send(postback("U1", confirmButton(await pickUnchargedLift("U1", "F20-12346"))));
+    expect((await pickUnchargedSite("U1"))[0].texts).toContain("已回報");
+    const [first] = await store.unchargedViolations.list();
+
+    const revoked = await rules.commands.revokeUncharged({ ...admin, now: new Date("2026-12-22T23:13:00+08:00") }, first.id, { reason: "記錯人" });
+    if (!revoked.ok) throw new Error(revoked.error.message);
+    client.sent.length = 0;
+
+    at("2026-12-22T23:15:00+08:00");
+    expect((await pickUnchargedSite("U1"))[0].texts).not.toContain("已回報");
+    await send(postback("U1", confirmButton(await pickUnchargedLift("U1", "F20-12346"))));
+
+    expect(lastReplyText()).toBe("已記錄。\n12/22（二）使用的 北廠 F20-12346 未充電，已記給 王小明。");
+    expect(client.sent.filter((s) => s.kind === "push")).toEqual([
+      expect.objectContaining({ to: "U2", messages: [expect.objectContaining({ altText: "12/22 使用的 北廠 F20-12346 未充電，本月第 1 次" })] }),
+    ]);
+    expect((await store.unchargedViolations.list()).map((v) => [v.usageDate, v.userId, v.revokeReason])).toEqual([
+      ["2026-12-22", ming.id, "記錯人"],
+      ["2026-12-22", ming.id, null],
+    ]);
   });
 
   it("工種不是工務的一般使用者用舊按鈕或直接送出未充電回報：拒絕，不記違規", async () => {
