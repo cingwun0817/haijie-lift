@@ -338,6 +338,29 @@ export function isReserveDateDisabled(date: string, other: string | null): boole
 }
 
 /**
+ * 補登的日期選擇器問某一天能不能點時，要拿哪一天當另一端（交給 isReserveDateDisabled）；null 表示不限制。
+ * - from：選擇器給的另一端，也就是這次已經選過的那一端，有就用它。
+ * - 沒有 from 而且正在選結束日：用選擇器目前的開始日（pickedStart）；還沒動過選擇器時就是表單的開始日（formStart）。
+ *   選擇器送出時會再驗一次開始日，這時沒有 from、焦點還在結束日，表單也還沒更新，
+ *   所以不能拿表單的開始日來比，否則離它超過 13 天的新日期整段都不會採用（#192）。
+ * - 其他情況（正在選開始日）不限制。
+ */
+export function reserveOtherEnd({
+  from,
+  picking,
+  pickedStart,
+  formStart,
+}: {
+  from: string | null;
+  picking: "start" | "end";
+  pickedStart: string | null;
+  formStart: string | null;
+}): string | null {
+  if (from !== null) return from;
+  return picking === "end" ? (pickedStart ?? formStart) : null;
+}
+
+/**
  * 補登失敗時畫面怎麼顯示：原因放在哪個欄位，有卡住的日期時另外列出（連續的日子合成一段）。
  * 日期不對、超過 14 天、有一天卡住（車被別人預約、使用者那天已經預約了這台）都放在日期欄位。
  */

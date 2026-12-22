@@ -25,6 +25,7 @@ import {
   type NotificationResultView,
   pastDays,
   reserveErrorView,
+  reserveOtherEnd,
   revealFilter,
   type LineNotificationLabel,
   type ReassignmentLabel,
@@ -170,6 +171,8 @@ export function ReserveForm({
   const [reserved, setReserved] = useState<ReservationRow[] | null>(null);
   // 日期選擇器正在選哪一端：決定哪些日子灰掉（#140）
   const [picking, setPicking] = useState<"start" | "end">("start");
+  // 日期選擇器目前的開始日，還沒送出到表單；還沒動過時是 null（#192）
+  const [pickedStart, setPickedStart] = useState<string | null>(null);
   const dates = Form.useWatch("dates", form);
   const siteId = Form.useWatch("siteId", form);
   const from = dates?.[0] ? toDate(dates[0]) : null;
@@ -226,14 +229,14 @@ export function ReserveForm({
           allowClear={false}
           style={{ width: "100%" }}
           onFocus={(_, info) => setPicking(info.range ?? "start")}
-          // 一段最多 RESERVATION_MAX_DAYS 天，超過的日子灰掉（#140）。另一端是這次已經選過的 from，
-          // 以它為中心前後各 13 天：選擇器送出時也用同一個函式驗整段，焦點在哪一欄都一樣。
-          // 沒有 from 而且正在選結束日，表示只點了結束日欄位、開始日沒動過，用表單裡的開始日。
+          onCalendarChange={(range) => setPickedStart(range?.[0] ? toDate(range[0]) : null)}
+          // 一段最多 RESERVATION_MAX_DAYS 天，以另一端為中心前後各 13 天，超過的日子灰掉（#140）。
+          // 選擇器送出時也用這個函式驗整段，另一端怎麼決定見 reserveOtherEnd（#192）。
           // 月份、年份面板不限制，才切得到可以選的月份
           disabledDate={(current, info) => {
             if (info.type !== "date") return false;
-            const other = info.from ?? (picking === "end" ? dates?.[0] : undefined);
-            return isReserveDateDisabled(toDate(current), other ? toDate(other) : null);
+            const other = reserveOtherEnd({ from: info.from ? toDate(info.from) : null, picking, pickedStart, formStart: from });
+            return isReserveDateDisabled(toDate(current), other);
           }}
           onChange={() => {
             if (!fixed) form.setFieldValue("liftId", undefined);
