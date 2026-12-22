@@ -594,7 +594,7 @@ describe("管理者處理一段日期", () => {
     const r = await reserveFor(systemAdmin, ming, a03, "2026-12-20", undefined, "2026-12-25");
     expect((await rules.commands.reassignReservation(systemAdmin, r.id, b05.id, { from: "2026-12-22", to: "2026-12-23" })).ok).toBe(true);
 
-    const board = await rules.queries.board(now, { page: 0 });
+    const board = await rules.queries.board(now);
     const held = (liftId: number) =>
       board.rows.find((row) => row.lift.id === liftId)!.cells.filter((c) => c.reservation?.userId === ming.id).map((c) => c.date);
     expect(held(a03.id)).toEqual(["2026-12-20", "2026-12-21", "2026-12-24", "2026-12-25"]);

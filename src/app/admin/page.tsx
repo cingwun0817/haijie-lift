@@ -8,43 +8,44 @@ import { lineNotificationLabel, reassignmentLabel } from "./reservations/reserva
 export const dynamic = "force-dynamic";
 
 /**
- * 後台首頁：車況表（自走車 × 今天起每段 14 天，依廠區分組，可以翻到包含今天 + 43 天的那一段）
+ * 後台首頁：車況表（自走車 × 14 天，預設從今天起，可以往前翻或選開始日，依廠區分組）
  * 與某一天可預約的自走車；可以篩選廠區。點空格子可以補登一段日期，點有預約的格子可以整段或其中幾天取消、改派。
  */
 export default async function BoardPage({
   searchParams,
 }: {
-  searchParams: Promise<{ date?: string; site?: string; page?: string }>;
+  searchParams: Promise<{ date?: string; site?: string; boardFrom?: string }>;
 }) {
   const viewer = await requireManager();
   const now = new Date();
   const today = taipeiDate(now);
-  const { date: rawDate, site: rawSite, page: rawPage } = await searchParams;
+  const { date: rawDate, site: rawSite, boardFrom } = await searchParams;
   const date = rawDate && isDateString(rawDate) ? rawDate : today;
   const { rules } = app();
   const sites = await rules.queries.listSites();
   // 不認得的廠區一律當作「全部」
   const site = sites.find((s) => String(s.id) === rawSite);
   const filter = { siteId: site?.id };
-  // 不認得的段數由規則模組當作第一段（超過最後一段時是最後一段）
-  const page = rawPage && /^\d+$/.test(rawPage) ? Number(rawPage) : 0;
   const [board, available, openRepairs, activeUsers] = await Promise.all([
-    rules.queries.board(now, { ...filter, page }),
+    // 無效或太晚的開始日由規則模組處理
+    rules.queries.board(now, { ...filter, startDate: boardFrom }),
     rules.queries.dayStatus(date, filter).then((days) => days.filter((d) => d.state === "available")),
     rules.queries.openRepairCounts(),
     rules.queries.listUsers({ status: "active" }),
   ]);
   // 只把畫面用得到的欄位傳給瀏覽器
   const data: BoardData = {
-    page: board.page,
-    lastPage: board.lastPage,
     dates: board.dates,
+    lastStart: board.lastStart,
+    hasNext: board.hasNext,
     rows: board.rows.map(({ lift, site, cells }) => ({
       lift: { id: lift.id, code: lift.code, serialNumber: lift.serialNumber, name: lift.name, siteId: site.id, siteName: site.name },
       openRepairs: openRepairs[lift.id] ?? 0,
       cells: cells.map((c) => ({
         date: c.date,
         state: c.state,
+        canReserve: c.canReserve,
+        canManage: c.canManage,
         reservationId: c.reservation?.id ?? null,
         reservationStart: c.reservation?.startDate ?? null,
         reservationEnd: c.reservation?.endDate ?? null,
