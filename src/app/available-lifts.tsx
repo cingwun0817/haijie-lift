@@ -6,13 +6,14 @@ import dayjs, { type Dayjs } from "dayjs";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { formatShortRangeLabel } from "@/lib/taipei-time";
-import type { UserHeldReservation, UserPlatformView, UserSite } from "@/platform/user-view";
+import type { UserAvailableLift, UserHeldReservation, UserPlatformView, UserSite } from "@/platform/user-view";
 import { dayCount } from "@/reservation/reservation-days";
 import { liftLabel, type DateRange } from "@/reservation/types";
 import { reserveOtherEnd } from "./admin/reservations/reservation-rows";
 import { isUserDateDisabled } from "./available-lifts-input";
 import styles from "./available-lifts.module.css";
 import { DateRangePicker } from "./date-pickers";
+import { ReservePanel, type ReserveTarget } from "./reserve-panel";
 
 /** 提醒最多列出幾筆已經有的預約 */
 const HELD_MAX = 5;
@@ -126,8 +127,45 @@ function HeldReminder({ held, today }: { held: UserHeldReservation[]; today: str
   return <Alert type="info" showIcon title={`提醒：你在 ${listed}${held.length > HELD_MAX ? `，等 ${held.length} 筆預約` : ""}。`} />;
 }
 
+/** 可以預約的車都有車號；型別上可能沒有，這時產生不出預約文字，不顯示按鈕 */
+function LiftReserveButton({
+  lift,
+  disabled,
+  onReserve,
+}: {
+  lift: UserAvailableLift;
+  disabled: boolean;
+  onReserve: (lift: UserAvailableLift, code: string) => void;
+}) {
+  const { code } = lift;
+  if (code === null) return null;
+  return (
+    <Button
+      type="primary"
+      className={styles.reserveButton}
+      disabled={disabled}
+      aria-label={`預約 ${code}`}
+      onClick={() => onReserve(lift, code)}
+    >
+      預約
+    </Button>
+  );
+}
+
 /** 選好廠區後的車：沒有空車時改列其他有空車的廠區 */
-function LiftList({ view, site, disabled, onPick }: { view: UserPlatformView; site: UserSite; disabled: boolean; onPick: (site: UserSite) => void }) {
+function LiftList({
+  view,
+  site,
+  disabled,
+  onPick,
+  onReserve,
+}: {
+  view: UserPlatformView;
+  site: UserSite;
+  disabled: boolean;
+  onPick: (site: UserSite) => void;
+  onReserve: (lift: UserAvailableLift, code: string) => void;
+}) {
   if (view.lifts.length === 0) {
     const others = view.sites.filter((s) => s.available > 0);
     return (
@@ -144,11 +182,14 @@ function LiftList({ view, site, disabled, onPick }: { view: UserPlatformView; si
     <Flex vertical gap={8}>
       {view.lifts.map((l) => (
         <div key={l.liftId} className={styles.lift}>
-          <Flex align="center" gap={8} wrap>
-            <span className={styles.code}>{l.code}</span>
-            {l.reported && <Tag color="gold">已有人報修</Tag>}
-          </Flex>
-          <Typography.Text type="secondary">{l.name}</Typography.Text>
+          <div className={styles.liftInfo}>
+            <Flex align="center" gap={8} wrap>
+              <span className={styles.code}>{l.code}</span>
+              {l.reported && <Tag color="gold">已有人報修</Tag>}
+            </Flex>
+            <Typography.Text type="secondary">{l.name}</Typography.Text>
+          </div>
+          <LiftReserveButton lift={l} disabled={disabled} onReserve={onReserve} />
         </div>
       ))}
     </Flex>
@@ -156,7 +197,7 @@ function LiftList({ view, site, disabled, onPick }: { view: UserPlatformView; si
 }
 
 /** 可預約的自走車：選一段日期 → 選廠區 → 只列這個廠區整段都可以預約的車（docs/spec.md 5.1） */
-export function AvailableLifts({ view }: { view: UserPlatformView }) {
+export function AvailableLifts({ view, accountId }: { view: UserPlatformView; accountId: string | null }) {
   const { go, pending } = useFilterNavigation();
   // 按了「更換」，正在重新選廠區
   const [changing, setChanging] = useState(false);
@@ -173,6 +214,11 @@ export function AvailableLifts({ view }: { view: UserPlatformView }) {
     go({ start: isToday ? null : from, end: isToday ? null : to });
   };
   const site = changing ? null : view.site;
+
+  const [target, setTarget] = useState<(ReserveTarget & { liftId: number }) | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  // 重新讀取後這台車已經不能預約（例如剛在 LINE 完成預約），收起確認面板
+  if (confirming && !view.lifts.some((l) => l.liftId === target?.liftId)) setConfirming(false);
 
   return (
     <Card
@@ -203,7 +249,16 @@ export function AvailableLifts({ view }: { view: UserPlatformView }) {
                 </Button>
               </Flex>
               {view.held.length > 0 && <HeldReminder held={view.held} today={view.today} />}
-              <LiftList view={view} site={site} disabled={pending} onPick={pick} />
+              <LiftList
+                view={view}
+                site={site}
+                disabled={pending}
+                onPick={pick}
+                onReserve={(lift, code) => {
+                  setTarget({ liftId: lift.liftId, siteName: site.name, code });
+                  setConfirming(true);
+                }}
+              />
             </Flex>
           ) : (
             <Flex vertical gap={8}>
@@ -216,6 +271,14 @@ export function AvailableLifts({ view }: { view: UserPlatformView }) {
           )}
         </div>
       </Flex>
+      <ReservePanel
+        lift={target}
+        open={confirming}
+        range={view.range}
+        today={view.today}
+        accountId={accountId}
+        onClose={() => setConfirming(false)}
+      />
     </Card>
   );
 }

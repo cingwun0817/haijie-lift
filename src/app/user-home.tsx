@@ -121,9 +121,20 @@ function MyUncharged({ view }: { view: UserPlatformView }) {
 
 /**
  * 角色為使用者的人登入平台後看到的唯讀頁面：我的預約（今天以後）、本月未充電違規和可預約的自走車。
- * 預約、取消、報修都在 LINE 聊天室進行。
+ * 預約、取消、報修都在 LINE 聊天室進行；「預約」按鈕只是把內容帶進聊天室。
  */
-export function UserHome({ name, roleLabel, view }: { name: string; roleLabel: string; view: UserPlatformView }) {
+export function UserHome({
+  name,
+  roleLabel,
+  view,
+  accountId,
+}: {
+  name: string;
+  roleLabel: string;
+  view: UserPlatformView;
+  /** 官方帳號 ID（@ 開頭），開啟聊天室用；設定取不出來時是 null */
+  accountId: string | null;
+}) {
   const [loggingOut, startLogout] = useTransition();
   return (
     <Flex vertical align="center" gap={16} style={{ minHeight: "100vh", padding: 16, background: "#f5f7fb" }}>
@@ -145,11 +156,11 @@ export function UserHome({ name, roleLabel, view }: { name: string; roleLabel: s
           </Button>
         </Flex>
         <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
-          這裡只能查看。預約、取消和報修請在 LINE 官方帳號的聊天室裡，點下方的選單操作。
+          這裡可以找空車，按「預約」後到 LINE 完成。取消和報修請在 LINE 官方帳號的聊天室裡，點下方的選單操作。
         </Typography.Paragraph>
         <MyReservations view={view} />
         <MyUncharged view={view} />
-        <AvailableLifts view={view} />
+        <AvailableLifts view={view} accountId={accountId} />
       </Flex>
       <SiteFooter />
     </Flex>

@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { canEnterAdmin } from "@/auth/platform";
 import { requireViewer } from "@/auth/session";
+import { officialAccountId } from "@/line/oa-message";
 import { loadUserPlatform } from "@/platform/user-view";
 import { app } from "@/server/app";
 import { SITE_COOKIE } from "./available-lifts-input";
@@ -18,5 +19,12 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ s
   if (canEnterAdmin(viewer)) redirect("/admin");
   const rememberedSite = (await cookies()).get(SITE_COOKIE)?.value;
   const view = await loadUserPlatform(app().rules, viewer, { ...(await searchParams), rememberedSite }, new Date());
-  return <UserHome name={viewer.displayName} roleLabel={viewer.roleLabel} view={view} />;
+  return (
+    <UserHome
+      name={viewer.displayName}
+      roleLabel={viewer.roleLabel}
+      view={view}
+      accountId={officialAccountId(process.env.LINE_ADD_FRIEND_URL)}
+    />
+  );
 }
