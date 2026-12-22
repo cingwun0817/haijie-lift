@@ -1,15 +1,13 @@
 "use client";
 
-import { CalendarOutlined, CheckCircleOutlined, EnvironmentOutlined, LogoutOutlined, ThunderboltOutlined, ToolOutlined, UnorderedListOutlined } from "@ant-design/icons";
-import { Button, Card, Empty, Flex, Select, Tag, Typography } from "antd";
-import dayjs from "dayjs";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { CheckCircleOutlined, LogoutOutlined, ThunderboltOutlined, UnorderedListOutlined } from "@ant-design/icons";
+import { Button, Card, Empty, Flex, Tag, Typography } from "antd";
 import { useTransition, type ReactNode } from "react";
 import { formatDateLabel, formatMonthLabel, formatShortRangeLabel, formatTaipeiDateTime } from "@/lib/taipei-time";
-import type { UserLiftDay, UserPlatformView } from "@/platform/user-view";
-import { LIFT_PENDING_CHECK_LABEL, liftLabel } from "@/reservation/types";
+import type { UserPlatformView } from "@/platform/user-view";
+import { liftLabel } from "@/reservation/types";
+import { AvailableLifts } from "./available-lifts";
 import { BrandMark } from "./brand-mark";
-import { SingleDatePicker } from "./date-pickers";
 import { logoutAction } from "./session-actions";
 import { SiteFooter } from "./site-footer";
 
@@ -25,116 +23,9 @@ function Row({ children, extra, first }: { children: ReactNode; extra?: ReactNod
   );
 }
 
-/** 改變網址上的篩選條件（日期、廠區）；值是 null 時從網址拿掉 */
-function useFilterNavigation() {
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const [pending, startTransition] = useTransition();
-  const go = (key: "date" | "site", value: string | null) => {
-    const params = new URLSearchParams(searchParams.toString());
-    if (value === null) params.delete(key);
-    else params.set(key, value);
-    const query = params.toString();
-    startTransition(() => router.push(query ? `${pathname}?${query}` : pathname, { scroll: false }));
-  };
-  return { go, pending };
-}
-
-function StateTag({ day }: { day: UserLiftDay }) {
-  // 進場檢查中（還沒有車號）的車不能被預約
-  if (day.state === "pending_check") {
-    return (
-      <Tag variant="filled" style={{ marginInlineEnd: 0 }}>
-        {LIFT_PENDING_CHECK_LABEL}
-      </Tag>
-    );
-  }
-  if (day.state === "maintenance") {
-    return (
-      <Tag icon={<ToolOutlined />} color="orange" variant="filled" style={{ marginInlineEnd: 0 }}>
-        維修中
-      </Tag>
-    );
-  }
-  if (day.state === "reserved") {
-    return (
-      <Tag color={day.mine ? "green" : "blue"} variant="filled" style={{ marginInlineEnd: 0 }}>
-        {day.mine ? "你的預約" : `已被 ${day.holderName ?? ""} 預約`}
-      </Tag>
-    );
-  }
-  return (
-    <Tag color="green" variant="outlined" style={{ marginInlineEnd: 0 }}>
-      可預約
-    </Tag>
-  );
-}
-
-function DayStatus({ view }: { view: UserPlatformView }) {
-  const { go, pending } = useFilterNavigation();
-  const today = view.window.from;
-  return (
-    <Card
-      variant="borderless"
-      title={
-        <Flex align="center" gap={8}>
-          <CalendarOutlined style={{ color: "#2563eb" }} />
-          <span>車況</span>
-        </Flex>
-      }
-    >
-      <Flex vertical gap={14}>
-        <Flex align="center" gap={8} wrap>
-          <SingleDatePicker
-            aria-label="選擇日期"
-            allowClear={false}
-            value={dayjs(view.date)}
-            format="YYYY/MM/DD dd"
-            // 只能看今天到 14 天後，看不到過去
-            disabledDate={(d) => {
-              const s = d.format("YYYY-MM-DD");
-              return s < view.window.from || s > view.window.to;
-            }}
-            onChange={(d) => d && go("date", d.format("YYYY-MM-DD") === today ? null : d.format("YYYY-MM-DD"))}
-            style={{ width: 160 }}
-          />
-          <Select<number | "all">
-            aria-label="選擇廠區"
-            value={view.siteId ?? "all"}
-            onChange={(v) => go("site", v === "all" ? null : String(v))}
-            loading={pending}
-            prefix={<EnvironmentOutlined style={{ color: "#94a3b8" }} />}
-            options={[{ value: "all", label: "全部廠區" }, ...view.sites.map((s) => ({ value: s.id, label: s.name }))]}
-            style={{ width: 180 }}
-          />
-          <Typography.Text type="secondary">{view.date === today ? "今天" : formatDateLabel(view.date)}</Typography.Text>
-        </Flex>
-        <div style={{ opacity: pending ? 0.5 : 1, transition: "opacity .15s" }}>
-          {view.days.length === 0 ? (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="沒有自走車" />
-          ) : (
-            <div>
-              {view.days.map((day, i) => (
-                <Row key={day.liftId} first={i === 0} extra={<StateTag day={day} />}>
-                  <Typography.Text strong>{liftLabel(day.siteName, day.code)}</Typography.Text>
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {day.name}
-                    {day.reported && " · 已有人報修"}
-                  </Typography.Text>
-                </Row>
-              ))}
-            </div>
-          )}
-        </div>
-      </Flex>
-    </Card>
-  );
-}
-
 function MyReservations({ view }: { view: UserPlatformView }) {
   // 台灣時間的今天，由伺服器算好
-  const today = view.window.from;
+  const today = view.today;
   return (
     <Card
       variant="borderless"
@@ -229,7 +120,7 @@ function MyUncharged({ view }: { view: UserPlatformView }) {
 }
 
 /**
- * 角色為使用者的人登入平台後看到的唯讀頁面：我的預約（今天以後）、本月未充電違規和某天車況。
+ * 角色為使用者的人登入平台後看到的唯讀頁面：我的預約（今天以後）、本月未充電違規和可預約的自走車。
  * 預約、取消、報修都在 LINE 聊天室進行。
  */
 export function UserHome({ name, roleLabel, view }: { name: string; roleLabel: string; view: UserPlatformView }) {
@@ -258,7 +149,7 @@ export function UserHome({ name, roleLabel, view }: { name: string; roleLabel: s
         </Typography.Paragraph>
         <MyReservations view={view} />
         <MyUncharged view={view} />
-        <DayStatus view={view} />
+        <AvailableLifts view={view} />
       </Flex>
       <SiteFooter />
     </Flex>

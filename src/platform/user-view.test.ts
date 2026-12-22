@@ -3,7 +3,7 @@ import { resolvePlatformAccess, type Viewer } from "@/auth/platform";
 import { createMemoryStore } from "@/reservation/memory-store";
 import { createReservationRules, type ReservationRules } from "@/reservation/rules";
 import type { CommandContext, Lift, Site, Trade, User } from "@/reservation/types";
-import { loadUserPlatform, userViewDate } from "./user-view";
+import { loadUserPlatform, userViewRange } from "./user-view";
 import { testSerialNumber } from "@/reservation/test-serial";
 
 // 台灣時間 2026-12-13（日）早上 9 點
@@ -38,10 +38,10 @@ async function user(name: string, trade: Trade = "partition"): Promise<User> {
   return activated.value;
 }
 
-async function reserve(u: User, l: Lift, date: string, at: Date = now, note?: string) {
+async function reserve(u: User, l: Lift, date: string, at: Date = now, note?: string, endDate = date) {
   const result = await rules.commands.reserve(
     { actor: { type: "user", userId: u.id }, channel: "chat", now: at },
-    { liftId: l.id, startDate: date, endDate: date, note },
+    { liftId: l.id, startDate: date, endDate, note },
   );
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
@@ -66,100 +66,144 @@ async function viewerOf(u: User): Promise<Viewer> {
 }
 
 describe("使用者能看的日期", () => {
-  it("可以看今天到 14 天後的任何一天", () => {
-    expect(userViewDate("2026-12-13", now)).toBe("2026-12-13");
-    expect(userViewDate("2026-12-20", now)).toBe("2026-12-20");
-    expect(userViewDate("2026-12-27", now)).toBe("2026-12-27");
+  const today = { from: "2026-12-13", to: "2026-12-13" };
+
+  it("開始日可以選今天到 30 天後，最長 14 天，和聊天室相同", () => {
+    expect(userViewRange("2026-12-13", "2026-12-13", now)).toEqual(today);
+    expect(userViewRange("2026-12-20", "2026-12-22", now)).toEqual({ from: "2026-12-20", to: "2026-12-22" });
+    expect(userViewRange("2027-01-12", "2027-01-25", now)).toEqual({ from: "2027-01-12", to: "2027-01-25" });
   });
 
-  it("過去的日期看不到，一律改看今天", () => {
-    expect(userViewDate("2026-12-12", now)).toBe("2026-12-13");
-    expect(userViewDate("2025-01-01", now)).toBe("2026-12-13");
+  it("只有開始日時看那一天", () => {
+    expect(userViewRange("2026-12-20", undefined, now)).toEqual({ from: "2026-12-20", to: "2026-12-20" });
   });
 
-  it("超過 14 天後、格式不對或沒有指定時看今天", () => {
-    expect(userViewDate("2026-12-28", now)).toBe("2026-12-13");
-    expect(userViewDate("2026-13-01", now)).toBe("2026-12-13");
-    expect(userViewDate("tomorrow", now)).toBe("2026-12-13");
-    expect(userViewDate(undefined, now)).toBe("2026-12-13");
+  it("過去、超過 30 天後、超過 14 天、結束日早於開始日、格式不對或沒有指定時，看今天一天", () => {
+    expect(userViewRange("2026-12-12", "2026-12-14", now)).toEqual(today);
+    expect(userViewRange("2027-01-13", "2027-01-13", now)).toEqual(today);
+    expect(userViewRange("2026-12-13", "2026-12-27", now)).toEqual(today);
+    expect(userViewRange("2026-12-20", "2026-12-19", now)).toEqual(today);
+    expect(userViewRange("2026-13-01", "2026-13-01", now)).toEqual(today);
+    expect(userViewRange("tomorrow", undefined, now)).toEqual(today);
+    expect(userViewRange(undefined, "2026-12-20", now)).toEqual(today);
+    expect(userViewRange(undefined, undefined, now)).toEqual(today);
   });
 });
 
 describe("使用者的唯讀平台", () => {
-  it("看某天的車況：每台未除役的車的狀態、預約人的名字，可以依廠區篩選", async () => {
+  it("可預約的自走車只列整段都可預約的車：有一天被預約、維修中、進場檢查中的都不列，但算進廠區的總台數", async () => {
     const north = await site("北廠");
-    const south = await site("南廠");
     const a01 = await lift(north, "A-01");
     const a02 = await lift(north, "A-02");
-    await lift(south, "B-01");
+    const a03 = await lift(north, "A-03");
+    const a04 = await lift(north, "A-04");
+    const pending = await rules.commands.createLift(admin, { siteId: north.id, serialNumber: testSerialNumber(), name: "新車", note: "" });
+    if (!pending.ok) throw new Error(pending.error.message);
     await rules.commands.setLiftStatus(admin, a02.id, "maintenance");
+    await rules.commands.setLiftStatus(admin, a04.id, "retired");
     const ming = await user("王小明");
     const hua = await user("李小華");
-    await reserve(hua, a01, "2026-12-15");
+    // 只卡住範圍的最後一天
+    await reserve(hua, a01, "2026-12-17");
 
-    const view = await loadUserPlatform(rules, await viewerOf(ming), { date: "2026-12-15", site: String(north.id) }, now);
+    const load = async (start: string, end: string) =>
+      loadUserPlatform(rules, await viewerOf(ming), { start, end, site: String(north.id) }, now);
+    const blocked = await load("2026-12-15", "2026-12-17");
+    const free = await load("2026-12-15", "2026-12-16");
 
-    expect(view.date).toBe("2026-12-15");
-    expect(view.siteId).toBe(north.id);
-    expect(view.sites).toEqual([
-      { id: north.id, name: "北廠" },
-      { id: south.id, name: "南廠" },
-    ]);
-    expect(view.days).toEqual([
-      { liftId: a01.id, code: "A-01", name: "A-01 號車", siteName: "北廠", state: "reserved", holderName: "李小華", mine: false, reported: false },
-      { liftId: a02.id, code: "A-02", name: "A-02 號車", siteName: "北廠", state: "maintenance", holderName: null, mine: false, reported: false },
-    ]);
+    expect(blocked.range).toEqual({ from: "2026-12-15", to: "2026-12-17" });
+    expect(blocked.site).toEqual({ id: north.id, name: "北廠", total: 4, available: 1 });
+    expect(blocked.lifts).toEqual([{ liftId: a03.id, code: "A-03", name: "A-03 號車", reported: false }]);
+    expect(free.site?.available).toBe(2);
+    expect(free.lifts.map((l) => l.code)).toEqual(["A-01", "A-03"]);
   });
 
-  it("進場檢查中（還沒有車號）的車標示進場檢查中，不會被當成可預約", async () => {
+  it("還沒選廠區時不列車，列出每個有未除役自走車的廠區和這段日期的可預約台數", async () => {
     const north = await site("北廠");
+    const south = await site("南廠");
+    await site("空廠");
     const a01 = await lift(north, "A-01");
-    const created = await rules.commands.createLift(admin, { siteId: north.id, serialNumber: testSerialNumber(), name: "新車", note: "" });
-    if (!created.ok) throw new Error(created.error.message);
+    await lift(north, "A-02");
+    const b01 = await lift(south, "B-01");
     const ming = await user("王小明");
+    const hua = await user("李小華");
+    await reserve(hua, a01, "2026-12-13");
+    await reserve(hua, b01, "2026-12-13");
 
-    const view = await loadUserPlatform(rules, await viewerOf(ming), { date: "2026-12-15" }, now);
+    const view = await loadUserPlatform(rules, await viewerOf(ming), {}, now);
 
-    expect(view.days.map((d) => ({ liftId: d.liftId, code: d.code, state: d.state }))).toEqual([
-      { liftId: a01.id, code: "A-01", state: "available" },
-      { liftId: created.value.id, code: null, state: "pending_check" },
+    expect(view.site).toBeNull();
+    expect(view.lifts).toEqual([]);
+    expect(view.sites).toEqual([
+      { id: north.id, name: "北廠", total: 2, available: 1 },
+      { id: south.id, name: "南廠", total: 1, available: 0 },
     ]);
   });
 
-  it("不認得的廠區當作全部", async () => {
+  it("沒有指定廠區時用上次選的廠區；有指定時以指定的為準", async () => {
     const north = await site("北廠");
     const south = await site("南廠");
     await lift(north, "A-01");
     await lift(south, "B-01");
-    const ming = await user("王小明");
+    const ming = await viewerOf(await user("王小明"));
+    const rememberedSite = String(north.id);
 
-    const view = await loadUserPlatform(rules, await viewerOf(ming), { site: "999" }, now);
+    const remembered = await loadUserPlatform(rules, ming, { rememberedSite }, now);
+    const picked = await loadUserPlatform(rules, ming, { site: String(south.id), rememberedSite }, now);
 
-    expect(view.siteId).toBeNull();
-    expect(view.days.map((d) => d.code)).toEqual(["A-01", "B-01"]);
+    expect(remembered.site?.name).toBe("北廠");
+    expect(remembered.lifts.map((l) => l.code)).toEqual(["A-01"]);
+    expect(picked.site?.name).toBe("南廠");
   });
 
-  it("車況不帶出預約人的電話、工種，也看不到報修內容，只標示有待處理報修", async () => {
+  it("指定或記住的廠區不認得、已停用時，當作還沒選廠區", async () => {
+    const north = await site("北廠");
+    const closed = await site("舊廠");
+    await lift(north, "A-01");
+    const disabled = await rules.commands.disableSite(admin, closed.id);
+    if (!disabled.ok) throw new Error(disabled.error.message);
+    const ming = await viewerOf(await user("王小明"));
+
+    for (const input of [{ site: "999" }, { site: "999", rememberedSite: String(north.id) }, { site: String(closed.id) }, { rememberedSite: String(closed.id) }]) {
+      const view = await loadUserPlatform(rules, ming, input, now);
+      expect(view.site).toBeNull();
+      expect(view.sites.map((s) => s.name)).toEqual(["北廠"]);
+    }
+  });
+
+  it("自己在這段日期已經有的預約，只帶出落在這段日期裡的日子；別人的不算", async () => {
     const north = await site("北廠");
     const a01 = await lift(north, "A-01");
+    const a02 = await lift(north, "A-02");
     const ming = await user("王小明");
     const hua = await user("李小華");
-    await reserve(hua, a01, "2026-12-13", now, "別人的備註");
+    await reserve(ming, a01, "2026-12-14", now, undefined, "2026-12-16");
+    await reserve(ming, a01, "2026-12-20");
+    await reserve(hua, a02, "2026-12-16");
+
+    const view = await loadUserPlatform(rules, await viewerOf(ming), { start: "2026-12-16", end: "2026-12-18", site: String(north.id) }, now);
+
+    expect(view.held).toEqual([{ range: { from: "2026-12-16", to: "2026-12-16" }, code: "A-01", siteName: "北廠" }]);
+  });
+
+  it("不帶出別人的名字、電話、工種、備註和報修內容，可預約的車只標示有待處理報修", async () => {
+    const north = await site("北廠");
+    const a01 = await lift(north, "A-01");
+    const a02 = await lift(north, "A-02");
+    const ming = await user("王小明");
+    const hua = await user("李小華", "public_works");
+    await reserve(hua, a02, "2026-12-13", now, "別人的備註");
     const reported = await rules.commands.reportRepair(
       { actor: { type: "user", userId: hua.id }, channel: "chat", now },
       { liftId: a01.id, description: "煞車沒反應" },
     );
     if (!reported.ok) throw new Error(reported.error.message);
 
-    const view = await loadUserPlatform(rules, await viewerOf(ming), {}, now);
+    const view = await loadUserPlatform(rules, await viewerOf(ming), { site: String(north.id) }, now);
 
-    expect(view.days).toHaveLength(1);
-    expect(view.days[0].reported).toBe(true);
-    expect(Object.keys(view.days[0]).sort()).toEqual(["code", "holderName", "liftId", "mine", "name", "reported", "siteName", "state"]);
-    expect(JSON.stringify(view)).not.toContain("0912345678");
-    expect(JSON.stringify(view)).not.toContain("煞車沒反應");
-    // 別人預約的備註只有管理者看得到
-    expect(JSON.stringify(view)).not.toContain("別人的備註");
+    expect(view.lifts).toEqual([{ liftId: a01.id, code: "A-01", name: "A-01 號車", reported: true }]);
+    const sent = JSON.stringify(view);
+    for (const secret of ["李小華", "0912345678", "public_works", "別人的備註", "煞車沒反應"]) expect(sent).not.toContain(secret);
   });
 
   it("我的預約只有自己今天以後的有效預約，看不到過去的預約和別人的預約", async () => {
@@ -202,7 +246,6 @@ describe("使用者的唯讀平台", () => {
         endableEarly: false,
       },
     ]);
-    expect(view.days.find((d) => d.liftId === a01.id)).toMatchObject({ holderName: "王小明", mine: true });
   });
 
   it("我的預約一段顯示成一筆，日期是有效的日子：提早結束後只到今天；管理者取消中間幾天後拆成兩筆", async () => {
@@ -233,17 +276,17 @@ describe("使用者的唯讀平台", () => {
     ]);
   });
 
-  it("指定過去的日期時看的是今天的車況，不會帶出過去的預約", async () => {
+  it("指定過去的日期時看的是今天，不會帶出過去的預約", async () => {
     const north = await site("北廠");
     const a01 = await lift(north, "A-01");
     const ming = await user("王小明");
-    const hua = await user("李小華");
-    await reserve(hua, a01, "2026-12-11", earlier);
+    await reserve(ming, a01, "2026-12-11", earlier);
 
-    const view = await loadUserPlatform(rules, await viewerOf(ming), { date: "2026-12-11" }, now);
+    const view = await loadUserPlatform(rules, await viewerOf(ming), { start: "2026-12-11", end: "2026-12-11", site: String(north.id) }, now);
 
-    expect(view.date).toBe("2026-12-13");
-    expect(view.days).toEqual([expect.objectContaining({ code: "A-01", state: "available", holderName: null })]);
+    expect(view.range).toEqual({ from: "2026-12-13", to: "2026-12-13" });
+    expect(view.lifts.map((l) => l.code)).toEqual(["A-01"]);
+    expect(view.held).toEqual([]);
   });
 
   it("系統管理員沒有自己的預約", async () => {

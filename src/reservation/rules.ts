@@ -276,15 +276,6 @@ export function missingProfileField(user: Pick<User, "phone" | "trade">): "phone
   return null;
 }
 
-/** 車況表一次顯示的期間：今天到 RESERVATION_WINDOW_DAYS 天後 */
-export const RESERVATION_WINDOW_DAYS = 14;
-
-/** 車況表的期間：台灣時間的今天到 RESERVATION_WINDOW_DAYS 天後（含頭尾） */
-export function reservationWindow(now: Date): DateRange {
-  const from = taipeiDate(now);
-  return { from, to: addDaysToDate(from, RESERVATION_WINDOW_DAYS) };
-}
-
 /** 使用者的開始日最遠可以選到今天起幾天後 */
 export const USER_START_WINDOW_DAYS = 30;
 
