@@ -149,8 +149,7 @@ describe("按「預約」後的確認面板", () => {
   const panel = (props: { accountId?: string | null; canOpenLine?: boolean } = {}) =>
     renderToStaticMarkup(
       createElement(ReserveConfirm, {
-        lift: { siteName: "北部廠區", code: "A-02" },
-        range: { from: "2026-12-30", to: "2027-01-01" },
+        lift: { liftId: 1, siteName: "北部廠區", code: "A-02", range: { from: "2026-12-30", to: "2027-01-01" } },
         today: "2026-12-22",
         accountId: "@123abcde",
         canOpenLine: true,

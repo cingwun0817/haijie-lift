@@ -10,8 +10,8 @@ import { formatReservationText } from "@/reservation/reservation-text";
 import type { DateRange } from "@/reservation/types";
 import styles from "./available-lifts.module.css";
 
-/** 要預約的車；一定有車號 */
-export type ReserveTarget = { siteName: string; code: string };
+/** 按「預約」時選的車和日期；一定有車號 */
+export type ReserveTarget = { liftId: number; siteName: string; code: string; range: DateRange };
 
 /** 不能直接開啟 LINE 時：顯示預約文字，讓使用者複製後自己貼到聊天室 */
 function CopyText({ text }: { text: string }) {
@@ -47,17 +47,16 @@ function CopyText({ text }: { text: string }) {
 /** 確認面板的內容。accountId 是 null（設定取不出官方帳號 ID）或 canOpenLine 是 false（電腦）時改成複製文字 */
 export function ReserveConfirm({
   lift,
-  range,
   today,
   accountId,
   canOpenLine,
 }: {
   lift: ReserveTarget;
-  range: DateRange;
   today: string;
   accountId: string | null;
   canOpenLine: boolean;
 }) {
+  const { range } = lift;
   const text = formatReservationText(lift, range);
   const rows = [
     ["廠區", lift.siteName],
@@ -91,7 +90,6 @@ export function ReserveConfirm({
 export function ReservePanel({
   lift,
   open,
-  range,
   today,
   accountId,
   onClose,
@@ -99,7 +97,6 @@ export function ReservePanel({
   /** 最近一次按「預約」的車；關閉後仍保留，收合動畫才不會變成空白。null 是還沒按過 */
   lift: ReserveTarget | null;
   open: boolean;
-  range: DateRange;
   today: string;
   accountId: string | null;
   onClose: () => void;
@@ -115,7 +112,7 @@ export function ReservePanel({
       destroyOnHidden
     >
       {/* 按了按鈕才會有 lift，所以這時一定在瀏覽器裡，可以讀 navigator */}
-      {lift && <ReserveConfirm lift={lift} range={range} today={today} accountId={accountId} canOpenLine={opensLineApp(navigator)} />}
+      {lift && <ReserveConfirm lift={lift} today={today} accountId={accountId} canOpenLine={opensLineApp(navigator)} />}
     </Drawer>
   );
 }

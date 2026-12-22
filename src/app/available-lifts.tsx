@@ -10,7 +10,7 @@ import type { UserAvailableLift, UserHeldReservation, UserPlatformView, UserSite
 import { dayCount } from "@/reservation/reservation-days";
 import { liftLabel, type DateRange } from "@/reservation/types";
 import { reserveOtherEnd } from "./admin/reservations/reservation-rows";
-import { isUserDateDisabled } from "./available-lifts-input";
+import { canStillReserve, isUserDateDisabled } from "./available-lifts-input";
 import styles from "./available-lifts.module.css";
 import { DateRangePicker } from "./date-pickers";
 import { ReservePanel, type ReserveTarget } from "./reserve-panel";
@@ -215,10 +215,10 @@ export function AvailableLifts({ view, accountId }: { view: UserPlatformView; ac
   };
   const site = changing ? null : view.site;
 
-  const [target, setTarget] = useState<(ReserveTarget & { liftId: number }) | null>(null);
+  const [target, setTarget] = useState<ReserveTarget | null>(null);
   const [confirming, setConfirming] = useState(false);
-  // 重新讀取後這台車已經不能預約（例如剛在 LINE 完成預約），收起確認面板
-  if (confirming && !view.lifts.some((l) => l.liftId === target?.liftId)) setConfirming(false);
+  // 這台車已經不能預約（例如剛在 LINE 完成預約），或日期變了（按上一頁、跨過午夜）時，收起確認面板
+  if (confirming && !(target && canStillReserve(target, view))) setConfirming(false);
 
   return (
     <Card
@@ -255,7 +255,7 @@ export function AvailableLifts({ view, accountId }: { view: UserPlatformView; ac
                 disabled={pending}
                 onPick={pick}
                 onReserve={(lift, code) => {
-                  setTarget({ liftId: lift.liftId, siteName: site.name, code });
+                  setTarget({ liftId: lift.liftId, siteName: site.name, code, range: view.range });
                   setConfirming(true);
                 }}
               />
@@ -274,7 +274,6 @@ export function AvailableLifts({ view, accountId }: { view: UserPlatformView; ac
       <ReservePanel
         lift={target}
         open={confirming}
-        range={view.range}
         today={view.today}
         accountId={accountId}
         onClose={() => setConfirming(false)}
