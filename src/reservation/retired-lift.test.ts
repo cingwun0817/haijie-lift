@@ -113,6 +113,17 @@ describe("已除役的車：編輯", () => {
       `自走車 ${label} 已除役，只能改備註`,
     );
   });
+
+  it.each([
+    { title: "給相同的車號", input: { name: "一號車", note: "停在 B1", code: "A-01" } },
+    { title: "沒有給車號", input: { name: "一號車", note: "停在 B1" } },
+  ])("沒有改任何欄位時儲存成功，不寫操作紀錄：$title", async ({ input }) => {
+    const car = await lift("retired");
+    const logged = await rules.queries.listAuditLog();
+
+    expect(await rules.commands.updateLift(admin, car.id, input)).toEqual({ ok: true, value: car, notifications: [] });
+    expect(await rules.queries.listAuditLog()).toEqual(logged);
+  });
 });
 
 describe("已除役的車：修正出廠序號", () => {

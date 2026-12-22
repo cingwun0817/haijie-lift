@@ -433,6 +433,72 @@ describe("管理者修改電話和工種", () => {
   });
 });
 
+describe("修改使用者時沒有改變的欄位", () => {
+  const input = { name: "王小明", note: "早班" };
+  const unchanged = { name: "王小明", note: "早班", phone: PHONE, trade: "partition" };
+
+  async function saved() {
+    const user = await register();
+    const updated = await store.users.update(user.id, { note: "早班" });
+    if (!updated) throw new Error("setup failed");
+    return updated;
+  }
+
+  it.each([
+    { title: "給相同的電話和工種", raw: { ...input, phone: PHONE, trade: "partition" as Trade } },
+    { title: "沒有給電話和工種", raw: input },
+    { title: "只多了頭尾空白", raw: { name: " 王小明 ", note: " 早班 ", phone: ` ${PHONE} ` } },
+    { title: "電話寫法不同，整理後相同", raw: { ...input, phone: "0912-345-678" } },
+  ])("全部相同時儲存成功、回傳目前的資料，不寫操作紀錄：$title", async ({ raw }) => {
+    const user = await saved();
+    const logged = await rules.queries.listAuditLog();
+
+    expect(await rules.commands.updateUser(admin, user.id, raw)).toEqual({ ok: true, value: user, notifications: [] });
+    expect(await rules.queries.listAuditLog()).toEqual(logged);
+  });
+
+  it("原本就沒有電話和工種，再清除一次也不寫操作紀錄", async () => {
+    const user = await saved();
+    const cleared = await store.users.update(user.id, { phone: null, trade: null });
+    const logged = await rules.queries.listAuditLog();
+
+    expect(await rules.commands.updateUser(admin, user.id, { ...input, phone: "", trade: null })).toEqual({
+      ok: true,
+      value: cleared,
+      notifications: [],
+    });
+    expect(await rules.queries.listAuditLog()).toEqual(logged);
+  });
+
+  it.each([
+    { title: "改名字", change: { name: "王大明" }, after: { ...unchanged, name: "王大明" } },
+    { title: "改備註", change: { note: "" }, after: { ...unchanged, note: "" } },
+    { title: "改電話", change: { phone: "0987654321" }, after: { ...unchanged, phone: "0987654321" } },
+    { title: "改工種", change: { trade: "putty" as Trade }, after: { ...unchanged, trade: "putty" } },
+    { title: "清除電話", change: { phone: "" }, after: { ...unchanged, phone: null } },
+    { title: "清除工種", change: { trade: null }, after: { ...unchanged, trade: null } },
+  ])("只有一個欄位改變時照樣寫一筆，摘要格式不變：$title", async ({ change, after }) => {
+    const user = await saved();
+    const logged = await rules.queries.listAuditLog();
+
+    expect((await rules.commands.updateUser(admin, user.id, { ...input, ...change })).ok).toBe(true);
+
+    const [latest, ...rest] = await rules.queries.listAuditLog();
+    expect(rest).toEqual(logged);
+    expect(latest).toMatchObject({ action: "user.updated", target: { type: "user", id: user.id } });
+    expect(latest.summary).toEqual({ before: unchanged, after });
+  });
+
+  it("沒有權限的人用相同的值儲存，仍然被拒絕", async () => {
+    const user = await saved();
+
+    expect(await rules.commands.updateUser({ actor: { type: "user", userId: user.id }, now: admin.now }, user.id, input)).toEqual({
+      ok: false,
+      error: { code: "forbidden", message: "只有管理者可以執行這個動作" },
+    });
+  });
+});
+
 describe("使用者列表", () => {
   it("可以依狀態篩選，並計算待啟用人數", async () => {
     const a = await register("U1", "甲");
