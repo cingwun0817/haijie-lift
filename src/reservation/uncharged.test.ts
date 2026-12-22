@@ -1,6 +1,6 @@
 // 未充電回報（#116）：誰可以回報、違規記給誰（最近一個有效預約日，往回最多 14 天）、重複回報、
 // 確認後資料變動、推播當事人本月第幾次，以及操作紀錄。撤銷違規（#119）：原因必填、不能復原、不算進次數、撤銷後可以重新成立。
-// 同一台車一個回報日只能一筆、撤銷後可以重新回報（#233）。
+// 同一台車一個回報日只能一筆、撤銷後可以重新回報（#233）。今天和前一個使用日是不同人時選擇記給誰（#234）。
 // 罰款收訖（#120）：未達 3 次不能標記、不能重複標記、取消時原因必填、撤銷違規後標記保留、操作紀錄，以及不產生通知。
 import { beforeEach, describe, expect, it } from "vitest";
 import { createMemoryStore } from "./memory-store";
@@ -56,11 +56,18 @@ async function reserve(u: User, l: Lift, startDate: string, endDate = startDate)
 
 const chat = (u: User, at: Date = now): CommandContext => ({ actor: { type: "user", userId: u.id }, channel: "chat", now: at });
 
-/** 先看確認卡上的內容，再照確認卡送出 */
+/** 先看確認卡上的內容，再照確認卡送出；有兩個候選人時選第一個（今天的使用者） */
 async function reportFromCard(reporter: User, l: Lift, at: Date = now) {
   const preview = await rules.queries.previewUncharged(chat(reporter, at), l.id);
   if (!preview.ok) throw new Error(`preview failed: ${preview.error.message}`);
-  return rules.commands.reportUncharged(chat(reporter, at), { liftId: l.id, usageDate: preview.value.usageDate, userId: preview.value.user.id });
+  const [first] = preview.value.candidates;
+  return rules.commands.reportUncharged(chat(reporter, at), { liftId: l.id, usageDate: first.usageDate, userId: first.user.id });
+}
+
+/** 確認卡上的候選人：[使用日, 名字, 是否已有人回報]；不能回報時是錯誤代碼 */
+async function candidatesOf(reporter: User, l: Lift, at: Date = now) {
+  const preview = await rules.queries.previewUncharged(chat(reporter, at), l.id);
+  return preview.ok ? preview.value.candidates.map((c) => [c.usageDate, c.user.name, c.reported]) : preview.error.code;
 }
 
 describe("誰可以做未充電回報", () => {
@@ -133,7 +140,7 @@ describe("未充電回報成立", () => {
     await reserve(ming, l, "2026-12-18", "2026-12-19");
 
     const preview = await rules.queries.previewUncharged(chat(worker), l.id);
-    expect(preview).toEqual({ ok: true, value: { lift: l, site: north, usageDate: "2026-12-19", user: ming } });
+    expect(preview).toEqual({ ok: true, value: { lift: l, site: north, candidates: [{ usageDate: "2026-12-19", user: ming, reported: false }] } });
 
     const result = await rules.commands.reportUncharged(chat(worker), { liftId: l.id, usageDate: "2026-12-19", userId: ming.id });
 
@@ -270,7 +277,7 @@ describe("未充電回報成立", () => {
 });
 
 describe("違規記給誰", () => {
-  it("週一是甲、週二是乙用，週二早上回報：記給乙（回報日當天算）", async () => {
+  it("週一是甲、週二是乙用，週二早上回報：可以記給乙（回報日當天算）或甲", async () => {
     const north = await site("北廠");
     const l = await lift(north);
     const ming = await user("王小明");
@@ -279,9 +286,10 @@ describe("違規記給誰", () => {
     await reserve(ming, l, "2026-12-21");
     await reserve(hua, l, "2026-12-22");
 
-    const preview = await rules.queries.previewUncharged(chat(worker, new Date("2026-12-22T08:00:00+08:00")), l.id);
-
-    expect(preview.ok ? [preview.value.usageDate, preview.value.user.name] : preview.error.code).toEqual(["2026-12-22", "李小華"]);
+    expect(await candidatesOf(worker, l, new Date("2026-12-22T08:00:00+08:00"))).toEqual([
+      ["2026-12-22", "李小華", false],
+      ["2026-12-21", "王小明", false],
+    ]);
   });
 
   it("週末沒人用、週一早上回報：記給週五的使用者", async () => {
@@ -291,9 +299,7 @@ describe("違規記給誰", () => {
     const worker = await user("陳工務", "public_works");
     await reserve(ming, l, "2026-12-18");
 
-    const preview = await rules.queries.previewUncharged(chat(worker), l.id);
-
-    expect(preview.ok ? [preview.value.usageDate, preview.value.user.name] : preview.error.code).toEqual(["2026-12-18", "王小明"]);
+    expect(await candidatesOf(worker, l)).toEqual([["2026-12-18", "王小明", false]]);
   });
 
   it("最多往回找 14 天（含回報日）：第 14 天前的那一天還算，再早就回覆最近 14 天沒有使用紀錄", async () => {
@@ -305,11 +311,11 @@ describe("違規記給誰", () => {
     await reserve(ming, a, "2026-12-08");
     await reserve(ming, b, "2026-12-07");
 
-    const inWindow = await rules.queries.previewUncharged(chat(worker), a.id);
+    const inWindow = await candidatesOf(worker, a);
     const tooOld = await rules.queries.previewUncharged(chat(worker), b.id);
     const report = await rules.commands.reportUncharged(chat(worker), { liftId: b.id, usageDate: "2026-12-07", userId: ming.id });
 
-    expect(inWindow.ok ? inWindow.value.usageDate : inWindow.error.code).toBe("2026-12-08");
+    expect(inWindow).toEqual([["2026-12-08", "王小明", false]]);
     expect(tooOld).toEqual({ ok: false, error: { code: "no_recent_usage", message: "最近 14 天沒有使用紀錄，無法記違規" } });
     expect(report.ok ? null : report.error.code).toBe("uncharged_changed");
   });
@@ -327,13 +333,10 @@ describe("違規記給誰", () => {
     const ended = await rules.commands.endReservationEarly(chat(hua, new Date("2026-12-18T10:00:00+08:00")), r2.id);
     if (!ended.ok) throw new Error(ended.error.message);
 
-    const preview = await rules.queries.previewUncharged(chat(worker), l.id);
-
-    expect(preview.ok ? [preview.value.usageDate, preview.value.user.name] : preview.error.code).toEqual(["2026-12-18", "李小華"]);
+    expect(await candidatesOf(worker, l)).toEqual([["2026-12-18", "李小華", false]]);
 
     await rules.commands.adminCancelReservation(admin, r2.id);
-    const afterCancel = await rules.queries.previewUncharged(chat(worker), l.id);
-    expect(afterCancel.ok ? [afterCancel.value.usageDate, afterCancel.value.user.name] : afterCancel.error.code).toEqual(["2026-12-16", "王小明"]);
+    expect(await candidatesOf(worker, l)).toEqual([["2026-12-16", "王小明", false]]);
   });
 });
 
@@ -383,7 +386,7 @@ describe("重複回報與資料變動", () => {
     if (!preview.ok) throw new Error(preview.error.message);
 
     await rules.commands.adminCancelReservation(admin, r.id);
-    const result = await rules.commands.reportUncharged(chat(worker), { liftId: l.id, usageDate: preview.value.usageDate, userId: preview.value.user.id });
+    const result = await rules.commands.reportUncharged(chat(worker), { liftId: l.id, usageDate: preview.value.candidates[0].usageDate, userId: preview.value.candidates[0].user.id });
 
     expect(result).toEqual({ ok: false, error: { code: "uncharged_changed", message: "資料已變動，請重新回報" } });
     expect(await store.unchargedViolations.list()).toEqual([]);
@@ -542,6 +545,148 @@ describe("同一台車一個回報日只能一筆", () => {
     ]);
     expect((await rules.queries.unchargedMonth("2026-12")).users.map((u) => [u.userId, u.count])).toEqual([[hua.id, 1]]);
     await expectBlocked({ usageDate: "2026-12-20", userId: hua.id });
+  });
+});
+
+describe("選擇記給今天或前一個使用日的使用者", () => {
+  const CHANGED = { ok: false, error: { code: "uncharged_changed", message: "資料已變動，請重新回報" } };
+  let l: Lift;
+  let ming: User;
+  let hua: User;
+  let worker: User;
+
+  beforeEach(async () => {
+    l = await lift(await site("北廠"), "3");
+    ming = await user("王小明");
+    hua = await user("李小華");
+    worker = await user("陳工務", "public_works");
+  });
+
+  /** 照指定的使用日和使用者送出回報 */
+  const report = (usageDate: string, u: User, at: Date = now, reporter = worker) =>
+    rules.commands.reportUncharged(chat(reporter, at), { liftId: l.id, usageDate, userId: u.id });
+
+  it("今天和前一個使用日是不同人：候選人依序是今天和前一個使用日的使用者，中間沒人用的日子跳過", async () => {
+    await reserve(hua, l, "2026-12-18");
+    await reserve(ming, l, "2026-12-21");
+
+    expect(await candidatesOf(worker, l)).toEqual([
+      ["2026-12-21", "王小明", false],
+      ["2026-12-18", "李小華", false],
+    ]);
+  });
+
+  it("兩個候選人選誰就記給誰：違規、推播和操作紀錄都是選的那一個", async () => {
+    await reserve(hua, l, "2026-12-20");
+    await reserve(ming, l, "2026-12-21");
+
+    const toHua = await report("2026-12-20", hua);
+
+    if (!toHua.ok) throw new Error(toHua.error.message);
+    expect(toHua.value.violation).toMatchObject({ usageDate: "2026-12-20", userId: hua.id, reporterId: worker.id });
+    expect(toHua.notifications).toEqual([expect.objectContaining({ userId: hua.id, kind: "uncharged.recorded", usageDate: "2026-12-20", monthCount: 1 })]);
+    expect((await store.auditLog.list()).filter((e) => e.action === "uncharged.reported").map((e) => e.summary)).toEqual([
+      expect.objectContaining({ usageDate: "2026-12-20", userId: hua.id, userName: "李小華" }),
+    ]);
+
+    await rules.commands.revokeUncharged(admin, toHua.value.violation.id, { reason: "記錯人" });
+    const toMing = await report("2026-12-21", ming);
+    expect(toMing.ok && toMing.value.violation).toMatchObject({ usageDate: "2026-12-21", userId: ming.id });
+  });
+
+  it("1/1 回報、選 12/31 的使用者：違規算在 12 月，次數接著 12 月的算", async () => {
+    await violations(hua, worker, ["2026-12-10"]);
+    await reserve(hua, l, "2026-12-31");
+    await reserve(ming, l, "2027-01-01");
+
+    const result = await report("2026-12-31", hua, new Date("2027-01-01T08:00:00+08:00"));
+
+    expect(result.ok && result.value.monthCount).toBe(2);
+    expect((await rules.queries.unchargedMonth("2026-12")).users.map((u) => [u.userId, u.count])).toEqual([[hua.id, 2]]);
+    expect((await rules.queries.unchargedMonth("2027-01")).users).toEqual([]);
+  });
+
+  it("前一個使用日也是今天的使用者：只有他一個候選人，不再往更早找別人，更早的人送出也不成立", async () => {
+    await reserve(hua, l, "2026-12-18");
+    await reserve(ming, l, "2026-12-20", "2026-12-21");
+
+    expect(await candidatesOf(worker, l)).toEqual([["2026-12-21", "王小明", false]]);
+    expect(await report("2026-12-18", hua)).toEqual(CHANGED);
+    expect(await report("2026-12-20", ming)).toEqual(CHANGED);
+    expect(await store.unchargedViolations.list()).toEqual([]);
+  });
+
+  it("今天沒有人預約：只有最近一個使用日的使用者，再往前是別人也不列", async () => {
+    await reserve(hua, l, "2026-12-19");
+    await reserve(ming, l, "2026-12-20");
+
+    expect(await candidatesOf(worker, l)).toEqual([["2026-12-20", "王小明", false]]);
+    expect(await report("2026-12-19", hua)).toEqual(CHANGED);
+  });
+
+  it("前一個使用日最多往回找 14 天（含回報日）：第 14 天前的還列，再早就只有今天的使用者", async () => {
+    await reserve(ming, l, "2026-12-21");
+    await reserve(hua, l, "2026-12-07");
+    expect(await candidatesOf(worker, l)).toEqual([["2026-12-21", "王小明", false]]);
+
+    await reserve(hua, l, "2026-12-08");
+    expect(await candidatesOf(worker, l)).toEqual([
+      ["2026-12-21", "王小明", false],
+      ["2026-12-08", "李小華", false],
+    ]);
+  });
+
+  it("前一個使用日被取消、或提早結束釋出的日子不列為候選人", async () => {
+    const zhang = await user("張三");
+    await reserve(zhang, l, "2026-12-17");
+    const early = await reserve(hua, l, "2026-12-18", "2026-12-19");
+    const ended = await rules.commands.endReservationEarly(chat(hua, new Date("2026-12-18T10:00:00+08:00")), early.id);
+    if (!ended.ok) throw new Error(ended.error.message);
+    const cancelled = await reserve(zhang, l, "2026-12-20");
+    await rules.commands.adminCancelReservation(admin, cancelled.id);
+    await reserve(ming, l, "2026-12-21");
+
+    expect(await candidatesOf(worker, l)).toEqual([
+      ["2026-12-21", "王小明", false],
+      ["2026-12-18", "李小華", false],
+    ]);
+    expect(await report("2026-12-20", zhang)).toEqual(CHANGED);
+  });
+
+  it("前一個使用日已有人回報：標示出來、選他被拒絕、選今天的使用者成立", async () => {
+    await reserve(hua, l, "2026-12-20");
+    expect((await report("2026-12-20", hua, new Date("2026-12-20T20:00:00+08:00"))).ok).toBe(true);
+    await reserve(ming, l, "2026-12-21");
+
+    expect(await candidatesOf(worker, l)).toEqual([
+      ["2026-12-21", "王小明", false],
+      ["2026-12-20", "李小華", true],
+    ]);
+    expect(await rules.queries.reportedUnchargedLiftIds(now)).toEqual([]);
+    expect(await report("2026-12-20", hua)).toEqual({ ok: false, error: { code: "uncharged_already_reported", message: "已有人回報" } });
+    expect((await report("2026-12-21", ming)).ok).toBe(true);
+    expect(await rules.queries.reportedUnchargedLiftIds(now)).toEqual([l.id]);
+  });
+
+  it("送出的使用日和使用者要是同一個候選人：兩個人的日期和名字對調時回覆資料已變動", async () => {
+    await reserve(hua, l, "2026-12-20");
+    await reserve(ming, l, "2026-12-21");
+
+    expect(await report("2026-12-21", hua)).toEqual(CHANGED);
+    expect(await report("2026-12-20", ming)).toEqual(CHANGED);
+    expect(await store.unchargedViolations.list()).toEqual([]);
+  });
+
+  it("兩個人同時回報同一台車、選不同的人：只成立一筆，另一個回覆今天已經有人回報", async () => {
+    const other = await user("張工務", "public_works");
+    await reserve(hua, l, "2026-12-20");
+    await reserve(ming, l, "2026-12-21");
+
+    const results = await Promise.all([report("2026-12-21", ming), report("2026-12-20", hua, now, other)]);
+
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.filter((r) => !r.ok)).toEqual([{ ok: false, error: { code: "uncharged_reported_today", message: "這台車今天已經有人回報未充電" } }]);
+    expect(await store.unchargedViolations.list()).toHaveLength(1);
   });
 });
 

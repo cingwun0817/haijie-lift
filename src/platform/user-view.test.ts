@@ -54,7 +54,7 @@ async function uncharged(reporter: User, u: User, l: Lift, date: string, at: Dat
   const ctx: CommandContext = { actor: { type: "user", userId: reporter.id }, channel: "chat", now: at };
   const preview = await rules.queries.previewUncharged(ctx, l.id);
   if (!preview.ok) throw new Error(preview.error.message);
-  const result = await rules.commands.reportUncharged(ctx, { liftId: l.id, usageDate: preview.value.usageDate, userId: preview.value.user.id });
+  const result = await rules.commands.reportUncharged(ctx, { liftId: l.id, usageDate: preview.value.candidates[0].usageDate, userId: preview.value.candidates[0].user.id });
   if (!result.ok) throw new Error(result.error.message);
 }
 

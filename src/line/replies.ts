@@ -20,6 +20,7 @@ import {
   type User,
 } from "@/reservation/types";
 import { PHONE_EXAMPLE } from "@/reservation/phone";
+import type { UnchargedCandidate, UnchargedPreview } from "@/reservation/rules";
 import type {
   DatePickerAction,
   FlexBubble,
@@ -30,7 +31,7 @@ import type {
   TextMessage,
   UriAction,
 } from "./client";
-import { button, card, COLOR, field, flex, FULL_WIDTH_BUTTON_LABEL_MAX, LINE_LIMITS, LIST_TEXT_MAX, listLiftLabel, listRow, textWithQuickReply, truncate, vbox } from "./flex";
+import { button, card, COLOR, field, flex, fullWidthButtonLabel, FULL_WIDTH_BUTTON_LABEL_MAX, LINE_LIMITS, LIST_TEXT_MAX, listLiftLabel, listRow, textWithQuickReply, truncate, vbox } from "./flex";
 
 // 官方帳號回覆和推播的訊息。集中在這裡，方便之後統一調整語氣。
 // 訊息型態見 docs/spec.md 4.4：選項用快速回覆，車況、收據、我的預約、推播用 Flex。
@@ -63,11 +64,14 @@ function reservationPeriod(r: Pick<Reservation, "startDate" | "endDate" | "activ
 }
 
 
-/** 未充電回報的選車列表上，最近使用日已經有人回報的車的標示 */
+/** 未充電回報的選車列表上，今天回報過、或可以記給的人都已經有人回報的車的標示 */
 const UNCHARGED_REPORTED_LABEL = "已回報";
 
 /** 未充電回報確認卡上的內容 */
 type UnchargedCard = { lift: Pick<Lift, "code" | "name">; site: Pick<Site, "name">; usageDate: string; user: Pick<User, "name"> };
+
+/** 選擇記給誰的卡片上，使用日已經有人回報、不能選的人的標示 */
+const UNCHARGED_CANDIDATE_REPORTED = "已有人回報";
 
 /** 有待處理報修的車，車況卡片上的標示；仍然可以預約 */
 const REPAIR_REPORTED_LABEL = "已有人報修";
@@ -683,7 +687,7 @@ export const replies = {
     );
   },
 
-  /** 未充電回報的確認卡：車、使用日、會被記違規的使用者；只能確認或不回報了，不能改日期或使用者 */
+  /** 只有一個人可以記時，未充電回報的確認卡：車、使用日、會被記違規的使用者；只能確認或不回報了，不能改日期或使用者 */
   confirmUncharged: (target: UnchargedCard, confirm: PostbackAction, cancel: PostbackAction): FlexMessage =>
     flex(
       `確認未充電回報：${formatMonthDay(target.usageDate)} 使用的 ${liftLabel(target.site.name, target.lift.code)}（${target.user.name}）`,
@@ -701,6 +705,51 @@ export const replies = {
         buttons: [button(confirm, { style: "primary", color: COLOR.warn, flex: 1 }), button(cancel, { style: "secondary", flex: 1 })],
       }),
     ),
+  /**
+   * 今天和前一個使用日是不同人時，未充電回報的確認卡：列出兩個人的使用日和名字，按下人名就直接成立。
+   * 兩個人的按鈕樣式相同，不預設任何一個；使用日已有人回報的人只列出來，沒有按鈕。
+   * today 是回報日；action 用組好的按鈕文字和完整的說明（displayText）產生按鈕
+   */
+  chooseUnchargedUser: (
+    { lift, site, candidates }: UnchargedPreview,
+    today: string,
+    action: (candidate: UnchargedCandidate, label: string, displayText: string) => PostbackAction,
+    cancel: PostbackAction,
+  ): FlexMessage => {
+    const day = ({ usageDate }: UnchargedCandidate) => (usageDate === today ? `今天 ${formatMonthDay(usageDate)}` : formatMonthDay(usageDate));
+    return flex(
+      `未充電回報：${liftLabel(site.name, lift.code)} 要記給誰？${candidates.map((c) => `${c.user.name}（${day(c)}）`).join("、")}`,
+      card({
+        title: "未充電回報：要記給誰？",
+        subtitle: "按下人名後會直接記一筆未充電違規給這位使用者",
+        color: COLOR.warn,
+        size: "mega",
+        body: [
+          field("自走車", fullLiftLabel(site.name, lift.code, lift.name)),
+          ...candidates.flatMap((c): FlexComponent[] => [
+            { type: "separator", margin: "md" },
+            field("使用日", `${formatDateLabel(c.usageDate)}${c.usageDate === today ? "今天" : ""}`),
+            field("使用者", c.user.name),
+            ...(c.reported ? [field("狀態", UNCHARGED_CANDIDATE_REPORTED, COLOR.warn)] : []),
+          ]),
+          { type: "separator", margin: "md" },
+          { type: "text", text: "人或日期都不對時，請按「不回報了」，再請管理者處理。", size: "xs", color: COLOR.muted, wrap: true },
+        ],
+        buttons: [
+          ...candidates
+            .filter((c) => !c.reported)
+            .map((c) =>
+              button(action(c, fullWidthButtonLabel("記給 ", c.user.name, `（${day(c)}）`), `記給 ${c.user.name}（${day(c)}）`), {
+                style: "primary",
+                color: COLOR.warn,
+              }),
+            ),
+          button(cancel, { style: "secondary" }),
+        ],
+        stackButtons: true,
+      }),
+    );
+  },
   /** 未充電違規成立後回覆回報的人 */
   unchargedRecorded: (target: UnchargedCard) =>
     text(`已記錄。\n${formatDateLabel(target.usageDate)}使用的 ${liftLabel(target.site.name, target.lift.code)} 未充電，已記給 ${target.user.name}。`),

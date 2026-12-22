@@ -92,6 +92,24 @@ export function truncate(label: string, max: number): string {
   return chars.length <= max ? label : `${chars.slice(0, max - 1).join("")}…`;
 }
 
+/** 顯示寬度，以一個中文字為 1：半形的英文、數字、空白和符號約佔半個字 */
+function displayWidth(label: string): number {
+  return [...label].reduce((width, char) => width + (char <= "\u007e" ? 0.5 : 1), 0);
+}
+
+/** 顯示寬度（以中文字計）超過上限時截斷，最後換成「…」 */
+export function truncateWidth(label: string, max: number): string {
+  if (displayWidth(label) <= max) return label;
+  const chars = [...label];
+  while (chars.length > 0 && displayWidth(chars.join("")) + 1 > max) chars.pop();
+  return `${chars.join("")}…`;
+}
+
+/** 名稱前後加上固定的文字，組成佔滿一列的按鈕文字；太寬時只截斷名稱，前後的文字（例如日期）保持完整 */
+export function fullWidthButtonLabel(prefix: string, name: string, suffix: string): string {
+  return prefix + truncateWidth(name, FULL_WIDTH_BUTTON_LABEL_MAX - displayWidth(prefix + suffix)) + suffix;
+}
+
 /** 截斷 postback 按鈕的文字和 displayText，符合 LINE 的上限 */
 function fitAction<A extends LineAction>(action: A, labelMax: number): A {
   const fitted = { ...action, label: truncate(action.label, labelMax) };
@@ -148,6 +166,7 @@ export function card({
   body,
   buttons = [],
   stackButtons = false,
+  size = "kilo",
 }: {
   title: string;
   subtitle?: string;
@@ -156,12 +175,14 @@ export function card({
   buttons?: Extract<FlexComponent, { type: "button" }>[];
   /** 按鈕上下排列（例如收據的「我的預約」下面接「取消預約」）；預設左右並排 */
   stackButtons?: boolean;
+  /** 按鈕文字較長時用 mega，手機上一列大約放得下 FULL_WIDTH_BUTTON_LABEL_MAX 個字 */
+  size?: "kilo" | "mega";
 }): FlexBubble {
   const header: FlexComponent[] = [{ type: "text", text: title, weight: "bold", size: "lg", color: COLOR.white, wrap: true }];
   if (subtitle) header.push({ type: "text", text: subtitle, size: "sm", color: COLOR.white, wrap: true });
   return {
     type: "bubble",
-    size: "kilo",
+    size,
     header: vbox(header, { spacing: "xs" }),
     styles: { header: { backgroundColor: color } },
     body: vbox(body, { spacing: "sm" }),
