@@ -38,7 +38,7 @@ docker compose up
 | `LINE_LOGIN_CHANNEL_ID` | （空） | 平台 LINE Login 的 channel ID。LINE Login channel 必須和 Messaging API channel 在同一個 provider 底下 |
 | `LINE_LOGIN_CHANNEL_SECRET` | （空） | 平台 LINE Login 的 channel secret |
 | `APP_BASE_URL` | （空） | 平台對外的網址，例如 `https://lift.example.com`；LINE Login 的 callback 是 `<APP_BASE_URL>/api/auth/line/callback`，要在 LINE Developers 後台登記。三個 LINE Login 變數沒有都設定時，登入頁的「用 LINE 登入」會停用。使用者被啟用時的推播也會附上這個平台網址（沒有設定時不附連結） |
-| `LINE_ADD_FRIEND_URL` | （空） | 尚未加入的人登入時，說明頁上的加好友連結 |
+| `LINE_ADD_FRIEND_URL` | （空） | 官方帳號的加好友連結，格式是 `https://line.me/R/ti/p/@xxxxxxx`。用在尚未加入的人登入時的說明頁；使用者頁的「到 LINE 預約」也從這裡取得官方帳號 ID，留空或取不出 ID（例如 `lin.ee` 短網址）時改成讓使用者複製預約文字 |
 | `APP_VERSION` | （空） | 健康檢查回報的部署版本（git commit 短 SHA）。沒設定時用 `next build`（開發時是 `next dev`）當下的 git commit；都取不到時回報 `null`。開發用的容器裡沒有 git，所以是 `null` |
 | `DB_HOST_PORT` | `3306` | MariaDB 對本機開放的埠 |
 | `APP_HOST_PORT` | `3000` | Next.js 對本機開放的埠 |
@@ -76,7 +76,7 @@ docker compose up
 
 已啟用的使用者點「預約自走車」時，官方帳號會先回一個快速回覆的日期選擇器（範圍是回覆當下的今天到 14 天後；圖文選單本身是固定的，沒辦法每天更新範圍），選好日期、用快速回覆選廠區後，回一張列出該廠區全部車況的 Flex 卡片。模擬器會在對話下方顯示最後一則訊息的快速回覆，Flex 卡片上的按鈕也都可以直接按（「開啟平台」會開新分頁）。點「我的預約」會用輪播列出今天以後的有效預約，預約日前一天 23:59 以前可以按「取消」，確認後才取消。後台首頁是車況表（自走車 × 今天起 14 天）。
 
-圖文選單是 4 格：預約自走車、我的預約、報修、開啟平台。模擬器裡的「開啟平台」會在新分頁開啟平台首頁。角色為使用者的人登入平台後只看得到唯讀頁面：可預約的自走車（選一段日期和廠區，日期範圍和聊天室相同）、自己今天以後的預約和本月未充電違規；管理頁面一律導回首頁。
+圖文選單是 4 格：預約自走車、我的預約、報修、開啟平台。模擬器裡的「開啟平台」會在新分頁開啟平台首頁。角色為使用者的人登入平台後只看得到唯讀頁面：可預約的自走車（選一段日期和廠區，日期範圍和聊天室相同；按「預約」會帶著內容開啟 LINE 聊天室，在聊天室完成預約）、自己今天以後的預約和本月未充電違規；管理頁面一律導回首頁。
 
 ### 圖文選單（正式的官方帳號）
 

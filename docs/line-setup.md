@@ -29,7 +29,7 @@
 3. 在 LINE Developers Console 開啟這個 Messaging API channel：
    - **Basic settings** 分頁 →「Channel secret」→ 填進 `.env` 的 `LINE_CHANNEL_SECRET`。
    - **Messaging API** 分頁最下面 →「Channel access token (long-lived)」→ 按「Issue」→ 填進 `LINE_CHANNEL_ACCESS_TOKEN`。
-   - **Messaging API** 分頁上方的「Bot basic ID」（`@` 開頭）→ 加好友連結是 `https://line.me/R/ti/p/@xxxxxxx`（把 `@xxxxxxx` 換成你的 basic ID），填進 `LINE_ADD_FRIEND_URL`。同一頁也有 QR code，給手機加好友用。
+   - **Messaging API** 分頁上方的「Bot basic ID」（`@` 開頭）→ 加好友連結是 `https://line.me/R/ti/p/@xxxxxxx`（把 `@xxxxxxx` 換成你的 basic ID），填進 `LINE_ADD_FRIEND_URL`。使用者頁的「到 LINE 預約」也從這個連結取得官方帳號 ID，不要改用 `lin.ee` 短網址。同一頁也有 QR code，給手機加好友用。
 4. Webhook 的設定在第 5 步，等公開網址準備好再做。
 
 參考：[Messaging API 總覽](https://developers.line.biz/en/docs/messaging-api/overview/)、[取得 channel access token](https://developers.line.biz/en/docs/basics/channel-access-token/)。
@@ -194,6 +194,7 @@ npm run line:rich-menu
 - [ ] 用手機掃 QR code 加好友，依序回覆名字、電話、選工種；平台的使用者頁出現一位**待啟用**的使用者。
 - [ ] 管理者（或系統管理員）在平台啟用他之後，手機收到「你現在可以預約了」的推播（附平台連結）。
 - [ ] 手機上用圖文選單「預約自走車」選日期、廠區、車，完成預約；「我的預約」看得到；按「取消」並確認後取消成功。
+- [ ] 從平台帶入預約（iPhone 和 Android 都要試）：從圖文選單「開啟平台」，在「可預約的自走車」選日期和廠區，按「預約」→「到 LINE 預約」，回到官方帳號的聊天室，而且輸入框已填好預約文字；按傳送後，官方帳號直接問「要加備註嗎？」，完成後「我的預約」看得到。
 - [ ] 管理者在平台把一筆預約改派到另一台車，手機收到改派的推播。
 - [ ] 圖文選單的「報修」可以走完報修流程，「開啟平台」開啟平台。
 - [ ] 手機上用 LINE Login 登入平台（已啟用的人看得到對應的頁面）。

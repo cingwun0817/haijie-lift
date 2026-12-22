@@ -1,4 +1,5 @@
 import { isReserveDateDisabled } from "./admin/reservations/reservation-rows";
+import type { UserPlatformView } from "@/platform/user-view";
 import type { DateRange } from "@/reservation/types";
 
 /** 記住這台裝置上次選的廠區的 cookie；伺服器讀得到，打開頁面就直接帶出那個廠區 */
@@ -19,4 +20,13 @@ export function isUserDateDisabled(date: string, other: string | null, startWind
   if (date < startWindow.from) return true;
   if (date > startWindow.to && (other === null || other > startWindow.to)) return true;
   return isReserveDateDisabled(date, other);
+}
+
+/** 按「預約」時選的車和日期，和重新讀取後的畫面還是不是同一回事：日期沒變，而且這台車還可以預約 */
+export function canStillReserve(
+  target: { liftId: number; range: DateRange },
+  view: { range: DateRange; lifts: Pick<UserPlatformView["lifts"][number], "liftId">[] },
+): boolean {
+  const sameRange = target.range.from === view.range.from && target.range.to === view.range.to;
+  return sameRange && view.lifts.some((l) => l.liftId === target.liftId);
 }
