@@ -1804,7 +1804,8 @@ export function createReservationRules(store: Store) {
       const outcome = await cancelLocked(ctx, op, user, before, { reason: "manager_cancelled", days });
       if ("code" in outcome) return fail(outcome);
       const { cancelled, lift, site, split } = outcome;
-      const notifications = lift ? managerCancelNotifications(cancelled, outcome.days, lift, site) : [];
+      // 車之後可能換過廠區或車號：通知寫預約當時的廠區和車號
+      const notifications = lift ? managerCancelNotifications(cancelled, outcome.days, { ...lift, code: cancelled.liftCode }, site) : [];
       return { ok: true, value: { reservation: cancelled, split }, notifications };
     },
 

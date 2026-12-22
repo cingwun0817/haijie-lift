@@ -160,6 +160,24 @@ describe("車況表過去的日子", () => {
   });
 });
 
+describe("取消過去預約的 LINE 通知", () => {
+  it("車子之後換了廠區和車號時，通知寫預約當時的廠區和車號", async () => {
+    const a01 = await lift("SN-1", "A-01");
+    const first = await reserve(a01, "2026-12-11");
+    const second = await reserve(a01, "2026-12-12");
+    const south = ok(await rules.commands.createSite(admin, { name: "南廠" }));
+    const notified = async (id: number) => {
+      const result = await rules.commands.adminCancelReservation(admin, id);
+      return result.ok && result.notifications.map((n) => ("lift" in n ? n.lift : null));
+    };
+
+    ok(await rules.commands.moveLift(admin, a01.id, { siteId: south.id }));
+    expect(await notified(first.id)).toEqual([expect.objectContaining({ siteName: "北廠", code: "A-01" })]);
+    ok(await rules.commands.updateLift(admin, a01.id, { name: "車", note: "", code: "S-01" }));
+    expect(await notified(second.id)).toEqual([expect.objectContaining({ siteName: "北廠", code: "A-01" })]);
+  });
+});
+
 describe("車況表過去日子的規則不影響其他查詢", () => {
   it("某一天的車況和可預約的自走車，過去的日子仍照車子目前的狀態", async () => {
     const a01 = await lift("SN-1", "A-01");
