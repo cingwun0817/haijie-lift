@@ -25,7 +25,7 @@ export function reservedElsewhereLabel(siteName: string): string {
 }
 
 /**
- * 「今天已預約 N / M 台」：只算列在現在廠區的列（current），舊廠區的列不算。
+ * 「今天已預約 N / M 台」：只算列在現在廠區的列（current），舊廠區和已除役的列不算。
  * todayIndex 是今天在這一段的第幾格；這一段不含今天（-1）時是 null。
  */
 export function reservedTodayCount(
@@ -37,7 +37,7 @@ export function reservedTodayCount(
   return { reserved: current.filter((r) => r.cells[todayIndex]?.state === "reserved").length, total: current.length };
 }
 
-/** 表格的一列：廠區的分組標題，或一台自走車。count 是現在在這個廠區的車數，不含以前在這裡的車 */
+/** 表格的一列：廠區的分組標題，或一台自走車。count 是現在在這個廠區的車數，不含以前在這裡的車和已除役的車 */
 export type BoardTableRow<R> = { kind: "site"; key: string; siteName: string; count: number } | ({ kind: "lift"; key: string } & R);
 
 /** rows 已經依廠區排序；在每個廠區前面插入分組標題 */

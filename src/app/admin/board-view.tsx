@@ -46,7 +46,7 @@ const BLOCKED_STYLE: Record<BlockedState, { background: string; color: string }>
   pending_check: { background: "#e2e8f0", color: "#475569" },
 };
 
-/** code 是車號，沒有車號（進場檢查中）時是 null；車況表上舊廠區的列，車號和廠區是預約當時的 */
+/** code 是車號，沒有車號（進場檢查中）時是 null；車況表上舊廠區和已除役的列，車號和廠區是預約當時的 */
 type LiftSummary = { id: number; code: string | null; serialNumber: string; name: string; siteId: number; siteName: string };
 type SiteSummary = { id: number; name: string };
 type Cell = {
@@ -77,8 +77,8 @@ type Cell = {
   /** 預約的改派狀況和經過，只在管理對話框顯示，格子上不標示；沒有改派過時是 null */
   reassignment: ReassignmentLabel | null;
 };
-/** 一台車在一個廠區；current：是不是車子現在的廠區。openRepairs：這台車的待處理報修件數，舊廠區的列是 0 */
-type Row = { lift: LiftSummary; current: boolean; openRepairs: number; cells: Cell[] };
+/** 一台車在一個廠區；current：是不是車子現在的廠區。retired：車子已除役，整排只能看。openRepairs：這台車的待處理報修件數，舊廠區和已除役的列是 0 */
+type Row = { lift: LiftSummary; current: boolean; retired: boolean; openRepairs: number; cells: Cell[] };
 
 /** lastStart：開始日最晚可以選到哪一天；hasNext：還能不能往後翻 */
 export type BoardData = { dates: string[]; lastStart: string; hasNext: boolean; rows: Row[] };
@@ -322,8 +322,9 @@ function Legend() {
           <Flex vertical gap={4} style={{ maxWidth: 260, fontSize: 13 }}>
             <div>點空格子（·）補登一段日期。</div>
             <div>點預約可以整段或其中幾天取消、改派。</div>
-            <div>空白的格子不能補登：車子現在不能預約，或這一列是車子以前的廠區。</div>
+            <div>空白的格子不能補登：車子現在不能預約、已除役，或這一列是車子以前的廠區。</div>
             <div>換過廠區的車，過去的預約列在當時的廠區；現在的廠區那一列寫「在某廠已預約」。</div>
+            <div>「{LIFT_DISPLAY_STATUS_LABEL.retired}」的車只在過去的日子有預約時列出，整排只能看。</div>
             <div>有底色的日子（{LIFT_DISPLAY_STATUS_LABEL.maintenance}、{LIFT_DISPLAY_STATUS_LABEL.pending_check}）不能預約。</div>
             <div>「{REPAIR_REPORTED_LABEL}」是有待處理報修的車，仍可預約。</div>
           </Flex>
@@ -417,9 +418,17 @@ export function BoardView({
           </Flex>
         ) : (
           <Flex vertical style={{ lineHeight: 1.3, minWidth: 0 }}>
-            <Typography.Text strong ellipsis className={styles.liftLabel}>
-              {liftCodeLabel(row.lift.code)}
-            </Typography.Text>
+            {/* 手機上車號太長、放不下標示時，標示換到下一行 */}
+            <Flex align="center" gap={4} className={styles.liftHeading}>
+              <Typography.Text strong ellipsis className={styles.liftLabel}>
+                {liftCodeLabel(row.lift.code)}
+              </Typography.Text>
+              {row.retired && (
+                <Tag variant="filled" style={{ marginInlineEnd: 0, flexShrink: 0, fontSize: 11 }}>
+                  {LIFT_DISPLAY_STATUS_LABEL.retired}
+                </Tag>
+              )}
+            </Flex>
             <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
               <span className={styles.liftSerial}>{row.lift.serialNumber}　</span>
               {row.lift.name}

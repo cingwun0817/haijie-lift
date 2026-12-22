@@ -1,5 +1,8 @@
 // 車況表不能預約的格子：連續的同一種狀態只在第一格寫字，其餘只有淡色底（#145）。
 import { describe, expect, it } from "vitest";
+import { createMemoryStore } from "@/reservation/memory-store";
+import { createReservationRules } from "@/reservation/rules";
+import type { CommandContext, CommandResult } from "@/reservation/types";
 import { blockedCellLabel, boardTitle, reservedElsewhereLabel, reservedTodayCount, siteFilterOptions, withSiteHeaders } from "./board-rows";
 
 describe("車況表不能預約的格子", () => {
@@ -56,6 +59,35 @@ describe("車況表上換過廠區的車", () => {
     const rows = [row(true, "available", "reserved"), row(true, "reserved", "available"), row(false, "reserved", "empty")];
     expect(reservedTodayCount(rows, 1)).toEqual({ reserved: 1, total: 2 });
     expect(reservedTodayCount(rows, -1)).toBeNull();
+  });
+
+  it("今天已預約幾台和廠區標題的台數不算已除役的車", async () => {
+    const now = new Date("2026-12-13T09:00:00+08:00");
+    const admin: CommandContext = { actor: { type: "admin", adminId: 1 }, now };
+    const { commands, queries } = createReservationRules(createMemoryStore());
+    const ok = <T,>(result: CommandResult<T>): T => {
+      if (!result.ok) throw new Error(result.error.message);
+      return result.value;
+    };
+    const site = ok(await commands.createSite(admin, { name: "北廠" }));
+    const registered = ok(await commands.registerUser({ now }, { lineUserId: "U-1", name: "王小明", phone: "0912345678", trade: "partition" }));
+    const user = ok(await commands.activateUser(admin, registered.id));
+    const lifts = [];
+    for (const code of ["A-01", "A-02", "A-03"]) {
+      const lift = ok(await commands.createLift(admin, { siteId: site.id, serialNumber: `SN-${code}`, code, name: "車", note: "" }));
+      lifts.push(lift);
+      // A-03 今天沒有預約
+      const endDate = code === "A-03" ? "2026-12-12" : "2026-12-13";
+      ok(await commands.adminReserve(admin, { userId: user.id, liftId: lift.id, startDate: "2026-12-12", endDate }));
+    }
+    ok(await commands.setLiftStatus(admin, lifts[1].id, "retired"));
+
+    const board = await queries.board(now, { startDate: "2026-12-10" });
+
+    expect(board.rows.map((r) => r.code)).toEqual(["A-01", "A-02", "A-03"]);
+    expect(reservedTodayCount(board.rows, board.dates.indexOf("2026-12-13"))).toEqual({ reserved: 1, total: 2 });
+    const rows = withSiteHeaders(board.rows.map((r) => ({ current: r.current, lift: { id: r.lift.id, siteId: r.site.id, siteName: r.site.name } })));
+    expect(rows.flatMap((r) => (r.kind === "site" ? [r.count] : []))).toEqual([2]);
   });
 
   it("廠區標題的台數不算以前在那裡的車", () => {

@@ -397,7 +397,7 @@ export type LiftDay = { lift: Lift; site: Site; state: LiftDayState; reservation
 
 /**
  * 車況表一格的狀態：某一天的車況，另外加上
- * - empty：不能補登的空格（過去的日子沒有預約，而且車子現在不能補登；或舊廠區那一列沒有預約的日子）
+ * - empty：不能補登的空格（過去的日子沒有預約，而且車子現在不能補登；或舊廠區、已除役的那一列沒有預約的日子）
  * - reserved_elsewhere：現在廠區那一列上，過去那一天的預約記在別的廠區
  */
 export type BoardCellState = LiftDayState | "empty" | "reserved_elsewhere";
@@ -417,13 +417,13 @@ export type BoardCell = {
 /**
  * 車況表的一列：一台車在一個廠區。
  * - current 是 true：未除役的車在現在的廠區，每台車都有一列。
- * - current 是 false：車子換過廠區，過去的日子有預約記在舊廠區；site 是那個舊廠區，只列出記在那裡的預約。
+ * - current 是 false：過去的日子有預約記在 site，但車子換了廠區、或已除役（lift.status 是 retired）；只列出記在那裡的預約。已除役的車每一列都是 false，整排只能看。
  */
 export type BoardRow = {
   /** 車子目前的資料；這一列的廠區和車號看 site 和 code */
   lift: Lift;
   site: Site;
-  /** 這一列要顯示的車號：現在的車號，舊廠區的列是預約當時的車號 */
+  /** 這一列要顯示的車號：現在的車號，舊廠區和已除役的列是預約當時的車號 */
   code: string | null;
   current: boolean;
   cells: BoardCell[];
