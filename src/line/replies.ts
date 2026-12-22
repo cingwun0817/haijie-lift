@@ -74,7 +74,8 @@ const REPAIR_REPORTED_LABEL = "已有人報修";
 
 const ASK_PHONE = `請回覆你的手機或電話號碼，例如 ${PHONE_EXAMPLE}。`;
 
-function datePicker(prompt: string, range: DateRange, data: string): TextMessage {
+/** 預約流程的日期選擇器；giveUp 是「算了」 */
+function datePicker(prompt: string, range: DateRange, data: string, giveUp: PostbackAction): TextMessage {
   const action: DatePickerAction = {
     type: "datetimepicker",
     label: "選擇日期",
@@ -84,7 +85,7 @@ function datePicker(prompt: string, range: DateRange, data: string): TextMessage
     min: range.from,
     max: range.to,
   };
-  return textWithQuickReply(`${prompt}\n可以選 ${formatDateLabel(range.from)} 到 ${formatDateLabel(range.to)}。`, [action]);
+  return textWithQuickReply(`${prompt}\n可以選 ${formatDateLabel(range.from)} 到 ${formatDateLabel(range.to)}。`, [action, giveUp]);
 }
 
 /** 把卡片分成幾組輪播；超過一次回覆的上限時，只回覆前面的 */
@@ -97,9 +98,10 @@ function carousels(altText: string, bubbles: FlexBubble[]): LineMessage[] {
 }
 
 /**
- * 從幾個選項裡選一個（選廠區）：不超過 13 個時用快速回覆；
+ * 從幾個選項裡選一個（選廠區）：按鈕不超過 13 個時用快速回覆；
  * 超過時改用一張附按鈕的 Flex 卡片，免得有選項放不下；卡片上的按鈕文字截在 FULL_WIDTH_BUTTON_LABEL_MAX 字內。
  * label 依按鈕種類的上限組好文字。
+ * giveUp（「算了」）排在所有選項後面，也算一個按鈕：有它時最多 12 個選項用快速回覆。
  */
 function choose<T>(
   prompt: string,
@@ -108,23 +110,25 @@ function choose<T>(
   label: (option: T, max: number) => string,
   action: (option: T, label: string) => PostbackAction,
   style: (option: T) => "primary" | "secondary" = () => "secondary",
+  giveUp?: PostbackAction,
 ): LineMessage {
-  if (options.length <= LINE_LIMITS.quickReplyItems) {
-    return textWithQuickReply(
-      prompt,
-      options.map((o) => action(o, label(o, LINE_LIMITS.quickReplyLabel))),
-    );
+  const last = giveUp ? [giveUp] : [];
+  if (options.length + last.length <= LINE_LIMITS.quickReplyItems) {
+    return textWithQuickReply(prompt, [...options.map((o) => action(o, label(o, LINE_LIMITS.quickReplyLabel))), ...last]);
   }
   return flex(altText, {
     type: "bubble",
     size: "mega",
     body: vbox([{ type: "text", text: prompt, size: "sm", color: COLOR.text, wrap: true }]),
     footer: vbox(
-      options.map((o) => {
-        const s = style(o);
-        // 不用 LINE 的 40 字上限：按鈕寬度放不下時，手機 LINE 會把結尾的台數截成「…」
-        return button(action(o, label(o, FULL_WIDTH_BUTTON_LABEL_MAX)), { style: s, ...(s === "primary" ? { color: COLOR.primary } : {}) });
-      }),
+      [
+        ...options.map((o) => {
+          const s = style(o);
+          // 不用 LINE 的 40 字上限：按鈕寬度放不下時，手機 LINE 會把結尾的台數截成「…」
+          return button(action(o, label(o, FULL_WIDTH_BUTTON_LABEL_MAX)), { style: s, ...(s === "primary" ? { color: COLOR.primary } : {}) });
+        }),
+        ...last.map((a) => button(a, { style: "secondary" })),
+      ],
       { spacing: "sm" },
     ),
   });
@@ -242,18 +246,21 @@ export const replies = {
   useMenu: () => text("請使用下方選單操作：「預約自走車」、「我的預約」或「報修」；「開啟平台」可以查看車況。"),
   comingSoon: () => text("這個功能即將開放，敬請期待。"),
 
-  /** 點「預約自走車」：快速回覆的日期選擇器 */
-  pickDate: (range: DateRange, data: string) => datePicker("請選擇開始日（按下方的「選擇日期」）。", range, data),
+  /** 點「預約自走車」：快速回覆的日期選擇器；預約流程各步驟的 giveUp 是「算了」，放棄這次預約 */
+  pickDate: (range: DateRange, data: string, giveUp: PostbackAction) =>
+    datePicker("請選擇開始日（按下方的「選擇日期」）。", range, data, giveUp),
   /** 選好開始日後：快速回覆選結束日的日期選擇器 */
-  pickEndDate: (start: string, range: DateRange, data: string) =>
-    datePicker(`開始日：${formatDateLabel(start)}\n請選擇結束日（按下方的「選擇日期」）；只用一天的話，選同一天。`, range, data),
+  pickEndDate: (start: string, range: DateRange, data: string, giveUp: PostbackAction) =>
+    datePicker(`開始日：${formatDateLabel(start)}\n請選擇結束日（按下方的「選擇日期」）；只用一天的話，選同一天。`, range, data, giveUp),
   /** 選的日期不能預約：說明原因，再給一次日期選擇器 */
-  dateOutOfRange: (reason: string, range: DateRange, data: string) => datePicker(`${reason}，請重新選擇日期。`, range, data),
+  dateOutOfRange: (reason: string, range: DateRange, data: string, giveUp: PostbackAction) =>
+    datePicker(`${reason}，請重新選擇日期。`, range, data, giveUp),
   noLifts: () => text("目前沒有自走車可以預約，如有需要請聯絡管理者。"),
   noLiftsAtSite: () => text("這個廠區目前沒有自走車可以預約，請重新點「預約自走車」選擇其他廠區。"),
 
   /** 選好結束日後：說明原因，再給一次選結束日的日期選擇器 */
-  endDateOutOfRange: (reason: string, range: DateRange, data: string) => datePicker(`${reason}，請重新選擇結束日。`, range, data),
+  endDateOutOfRange: (reason: string, range: DateRange, data: string, giveUp: PostbackAction) =>
+    datePicker(`${reason}，請重新選擇結束日。`, range, data, giveUp),
   /**
    * 選車卡片上面的提醒：自己在選的日期裡已經有預約（仍然可以再預約別台），寫出已經預約的日期和車。
    * 最多列 RESERVED_REMINDER_MAX 筆，其餘寫「等 N 筆」，讓文字留在 LINE 的長度上限內
@@ -272,6 +279,7 @@ export const replies = {
     range: DateRange,
     sites: { site: Site; free: number }[],
     action: (site: Site, label: string) => PostbackAction,
+    giveUp: PostbackAction,
   ): LineMessage =>
     choose(
       `${formatPeriodLabel(range)}：請選擇廠區。`,
@@ -281,6 +289,7 @@ export const replies = {
       ({ site }, label) => action(site, label),
       // 已無空車的廠區仍然可以點進去看車況（誰預約了、哪台維修中）
       ({ free }) => (free > 0 ? "primary" : "secondary"),
+      giveUp,
     ),
 
   /** 這個廠區沒有任何車在這段日期整段都可以預約 */
@@ -322,16 +331,18 @@ export const replies = {
     );
   },
 
-  /** 按下「預約」後：問要不要加備註，快速回覆「不用備註」 */
-  askReservationNote: (range: DateRange, label: string, skip: PostbackAction) =>
+  /** 按下「預約」後：問要不要加備註，快速回覆「不用備註」（直接預約）和「算了」（不預約） */
+  askReservationNote: (range: DateRange, label: string, skip: PostbackAction, giveUp: PostbackAction) =>
     textWithQuickReply(
-      `預約 ${label} · ${formatPeriodLabel(range)}\n要加備註嗎？\n要加的話，直接回覆一則文字訊息；不用的話，按下方的「不用備註」。`,
-      [skip],
+      `預約 ${label} · ${formatPeriodLabel(range)}\n要加備註嗎？\n要加的話，直接回覆一則文字訊息；不用的話，按下方的「不用備註」直接預約；不預約了的話，按「算了」。`,
+      [skip, giveUp],
     ),
-  reservationNoteRequired: (skip: PostbackAction) =>
-    textWithQuickReply("請用文字回覆備註；不用備註的話，按下方的「不用備註」。", [skip]),
-  reservationNoteInvalid: (reason: string, skip: PostbackAction) =>
-    textWithQuickReply(`${reason}，請重新輸入備註；不用備註的話，按下方的「不用備註」。`, [skip]),
+  reservationNoteRequired: (skip: PostbackAction, giveUp: PostbackAction) =>
+    textWithQuickReply("請用文字回覆備註；不用備註的話，按下方的「不用備註」直接預約；不預約了的話，按「算了」。", [skip, giveUp]),
+  reservationNoteInvalid: (reason: string, skip: PostbackAction, giveUp: PostbackAction) =>
+    textWithQuickReply(`${reason}，請重新輸入備註；不用備註的話，按下方的「不用備註」直接預約；不預約了的話，按「算了」。`, [skip, giveUp]),
+  /** 預約流程中按「算了」：還沒有建立預約，不用再確認 */
+  reserveGivenUp: () => text("好的，這次不預約了。要預約時，請重新點「預約自走車」。"),
 
   /**
    * 預約成功的收據：日期範圍（含天數）、廠區、自走車、備註，附「我的預約」和「同一段日期再預約一台」（another）按鈕；

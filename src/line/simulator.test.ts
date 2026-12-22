@@ -103,6 +103,7 @@ describe("LINE 模擬器", () => {
     const picker = sim.transcript(lineUserId).at(-1)!;
     expect(picker.message?.quickReply?.items).toEqual([
       { type: "action", action: expect.objectContaining({ type: "datetimepicker", label: "選擇日期", data: "action=reserve" }) },
+      { type: "action", action: expect.objectContaining({ type: "postback", label: "算了" }) },
     ]);
 
     await sim.postback(lineUserId, { data: "action=reserve", date: "2026-12-14", label: "選擇日期：2026-12-14" });
@@ -110,6 +111,7 @@ describe("LINE 模擬器", () => {
     expect(endPicker.text).toContain("請選擇結束日");
     expect(endPicker.message?.quickReply?.items).toEqual([
       { type: "action", action: expect.objectContaining({ type: "datetimepicker", data: "action=reserve-end&start=2026-12-14", max: "2026-12-27" }) },
+      { type: "action", action: expect.objectContaining({ type: "postback", label: "算了" }) },
     ]);
 
     await sim.postback(lineUserId, { data: "action=reserve-end&start=2026-12-14", date: "2026-12-16", label: "選擇日期：2026-12-16" });
@@ -118,6 +120,7 @@ describe("LINE 模擬器", () => {
     const siteData = `action=site&site=${site.value.id}&start=2026-12-14&end=2026-12-16`;
     expect(sites.message?.quickReply?.items).toEqual([
       { type: "action", action: expect.objectContaining({ label: "北廠（1 台可預約）", data: siteData }) },
+      { type: "action", action: expect.objectContaining({ type: "postback", label: "算了" }) },
     ]);
 
     await sim.postback(lineUserId, { data: siteData, label: "北廠" });

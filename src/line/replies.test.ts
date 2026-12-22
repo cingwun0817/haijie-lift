@@ -197,33 +197,57 @@ function expectWithinLimits(message: FlexMessage) {
 }
 
 describe("快速回覆", () => {
-  it("選廠區：不超過 13 個廠區時用快速回覆，按鈕文字截在 20 個字內，後綴的台數保持完整", () => {
+  const giveUp = action("算了", "action=reserve-give-up");
+
+  it("預約選廠區：用快速回覆，按鈕文字截在 20 個字內，後綴的台數保持完整", () => {
     const sites = [
       { site: site("北廠", 1), free: 3 },
       { site: site("一二三四五六七八九十一二三四五六七八九十", 2), free: 12 },
       { site: site("南廠", 3), free: 0 },
     ];
 
-    const message = replies.pickSite(RANGE, sites, (s, label) => action(label, `action=site&site=${s.id}`));
+    const message = replies.pickSite(RANGE, sites, (s, label) => action(label, `action=site&site=${s.id}`), giveUp);
 
     expect(message.type).toBe("text");
     const labels = message.quickReply!.items.map((i) => i.action.label);
-    expect(labels).toEqual(["北廠（3 台可預約）", "一二三四五六七八九十…（12 台可預約）", "南廠（已無空車）"]);
+    expect(labels).toEqual(["北廠（3 台可預約）", "一二三四五六七八九十…（12 台可預約）", "南廠（已無空車）", "算了"]);
     for (const label of labels) expect([...label].length).toBeLessThanOrEqual(LINE_LIMITS.quickReplyLabel);
   });
 
-  it("廠區超過 13 個時改用一張附按鈕的 Flex 卡片，每個廠區都列出", () => {
-    const sites = Array.from({ length: 14 }, (_, i) => ({ site: site(`廠區${i + 1}`, i + 1), free: 1 }));
+  const manySites = (count: number) => Array.from({ length: count }, (_, i) => ({ site: site(`廠區${i + 1}`, i + 1), free: 1, lifts: 1 }));
 
-    const message = replies.pickSite(RANGE, sites, (s, label) => action(label, `action=site&site=${s.id}`));
+  it("預約選廠區：12 個廠區加上「算了」剛好 13 個，仍用快速回覆，全部列出", () => {
+    const message = replies.pickSite(RANGE, manySites(12), (s) => action(s.name), giveUp);
+
+    expect(message.type).toBe("text");
+    expect(message.quickReply!.items.map((i) => i.action.label)).toEqual([...manySites(12).map((s) => s.site.name), "算了"]);
+  });
+
+  it("預約選廠區：13 個廠區改用一張附按鈕的 Flex 卡片，每個廠區都列出，「算了」在最下面", () => {
+    const message = replies.pickSite(RANGE, manySites(13), (s) => action(s.name), giveUp);
 
     expect(message.type).toBe("flex");
     expect(message.quickReply).toBeUndefined();
-    expect(buttons((message as FlexMessage).contents).map((b) => b.action.label)).toHaveLength(14);
+    const listed = buttons((message as FlexMessage).contents);
+    expect(listed.map((b) => b.action.label)).toEqual([...manySites(13).map((s) => s.site.name), "算了"]);
+    expect(listed.at(-1)!.style).toBe("secondary");
   });
 
   it.each([
-    ["預約選廠區", (sites: { site: Site; free: number }[]) => replies.pickSite(RANGE, sites, (s, label) => action(label)), "（30 台可預約）"],
+    ["報修", replies.repairPickSite],
+    ["未充電回報", replies.unchargedPickSite],
+  ])("%s選廠區沒有「算了」：13 個廠區仍用快速回覆，超過才改用 Flex 卡片", (_, build) => {
+    const names = (count: number) => manySites(count).map((s) => s.site.name);
+    const quick = build(manySites(13), (s) => action(s.name));
+    expect(quick.quickReply!.items.map((i) => i.action.label)).toEqual(names(13));
+
+    const card = build(manySites(14), (s) => action(s.name));
+    expect(card.type).toBe("flex");
+    expect(buttons((card as FlexMessage).contents).map((b) => b.action.label)).toEqual(names(14));
+  });
+
+  it.each([
+    ["預約選廠區", (sites: { site: Site; free: number }[]) => replies.pickSite(RANGE, sites, (s, label) => action(label), giveUp), "（30 台可預約）"],
     [
       "報修選廠區",
       (sites: { site: Site; free: number }[]) =>
@@ -236,7 +260,7 @@ describe("快速回覆", () => {
     const message = build(sites);
 
     expect(message.type).toBe("flex");
-    const labels = buttons((message as FlexMessage).contents).map((b) => b.action.label);
+    const labels = buttons((message as FlexMessage).contents).map((b) => b.action.label).filter((label) => label !== "算了");
     expect(labels).toHaveLength(14);
     for (const label of labels) {
       expect([...label].length).toBeLessThanOrEqual(15);
@@ -248,18 +272,19 @@ describe("快速回覆", () => {
     const trades = ["隔間組裝", "方管", "灌漿", "批土"].map((t) => action(t));
     expect(replies.askTrade(trades).quickReply!.items.map((i) => i.action.label)).toEqual(["隔間組裝", "方管", "灌漿", "批土"]);
 
-    const picker = replies.pickDate({ from: "2026-12-13", to: "2026-12-27" }, "action=reserve");
+    const picker = replies.pickDate({ from: "2026-12-13", to: "2026-12-27" }, "action=reserve", giveUp);
     expect(picker.quickReply!.items).toEqual([
       {
         type: "action",
         action: { type: "datetimepicker", label: "選擇日期", data: "action=reserve", mode: "date", initial: "2026-12-13", min: "2026-12-13", max: "2026-12-27" },
       },
+      { type: "action", action: giveUp },
     ]);
 
     const skip = action("不用備註，直接預約");
-    expect(replies.askReservationNote(RANGE, "北廠 A-01", skip).quickReply!.items[0].action).toEqual(skip);
-    expect(replies.reservationNoteRequired(skip).quickReply!.items[0].action).toEqual(skip);
-    expect(replies.reservationNoteInvalid("備註最多 200 個字", skip).quickReply!.items[0].action).toEqual(skip);
+    expect(replies.askReservationNote(RANGE, "北廠 A-01", skip, giveUp).quickReply!.items.map((i) => i.action)).toEqual([skip, giveUp]);
+    expect(replies.reservationNoteRequired(skip, giveUp).quickReply!.items.map((i) => i.action)).toEqual([skip, giveUp]);
+    expect(replies.reservationNoteInvalid("備註最多 200 個字", skip, giveUp).quickReply!.items.map((i) => i.action)).toEqual([skip, giveUp]);
 
     const repairSites = replies.repairPickSite([{ site: site(), lifts: 2 }], (_, label) => action(label));
     expect(repairSites.quickReply!.items.map((i) => i.action.label)).toEqual(["北廠（2 台）"]);

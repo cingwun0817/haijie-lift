@@ -52,6 +52,8 @@ const RESERVE_END_ACTION = "reserve-end";
 const BOOK_ACTION = "book";
 /** 問「要加備註嗎？」時，「不用備註」按鈕：直接建立預約 */
 const BOOK_WITHOUT_NOTE_ACTION = "book-no-note";
+/** 預約流程各步驟（選日期、選廠區、問備註）的「算了」：放棄這次預約，還沒有建立任何預約 */
+const RESERVE_GIVE_UP_ACTION = "reserve-give-up";
 /**
  * 我的預約卡片上的「取消」和預約收據上的「取消預約」：先問「確定取消？」；按「確認」才取消，按「算了」保留。
  * data 帶預約 id、當時的車（lift）和日期（date）：改派會保留同一筆預約 id 但換車，
@@ -148,6 +150,13 @@ const END_KEEP: PostbackAction = {
   type: "postback",
   label: "算了",
   data: new URLSearchParams({ action: END_KEEP_ACTION }).toString(),
+  displayText: "算了",
+};
+
+const RESERVE_GIVE_UP: PostbackAction = {
+  type: "postback",
+  label: "算了",
+  data: new URLSearchParams({ action: RESERVE_GIVE_UP_ACTION }).toString(),
   displayText: "算了",
 };
 
@@ -583,7 +592,7 @@ export function createLineAdapter({
     if (badStart) return badStart;
     const badRange = checkUserReservableRange(now(), range);
     if (badRange) {
-      return [replies.endDateOutOfRange(badRange.message, endDateWindow(range.from), endPickerData(range.from))];
+      return [replies.endDateOutOfRange(badRange.message, endDateWindow(range.from), endPickerData(range.from), RESERVE_GIVE_UP)];
     }
     return null;
   }
@@ -601,7 +610,7 @@ export function createLineAdapter({
     const at = now();
     const badDate = checkUserReservableDate(at, date);
     if (!badDate) return null;
-    return [replies.dateOutOfRange(badDate.message, userStartWindow(at), menuPostbackData(MENU_ACTIONS.reserve))];
+    return [replies.dateOutOfRange(badDate.message, userStartWindow(at), menuPostbackData(MENU_ACTIONS.reserve), RESERVE_GIVE_UP)];
   }
 
   /**
@@ -609,10 +618,10 @@ export function createLineAdapter({
    * 所以先回覆一個範圍在當下算好的日期選擇器；選好日期後（params.date）再請他選廠區。
    */
   async function onReserve(date: string | undefined): Promise<LineMessage[]> {
-    if (!date) return [replies.pickDate(userStartWindow(now()), menuPostbackData(MENU_ACTIONS.reserve))];
+    if (!date) return [replies.pickDate(userStartWindow(now()), menuPostbackData(MENU_ACTIONS.reserve), RESERVE_GIVE_UP)];
     const bad = checkDate(date);
     if (bad) return bad;
-    return [replies.pickEndDate(date, endDateWindow(date), endPickerData(date))];
+    return [replies.pickEndDate(date, endDateWindow(date), endPickerData(date), RESERVE_GIVE_UP)];
   }
 
   /**
@@ -633,6 +642,7 @@ export function createLineAdapter({
         range,
         groups.map(({ site }) => ({ site, free: available.filter((a) => a.site.id === site.id).length })),
         (site, label) => siteAction(site, range, label),
+        RESERVE_GIVE_UP,
       ),
     ];
   }
@@ -684,7 +694,7 @@ export function createLineAdapter({
     const site = await rules.queries.findSite(lift.siteId);
     const booking = { liftId, startDate: range.from, endDate: range.to };
     noteDrafts.set(lineUserId, booking, now());
-    return [replies.askReservationNote(range, liftLabel(site?.name ?? "", lift.code), bookWithoutNoteAction(booking))];
+    return [replies.askReservationNote(range, liftLabel(site?.name ?? "", lift.code), bookWithoutNoteAction(booking), RESERVE_GIVE_UP)];
   }
 
   /** 按「不用備註」：直接建立沒有備註的預約 */
@@ -700,9 +710,9 @@ export function createLineAdapter({
     const draft = noteDrafts.get(lineUserId, now());
     if (!draft) return [replies.useMenu()];
     const skip = bookWithoutNoteAction(draft);
-    if (text === null || !text.trim()) return [replies.reservationNoteRequired(skip)];
+    if (text === null || !text.trim()) return [replies.reservationNoteRequired(skip, RESERVE_GIVE_UP)];
     const result = await rules.commands.reserve(asUser(user), { liftId: draft.liftId, startDate: draft.startDate, endDate: draft.endDate, note: text });
-    if (!result.ok && result.error.code === "invalid_input") return [replies.reservationNoteInvalid(result.error.message, skip)];
+    if (!result.ok && result.error.code === "invalid_input") return [replies.reservationNoteInvalid(result.error.message, skip, RESERVE_GIVE_UP)];
     noteDrafts.delete(lineUserId);
     return reservedReply(result);
   }
@@ -889,6 +899,9 @@ export function createLineAdapter({
         return onBook(user, lineUserId, params);
       case BOOK_WITHOUT_NOTE_ACTION:
         return onBookWithoutNote(user, params);
+      case RESERVE_GIVE_UP_ACTION:
+        // 等待中的備註在上面已經清掉
+        return [replies.reserveGivenUp()];
       case MENU_ACTIONS.myReservations:
         return onMyReservations(user, params);
       case CANCEL_ACTION:
