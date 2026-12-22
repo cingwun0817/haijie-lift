@@ -243,7 +243,7 @@ describe("除役", () => {
     expect(result.ok && result.value.lift.status).toBe("retired");
   });
 
-  it("除役的車不出現在車況和車況表上，但仍然查得到，過去的預約和操作紀錄也都保留", async () => {
+  it("除役的車不出現在車況和今天起的車況表上，但仍然查得到，過去的預約和操作紀錄也都保留", async () => {
     const { a01, past } = await setup();
 
     await rules.commands.setLiftStatus(admin, a01.id, "retired");
