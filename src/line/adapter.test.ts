@@ -2690,6 +2690,29 @@ describe("未充電回報", () => {
     expect(lastReplyText()).toContain("已記給 李小華");
   });
 
+  it("跨月回報（1/1 選 12/31 的使用者）：推播的次數標上使用日的月份，不寫成「本月」", async () => {
+    const hua = await activeUser("U4", "李小華");
+    const ming = await activeUser("U2", "王小明");
+    await worker("U1", "陳工務");
+    for (const [i, date] of ["2026-12-10", "2026-12-11"].entries()) {
+      await reserveFor(hua.id, (await createLift(`B-0${i + 1}`, "其他車")).id, date);
+      await send(postback("U1", confirmButton(await pickUnchargedLift("U1", `B-0${i + 1}`))));
+    }
+    const a01 = await createLift("A-01", "一號車");
+    await reserveFor(hua.id, a01.id, "2026-12-31");
+    await reserveFor(ming.id, a01.id, "2027-01-01");
+    line = createLineAdapter({ rules, client, channelSecret: SECRET, now: () => new Date("2027-01-01T08:00:00+08:00") });
+    client.sent.length = 0;
+
+    await send(postback("U1", buttonData(await pickUnchargedLift("U1", "A-01"), "記給 李小華")));
+
+    expect(pushed()).toEqual([["U4", ["12/31 使用的 北廠 A-01 未充電，12 月第 3 次，12 月已達 3 次"]]]);
+    const [push] = client.sent.flatMap((s) => (s.kind === "push" ? [s] : []));
+    const { texts } = bubbles(push.messages)[0];
+    expect(texts).toEqual(expect.arrayContaining(["12 月次數", "第 3 次", "12 月已達 3 次"]));
+    expect(texts.join()).not.toContain("本月");
+  });
+
   it("兩個人看著同一張卡選了不同的人：只成立先按的，另一個回覆今天已經有人回報", async () => {
     const { ming } = await twoCandidates();
     await worker("U3", "張工務");

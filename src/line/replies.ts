@@ -759,12 +759,14 @@ export const replies = {
 
   /**
    * 推播：當事人用過的車被回報未充電，記了一筆違規；monthCount 是使用日所在月份的違規次數。
-   * 達 UNCHARGED_MONTHLY_LIMIT 次以上時加上「本月已達 3 次」
+   * 達 UNCHARGED_MONTHLY_LIMIT 次以上時加上「本月已達 3 次」。
+   * 使用日不在 today 的月份時（例如 1/1 回報 12/31 的使用），寫成使用日的月份，例如「12 月第 3 次」
    */
-  unchargedRecordedNotice: (usageDate: string, lift: NotifiedLift, monthCount: number): FlexMessage => {
-    const reached = monthCount >= UNCHARGED_MONTHLY_LIMIT ? `本月已達 ${UNCHARGED_MONTHLY_LIMIT} 次` : null;
+  unchargedRecordedNotice: (usageDate: string, lift: NotifiedLift, monthCount: number, today: string): FlexMessage => {
+    const month = usageDate.slice(0, 7) === today.slice(0, 7) ? "本月" : `${Number(usageDate.slice(5, 7))} 月`;
+    const reached = monthCount >= UNCHARGED_MONTHLY_LIMIT ? `${month}已達 ${UNCHARGED_MONTHLY_LIMIT} 次` : null;
     return flex(
-      `${formatMonthDay(usageDate)} 使用的 ${liftLabel(lift.siteName, lift.code)} 未充電，本月第 ${monthCount} 次${reached ? `，${reached}` : ""}`,
+      `${formatMonthDay(usageDate)} 使用的 ${liftLabel(lift.siteName, lift.code)} 未充電，${month}第 ${monthCount} 次${reached ? `，${reached}` : ""}`,
       card({
         title: "未充電違規",
         subtitle: `${formatMonthDay(usageDate)} 使用的 ${liftLabel(lift.siteName, lift.code)} 未充電`,
@@ -772,7 +774,7 @@ export const replies = {
         body: [
           field("使用日", formatDateLabel(usageDate)),
           field("自走車", fullLiftLabel(lift.siteName, lift.code, lift.name)),
-          field("本月次數", `第 ${monthCount} 次`, COLOR.danger),
+          field(`${month}次數`, `第 ${monthCount} 次`, COLOR.danger),
           ...(reached ? [{ type: "text", text: reached, size: "sm", weight: "bold", color: COLOR.danger, wrap: true } satisfies FlexComponent] : []),
           { type: "separator", margin: "md" },
           { type: "text", text: "用完請記得充電。如有疑問請聯絡管理者。", size: "xs", color: COLOR.muted, wrap: true },

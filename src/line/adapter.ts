@@ -350,7 +350,7 @@ export type DeliveryResult = { userId: number; kind: NotificationKind; result: "
 /** 送出一批通知的結果：成功和失敗的則數，以及依送出順序的每一則 */
 export type DeliveryReport = { delivered: number; failed: number; results: DeliveryResult[] };
 
-function notificationMessages(notification: Notification, platformUrl: string | null): LineMessage[] {
+function notificationMessages(notification: Notification, platformUrl: string | null, today: string): LineMessage[] {
   switch (notification.kind) {
     case "user.activated":
       return [replies.activated(platformUrl)];
@@ -363,7 +363,7 @@ function notificationMessages(notification: Notification, platformUrl: string | 
     case "reservation.reassigned":
       return [replies.reassigned(notification.range, notification.from, notification.to)];
     case "uncharged.recorded":
-      return [replies.unchargedRecordedNotice(notification.usageDate, notification.lift, notification.monthCount)];
+      return [replies.unchargedRecordedNotice(notification.usageDate, notification.lift, notification.monthCount, today)];
     case "uncharged.revoked":
       return [replies.unchargedRevokedNotice(notification.usageDate, notification.lift, notification.reason, notification.monthCount)];
   }
@@ -1040,7 +1040,7 @@ export function createLineAdapter({
       try {
         const user = await rules.queries.findUser(notification.userId);
         if (!user) throw new Error(`找不到使用者 ${notification.userId}`);
-        await client.push(user.lineUserId, notificationMessages(notification, platformUrl));
+        await client.push(user.lineUserId, notificationMessages(notification, platformUrl, taipeiDate(now())));
       } catch (err) {
         result = "failed";
         console.error("[line] 推播失敗", notification, err);
