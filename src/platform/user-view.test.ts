@@ -276,11 +276,13 @@ describe("使用者的唯讀平台", () => {
       count: 1,
       violations: [{ id: expect.any(Number), usageDate: "2026-12-12", siteName: "北廠", liftCode: "3", reportedAt: now }],
       fineReceived: false,
+      // 上個月只帶年月和有沒有收訖，不帶違規明細和次數
+      lastMonth: { month: "2026-11", fineReceived: false },
     });
     expect(other.uncharged.violations.map((v) => v.liftCode)).toEqual(["5"]);
   });
 
-  it("本月沒有未充電違規時次數是 0；系統管理員沒有自己的違規", async () => {
+  it("本月沒有未充電違規時次數是 0；系統管理員沒有自己的違規，本月和上個月都沒有收訖標記", async () => {
     await site("北廠");
     const ming = await user("王小明");
     const access = await resolvePlatformAccess(rules, { kind: "system_admin", adminId: 1, username: "admin", expiresAt });
@@ -289,8 +291,8 @@ describe("使用者的唯讀平台", () => {
     const view = await loadUserPlatform(rules, await viewerOf(ming), {}, now);
     const adminView = await loadUserPlatform(rules, access.viewer, {}, now);
 
-    expect(view.uncharged).toEqual({ month: "2026-12", count: 0, violations: [], fineReceived: false });
-    expect(adminView.uncharged).toEqual({ month: "2026-12", count: 0, violations: [], fineReceived: false });
+    expect(view.uncharged).toEqual({ month: "2026-12", count: 0, violations: [], fineReceived: false, lastMonth: { month: "2026-11", fineReceived: false } });
+    expect(adminView.uncharged).toEqual({ month: "2026-12", count: 0, violations: [], fineReceived: false, lastMonth: { month: "2026-11", fineReceived: false } });
   });
 
   it("本月的罰款收訖：被標記後看得到已收訖，取消後看不到；別人的標記不影響", async () => {
@@ -307,6 +309,66 @@ describe("使用者的唯讀平台", () => {
 
     await rules.commands.cancelFineReceived({ ...admin, now }, fine.value.id, { reason: "按錯了" });
     expect((await loadUserPlatform(rules, await viewerOf(ming), {}, now)).uncharged.fineReceived).toBe(false);
+  });
+
+  /** ming 在 11 月、12 月各有 3 次違規，再加一位沒有違規的 hua */
+  async function twoMonthsOfFines() {
+    const north = await site("北廠");
+    const ming = await user("王小明");
+    const hua = await user("李小華");
+    const worker = await user("陳工務", "public_works");
+    for (const code of ["3", "5", "7"]) {
+      const l = await lift(north, code);
+      await uncharged(worker, ming, l, "2026-11-30", new Date("2026-12-01T09:00:00+08:00"));
+      await uncharged(worker, ming, l, "2026-12-12");
+    }
+    const mark = async (month: string) => {
+      const fine = await rules.commands.markFineReceived({ ...admin, now }, { userId: ming.id, month });
+      if (!fine.ok) throw new Error(fine.error.message);
+      return fine.value;
+    };
+    const fines = async (u: User, at: Date = now) => {
+      const { month, fineReceived, lastMonth } = (await loadUserPlatform(rules, await viewerOf(u), {}, at)).uncharged;
+      return { month, fineReceived, lastMonth };
+    };
+    return { ming, hua, mark, fines };
+  }
+
+  it("上個月的罰款收訖：沒有標記時看不到，被標記後看得到已收訖，取消後看不到；別人的標記不影響", async () => {
+    const { ming, hua, mark, fines } = await twoMonthsOfFines();
+    const none = { month: "2026-12", fineReceived: false, lastMonth: { month: "2026-11", fineReceived: false } };
+    expect(await fines(ming)).toEqual(none);
+
+    const fine = await mark("2026-11");
+    expect(await fines(ming)).toEqual({ ...none, lastMonth: { month: "2026-11", fineReceived: true } });
+    expect(await fines(hua)).toEqual(none);
+
+    await rules.commands.cancelFineReceived({ ...admin, now }, fine.id, { reason: "按錯了" });
+    expect(await fines(ming)).toEqual(none);
+  });
+
+  it("本月和上個月都有罰款收訖標記時，兩個月都看得到已收訖", async () => {
+    const { ming, mark, fines } = await twoMonthsOfFines();
+    await mark("2026-11");
+    await mark("2026-12");
+
+    expect(await fines(ming)).toEqual({ month: "2026-12", fineReceived: true, lastMonth: { month: "2026-11", fineReceived: true } });
+  });
+
+  it("罰款收訖的月份以台灣時間為準：1 月時上個月是去年 12 月，跨年午夜前上個月還是 11 月", async () => {
+    const { ming, mark, fines } = await twoMonthsOfFines();
+    await mark("2026-12");
+
+    expect(await fines(ming, new Date("2026-12-31T23:59:00+08:00"))).toEqual({
+      month: "2026-12",
+      fineReceived: true,
+      lastMonth: { month: "2026-11", fineReceived: false },
+    });
+    expect(await fines(ming, new Date("2027-01-01T00:00:00+08:00"))).toEqual({
+      month: "2027-01",
+      fineReceived: false,
+      lastMonth: { month: "2026-12", fineReceived: true },
+    });
   });
 
   it("沒有平台權限的操作者（例如聊天室）讀不到", async () => {

@@ -1,7 +1,7 @@
-// 使用者的唯讀平台（docs/spec.md 5.1）：某天車況、我的預約（今天以後）與自己本月的未充電違規和罰款收訖狀態。
+// 使用者的唯讀平台（docs/spec.md 5.1）：某天車況、我的預約（今天以後）與自己本月的未充電違規、本月和上個月的罰款收訖狀態。
 // 只把畫面需要的欄位帶出來：不含預約人的電話、工種、別人預約的備註，不含報修內容、操作紀錄或過去的預約。
 
-import { isDateString, taipeiDate, taipeiMonth } from "@/lib/taipei-time";
+import { isDateString, previousMonth, taipeiDate, taipeiMonth } from "@/lib/taipei-time";
 import type { Viewer } from "@/auth/platform";
 import { can } from "@/reservation/permissions";
 import { reservationWindow, type ReservationRules } from "@/reservation/rules";
@@ -57,8 +57,15 @@ export type UserPlatformView = {
   sites: { id: number; name: string }[];
   days: UserLiftDay[];
   mine: UserReservation[];
-  /** 自己本月（台灣時間的自然月，依使用日）未撤銷的未充電違規和次數，以及本月是否已標記罰款收訖；看不到別人的 */
-  uncharged: { month: string; count: number; violations: UserUnchargedViolation[]; fineReceived: boolean };
+  /** 自己本月（台灣時間的自然月，依使用日）未撤銷的未充電違規和次數，以及本月是否已標記罰款收訖；看不到別人的。
+   * lastMonth 是上個月有沒有有效的罰款收訖標記，不帶上個月的違規明細和次數 */
+  uncharged: {
+    month: string;
+    count: number;
+    violations: UserUnchargedViolation[];
+    fineReceived: boolean;
+    lastMonth: { month: string; fineReceived: boolean };
+  };
 };
 
 /**
@@ -85,13 +92,17 @@ export async function loadUserPlatform(
   const site = sites.find((s) => String(s.id) === input.site) ?? null;
   const userId = viewer.operator.userId;
   const month = taipeiMonth(now);
-  const [days, reservations, openRepairs, uncharged] = await Promise.all([
+  const previous = previousMonth(month);
+  // 系統管理員不是使用者，沒有自己的違規，也沒有收訖標記
+  const unchargedIn = (m: string) =>
+    userId === null ? Promise.resolve({ month: m, count: 0, violations: [], fineReceived: false }) : rules.queries.userUnchargedMonth(userId, m);
+  const [days, reservations, openRepairs, uncharged, lastUncharged] = await Promise.all([
     rules.queries.dayStatus(date, { siteId: site?.id }),
     // 系統管理員不是使用者，沒有自己的預約
     userId === null ? Promise.resolve([]) : rules.queries.myReservations(userId, now),
     rules.queries.openRepairCounts(),
-    // 系統管理員不是使用者，沒有自己的違規
-    userId === null ? Promise.resolve({ month, count: 0, violations: [], fineReceived: false }) : rules.queries.userUnchargedMonth(userId, month),
+    unchargedIn(month),
+    unchargedIn(previous),
   ]);
   return {
     window: reservationWindow(now),
@@ -132,6 +143,7 @@ export async function loadUserPlatform(
         reportedAt: v.reportedAt,
       })),
       fineReceived: uncharged.fineReceived,
+      lastMonth: { month: previous, fineReceived: lastUncharged.fineReceived },
     },
   };
 }

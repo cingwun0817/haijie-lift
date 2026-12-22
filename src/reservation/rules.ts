@@ -2,9 +2,11 @@ import {
   addDaysToDate,
   addMonthsToDate,
   formatDatesLabel,
+  formatMonthLabel,
   formatRangeLabel,
   isDateString,
   isMonthString,
+  previousMonth,
   taipeiDate,
   taipeiDayStart,
   taipeiMonth,
@@ -630,11 +632,6 @@ const FINE_BELOW_LIMIT: RuleError = {
   code: "fine_below_limit",
   message: `這個月的違規次數不到 ${UNCHARGED_MONTHLY_LIMIT} 次，不能標記罰款收訖`,
 };
-
-/** YYYY-MM → 「2026 年 12 月」 */
-function fineMonthLabel(month: string): string {
-  return `${month.slice(0, 4)} 年 ${Number(month.slice(5, 7))} 月`;
-}
 
 const UNCHARGED_LIFT_GONE: RuleError = { code: "lift_unavailable", message: "找不到這台自走車，或它已經除役" };
 
@@ -2207,7 +2204,7 @@ export function createReservationRules(store: Store) {
      * 標記罰款收訖（GLOSSARY.md「罰款收訖」）：管理者、最高管理者、系統管理員記錄某人某月的未充電罰款已經收到，備註選填，不記金額。
      * 只有那個月的違規次數（不算已撤銷的）達 UNCHARGED_MONTHLY_LIMIT 次以上才能標記；同一人同一月已有有效的標記時不能重複標記
      * （兩個人同時標記也只成立一筆，由儲存的唯一性把關）。管理對象的限制和撤銷違規相同（cannotManage），也不能標記自己的。
-     * 寫操作紀錄，並推播給當事人「<年月> 的未充電罰款已收訖」（當事人已停用時不推播）。
+     * 寫操作紀錄，不推播；當事人在平台首頁看到本月和上個月的「罰款已收訖」。
      */
     async markFineReceived(ctx: CommandContext, input: MarkFineInput): Promise<CommandResult<UnchargedFine>> {
       const op = await authorize(ctx, "platform.manage");
@@ -2221,7 +2218,7 @@ export function createReservationRules(store: Store) {
       if (ctx.actor.type === "user" && ctx.actor.userId === target.id) return fail(forbidden("不能標記自己的罰款收訖"));
       const denied = cannotManage(op, target);
       if (denied) return fail(denied);
-      let outcome: { fine: UnchargedFine; monthCount: number } | RuleError;
+      let outcome: UnchargedFine | RuleError;
       try {
         outcome = await store.transaction(async (tx) => {
           // 先鎖住當事人：未充電回報、撤銷違規也先鎖住當事人才計數，次數才不會在標記的同時被改掉
@@ -2236,18 +2233,16 @@ export function createReservationRules(store: Store) {
             target: { type: "uncharged_fine", id: fine.id },
             summary: { userId: target.id, userName: target.name, month, monthCount, note },
           });
-          return { fine, monthCount };
+          return fine;
         });
       } catch (err) {
         if (err instanceof UniqueViolationError && err.field === "userMonth") {
-          return fail({ code: "fine_already_received", message: `${target.name} ${fineMonthLabel(month)}的罰款已經標記收訖了` });
+          return fail({ code: "fine_already_received", message: `${target.name} ${formatMonthLabel(month)}的罰款已經標記收訖了` });
         }
         throw err;
       }
       if ("code" in outcome) return fail(outcome);
-      const notifications: Notification[] =
-        target.status === "disabled" ? [] : [{ userId: target.id, kind: "uncharged.fine_received", month }];
-      return { ok: true, value: outcome.fine, notifications };
+      return { ok: true, value: outcome, notifications: [] };
     },
 
     /**
@@ -2736,7 +2731,7 @@ export function createReservationRules(store: Store) {
      */
     async outstandingFineCounts(now: Date): Promise<OutstandingFineCounts> {
       const month = taipeiMonth(now);
-      const previous = addMonthsToDate(`${month}-01`, -1).slice(0, 7);
+      const previous = previousMonth(month);
       const [violations, previousFines, fines] = await Promise.all([
         store.unchargedViolations.list({ from: `${previous}-01`, to: monthRangeOf(`${month}-01`).to, revoked: false }),
         store.unchargedFines.list({ month: previous, cancelled: false }),

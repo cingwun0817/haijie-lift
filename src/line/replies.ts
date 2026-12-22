@@ -722,24 +722,6 @@ export const replies = {
     );
   },
 
-  /** 推播：當事人某月（YYYY-MM）的未充電罰款被管理者標記收訖 */
-  unchargedFineReceivedNotice: (month: string): FlexMessage => {
-    const label = `${month.slice(0, 4)} 年 ${Number(month.slice(5, 7))} 月`;
-    return flex(
-      `${label}的未充電罰款已收訖`,
-      card({
-        title: "罰款已收訖",
-        subtitle: `${label}的未充電罰款已收訖`,
-        color: COLOR.ok,
-        body: [
-          field("月份", label),
-          { type: "separator", margin: "md" },
-          { type: "text", text: "如有疑問請聯絡管理者。", size: "xs", color: COLOR.muted, wrap: true },
-        ],
-      }),
-    );
-  },
-
   /** 啟用推播；有平台網址時附「開啟平台」按鈕，讓他用 LINE 登入平台看車況和自己的預約 */
   activated: (platformUrl: string | null): FlexMessage => {
     const body: FlexComponent[] = [
