@@ -31,6 +31,7 @@ import {
   type AuditEntry,
   type AuditFilter,
   type Board,
+  type BoardCellState,
   type CommandContext,
   type CommandResult,
   type DateRange,
@@ -282,22 +283,31 @@ export const USER_START_WINDOW_DAYS = 30;
 /** 車況表一段顯示幾天；「上一段／下一段」每次翻這麼多天 */
 export const BOARD_PAGE_DAYS = 14;
 
-/**
- * 車況表最遠可以翻到第幾段（第一段是 0）：包含使用者能預約到的最遠日子
- * （今天 + USER_START_WINDOW_DAYS + RESERVATION_MAX_DAYS - 1 天）的那一段。
- */
-export const BOARD_LAST_PAGE = Math.floor((USER_START_WINDOW_DAYS + RESERVATION_MAX_DAYS - 1) / BOARD_PAGE_DAYS);
-
-/** 車況表的頁數：不是整數或小於 0 時是第一段，超過最後一段時是最後一段 */
-export function boardPage(page: number | undefined): number {
-  if (page === undefined || !Number.isInteger(page) || page < 0) return 0;
-  return Math.min(page, BOARD_LAST_PAGE);
+/** 車況表的開始日最晚是哪一天：使用者能預約到的最遠日子（今天 + USER_START_WINDOW_DAYS + RESERVATION_MAX_DAYS - 1 天） */
+export function boardLastStart(now: Date): string {
+  return addDaysToDate(taipeiDate(now), USER_START_WINDOW_DAYS + RESERVATION_MAX_DAYS - 1);
 }
 
-/** 車況表某一段的期間：台灣時間的今天起第 page 段，每段 BOARD_PAGE_DAYS 天（含頭尾） */
-export function boardWindow(now: Date, page = 0): DateRange {
-  const from = addDaysToDate(taipeiDate(now), boardPage(page) * BOARD_PAGE_DAYS);
+/**
+ * 車況表某一段的期間：從 startDate 起 BOARD_PAGE_DAYS 天（含頭尾），可以是過去的日子，沒有最早的限制。
+ * 沒有給或不是有效日期時從台灣時間的今天起；晚於 boardLastStart 時當作那一天。
+ */
+export function boardWindow(now: Date, startDate?: string): DateRange {
+  const last = boardLastStart(now);
+  const wanted = startDate !== undefined && isDateString(startDate) ? startDate : taipeiDate(now);
+  const from = wanted > last ? last : wanted;
   return { from, to: addDaysToDate(from, BOARD_PAGE_DAYS - 1) };
+}
+
+/**
+ * 車況表一格的狀態。今天和之後照車子目前的狀態（和 dayStatus 相同）；過去的日子不看車子現在是不是維修中或進場檢查中：
+ * 有預約就是 reserved，沒有預約時依現在能不能補登分成 available 和 empty。
+ */
+function boardCellState({ lift, state, reservation }: LiftDay, past: boolean): BoardCellState {
+  if (!past) return state;
+  if (reservation) return "reserved";
+  // 補登的規則看車子現在的狀態，和日期無關（見 adminReserve）
+  return lift.status === "available" && lift.code !== null ? "available" : "empty";
 }
 
 /**
@@ -1794,7 +1804,8 @@ export function createReservationRules(store: Store) {
       const outcome = await cancelLocked(ctx, op, user, before, { reason: "manager_cancelled", days });
       if ("code" in outcome) return fail(outcome);
       const { cancelled, lift, site, split } = outcome;
-      const notifications = lift ? managerCancelNotifications(cancelled, outcome.days, lift, site) : [];
+      // 車之後可能換過廠區或車號：通知寫預約當時的廠區和車號
+      const notifications = lift ? managerCancelNotifications(cancelled, outcome.days, { ...lift, code: cancelled.liftCode }, site) : [];
       return { ok: true, value: { reservation: cancelled, split }, notifications };
     },
 
@@ -2513,13 +2524,14 @@ export function createReservationRules(store: Store) {
     },
 
     /**
-     * 車況表：自走車 × 台灣時間的今天起第 page 段（每段 BOARD_PAGE_DAYS 天），依廠區分組；可以只看某個廠區。
-     * page 沒有給時是第一段；超出範圍時見 boardPage。
+     * 車況表：自走車 × 從 startDate 起 BOARD_PAGE_DAYS 天，依廠區分組；可以只看某個廠區。
+     * startDate 沒有給、無效或太晚時見 boardWindow；過去的日子怎麼顯示見 boardCellState。
      * 每筆預約附上最近一次的 LINE 通知和改派經過，整段一起取得，不逐格、逐筆查；讀不到時留白，不影響車況表。
      */
-    async board(now: Date, filter: { siteId?: number; page?: number } = {}): Promise<Board> {
-      const page = boardPage(filter.page);
-      const { from, to } = boardWindow(now, page);
+    async board(now: Date, filter: { siteId?: number; startDate?: string } = {}): Promise<Board> {
+      const today = taipeiDate(now);
+      const lastStart = boardLastStart(now);
+      const { from, to } = boardWindow(now, filter.startDate);
       const { dates, rows, lookups } = await liftDays(from, to, filter.siteId);
       const reservations = new Map(rows.flatMap((row) => row.days.flatMap((d) => (d.reservation ? [[d.reservation.id, d.reservation]] : []))));
       const [notificationById, reassignments] = await Promise.all([
@@ -2527,21 +2539,26 @@ export function createReservationRules(store: Store) {
         reassignmentsOf([...reservations.values()], lookups),
       ]);
       return {
-        page,
-        lastPage: BOARD_LAST_PAGE,
         dates,
+        lastStart,
+        hasNext: to < lastStart,
         rows: rows.map(({ lift, site, days }) => ({
           lift,
           site,
-          cells: days.map((d, i) => ({
-            date: dates[i],
-            state: d.state,
-            reservation: d.reservation && {
-              ...d.reservation,
-              lastNotification: notificationById.get(d.reservation.id) ?? null,
-              reassignments: reassignments(d.reservation).reassignments,
-            },
-          })),
+          cells: days.map((d, i) => {
+            const state = boardCellState(d, dates[i] < today);
+            return {
+              date: dates[i],
+              state,
+              canReserve: state === "available",
+              canManage: state === "reserved",
+              reservation: d.reservation && {
+                ...d.reservation,
+                lastNotification: notificationById.get(d.reservation.id) ?? null,
+                reassignments: reassignments(d.reservation).reassignments,
+              },
+            };
+          }),
         })),
       };
     },

@@ -389,13 +389,26 @@ export type RangeAvailableLift = { lift: Lift; site: Site; openRepairs: number }
 /** 某台自走車在某一天的車況；site 是車子目前所在的廠區 */
 export type LiftDay = { lift: Lift; site: Site; state: LiftDayState; reservation: ReservationView | null };
 
+/** 車況表一格的狀態：某一天的車況，另外加上 empty（過去的日子沒有預約，而且車子現在不能補登） */
+export type BoardCellState = LiftDayState | "empty";
+
+/** 車況表的一格；canReserve：可以補登，canManage：可以取消、改派當天的預約。畫面照著顯示，不自己判斷 */
+export type BoardCell = {
+  date: string;
+  state: BoardCellState;
+  canReserve: boolean;
+  canManage: boolean;
+  reservation: BoardReservation | null;
+};
+
 /** 車況表：自走車 × 連續的日期；依廠區名稱、再依編號排序 */
 export type Board = {
-  /** 第幾段（今天起的第一段是 0）和最遠可以翻到第幾段 */
-  page: number;
-  lastPage: number;
   dates: string[];
-  rows: { lift: Lift; site: Site; cells: { date: string; state: LiftDayState; reservation: BoardReservation | null }[] }[];
+  /** 開始日最晚可以選到哪一天 */
+  lastStart: string;
+  /** 還能不能往後翻：這一段已經包含 lastStart 時不能 */
+  hasNext: boolean;
+  rows: { lift: Lift; site: Site; cells: BoardCell[] }[];
 };
 
 /** 報修狀態：待處理、已處理。 */
