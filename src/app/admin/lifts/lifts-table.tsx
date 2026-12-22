@@ -61,6 +61,7 @@ import {
   type LiftStat,
 } from "./lift-rows";
 import styles from "./lifts.module.css";
+import { LIFT_COLUMN_WIDTH, LIFT_TABLE_SCROLL_X } from "./table-layout";
 import {
   correctLiftSerialNumberAction,
   createLiftAction,
@@ -666,7 +667,7 @@ export function LiftsTable({
     {
       title: "廠區＋車號",
       key: "label",
-      width: 200,
+      width: LIFT_COLUMN_WIDTH.label,
       ellipsis: true,
       render: (_, lift) => (
         // 點車號進入這台車的詳細頁（基本資料、狀態和操作紀錄時間軸）
@@ -681,11 +682,11 @@ export function LiftsTable({
     {
       title: "出廠序號",
       dataIndex: "serialNumber",
-      width: 180,
+      width: LIFT_COLUMN_WIDTH.serialNumber,
       ellipsis: true,
       render: (serialNumber: string, lift) => <Link href={`/admin/lifts/${lift.id}`}>{serialNumber}</Link>,
     },
-    { title: "名稱或描述", dataIndex: "name", width: 240, ellipsis: true },
+    { title: "名稱或描述", dataIndex: "name", width: LIFT_COLUMN_WIDTH.name, ellipsis: true },
     {
       title: (
         <Flex align="center" gap={4}>
@@ -696,7 +697,7 @@ export function LiftsTable({
         </Flex>
       ),
       key: "status",
-      width: 140,
+      width: LIFT_COLUMN_WIDTH.status,
       // 受控的顯示狀態篩選：跟手機的狀態下拉選單改的是同一個值，篩選本身在 filterLifts 做
       filters: LIFT_DISPLAY_STATUS_ORDER.map((s) => ({ text: STATUS[s].label, value: s })),
       filteredValue: filter.statuses.length === 0 ? null : filter.statuses,
@@ -705,13 +706,14 @@ export function LiftsTable({
     {
       title: "備註",
       dataIndex: "note",
+      // 彈性欄：不設寬度，內容區比 scroll.x 寬時多出來的寬度都給備註；最小寬度 LIFT_COLUMN_WIDTH.note 算在 scroll.x 裡
       ellipsis: { showTitle: true },
       render: (note: string) => note || <Typography.Text type="secondary">—</Typography.Text>,
     },
     {
       title: "",
       key: "actions",
-      width: 270,
+      width: LIFT_COLUMN_WIDTH.actions,
       fixed: "right",
       align: "right",
       render: (_, lift) => {
@@ -881,7 +883,7 @@ export function LiftsTable({
                     setPage(pagination.current ?? 1);
                   }
                 }}
-                scroll={{ x: 1180 }}
+                scroll={{ x: LIFT_TABLE_SCROLL_X }}
                 locale={{ emptyText: empty }}
               />
             </>
