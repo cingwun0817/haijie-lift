@@ -1,6 +1,6 @@
 // 車況表不能預約的格子：連續的同一種狀態只在第一格寫字，其餘只有淡色底（#145）。
 import { describe, expect, it } from "vitest";
-import { blockedCellLabel, boardTitle, reservedElsewhereLabel, reservedTodayCount, siteFilterOptions } from "./board-rows";
+import { blockedCellLabel, boardTitle, reservedElsewhereLabel, reservedTodayCount, siteFilterOptions, withSiteHeaders } from "./board-rows";
 
 describe("車況表不能預約的格子", () => {
   it("整排維修中時，只有第一格寫「維修中」", () => {
@@ -56,6 +56,13 @@ describe("車況表上換過廠區的車", () => {
     const rows = [row(true, "available", "reserved"), row(true, "reserved", "available"), row(false, "reserved", "empty")];
     expect(reservedTodayCount(rows, 1)).toEqual({ reserved: 1, total: 2 });
     expect(reservedTodayCount(rows, -1)).toBeNull();
+  });
+
+  it("廠區標題的台數不算以前在那裡的車", () => {
+    const row = (id: number, siteId: number, siteName: string, current: boolean) => ({ lift: { id, siteId, siteName }, current });
+    const rows = withSiteHeaders([row(1, 1, "北廠", true), row(2, 1, "北廠", false), row(2, 2, "南廠", true), row(3, 3, "舊廠", false)]);
+    expect(rows.flatMap((r) => (r.kind === "site" ? [[r.siteName, r.count]] : []))).toEqual([["北廠", 1], ["南廠", 1], ["舊廠", 0]]);
+    expect(new Set(rows.map((r) => r.key)).size).toBe(rows.length);
   });
 
   it("廠區篩選的選項不含已停用的廠區", () => {

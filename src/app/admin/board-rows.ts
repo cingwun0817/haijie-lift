@@ -37,6 +37,27 @@ export function reservedTodayCount(
   return { reserved: current.filter((r) => r.cells[todayIndex]?.state === "reserved").length, total: current.length };
 }
 
+/** 表格的一列：廠區的分組標題，或一台自走車。count 是現在在這個廠區的車數，不含以前在這裡的車 */
+export type BoardTableRow<R> = { kind: "site"; key: string; siteName: string; count: number } | ({ kind: "lift"; key: string } & R);
+
+/** rows 已經依廠區排序；在每個廠區前面插入分組標題 */
+export function withSiteHeaders<R extends { lift: { id: number; siteId: number; siteName: string }; current: boolean }>(
+  rows: readonly R[],
+): BoardTableRow<R>[] {
+  const result: BoardTableRow<R>[] = [];
+  let header: Extract<BoardTableRow<R>, { kind: "site" }> | null = null;
+  for (const row of rows) {
+    const { id, siteId, siteName } = row.lift;
+    if (!header || header.key !== `site-${siteId}`) {
+      header = { kind: "site", key: `site-${siteId}`, siteName, count: 0 };
+      result.push(header);
+    }
+    if (row.current) header.count++;
+    result.push({ kind: "lift", key: `lift-${siteId}-${id}`, ...row });
+  }
+  return result;
+}
+
 /** 廠區篩選的選項：只有使用中的廠區。已停用的廠區只在「全部廠區」看得到（換過廠區的車，過去的預約列在那裡） */
 export function siteFilterOptions(sites: readonly Site[]): { id: number; name: string }[] {
   return sites.filter((s) => s.status === "active").map((s) => ({ id: s.id, name: s.name }));

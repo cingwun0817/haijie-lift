@@ -32,7 +32,7 @@ import { useState, useTransition } from "react";
 import { addDaysToDate, formatDateLabel, formatMonthDay, formatShortRangeLabel, weekdayOf } from "@/lib/taipei-time";
 import { LIFT_DISPLAY_STATUS_LABEL, liftCodeLabel, liftLabel, type BoardCellState } from "@/reservation/types";
 import { SingleDatePicker } from "../date-pickers";
-import { blockedCellLabel, boardTitle, isBlocked, reservedElsewhereLabel, reservedTodayCount, type BlockedState } from "./board-rows";
+import { blockedCellLabel, boardTitle, isBlocked, reservedElsewhereLabel, reservedTodayCount, withSiteHeaders, type BlockedState, type BoardTableRow } from "./board-rows";
 import { manageModalProps, ManageReservation, ReserveForm, type UserOption } from "./reservations/reservation-dialogs";
 import type { LineNotificationLabel, ReassignmentLabel } from "./reservations/reservation-rows";
 import styles from "./board.module.css";
@@ -83,23 +83,7 @@ type Row = { lift: LiftSummary; current: boolean; openRepairs: number; cells: Ce
 /** lastStart：開始日最晚可以選到哪一天；hasNext：還能不能往後翻 */
 export type BoardData = { dates: string[]; lastStart: string; hasNext: boolean; rows: Row[] };
 
-/** 表格的一列：廠區的分組標題，或一台自走車 */
-type TableRow = { kind: "site"; key: string; siteName: string; count: number } | ({ kind: "lift"; key: string } & Row);
-
-/** rows 已經依廠區排序；在每個廠區前面插入分組標題 */
-function withSiteHeaders(rows: Row[]): TableRow[] {
-  const result: TableRow[] = [];
-  let header: Extract<TableRow, { kind: "site" }> | null = null;
-  for (const row of rows) {
-    if (!header || header.key !== `site-${row.lift.siteId}`) {
-      header = { kind: "site", key: `site-${row.lift.siteId}`, siteName: row.lift.siteName, count: 0 };
-      result.push(header);
-    }
-    header.count++;
-    result.push({ kind: "lift", key: `lift-${row.lift.siteId}-${row.lift.id}`, ...row });
-  }
-  return result;
-}
+type TableRow = BoardTableRow<Row>;
 
 /** 改變網址上的篩選條件（date 是「可預約的自走車」的日期，boardFrom 是車況表的開始日，兩者互不影響）；值和預設值相同時從網址拿掉 */
 function useFilterNavigation() {
@@ -425,9 +409,11 @@ export function BoardView({
           <Flex align="center" gap={6} className={styles.siteRow}>
             <EnvironmentOutlined style={{ color: token.colorPrimary }} />
             <Typography.Text strong>{row.siteName}</Typography.Text>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {row.count} 台
-            </Typography.Text>
+            {row.count > 0 && (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {row.count} 台
+              </Typography.Text>
+            )}
           </Flex>
         ) : (
           <Flex vertical style={{ lineHeight: 1.3, minWidth: 0 }}>
