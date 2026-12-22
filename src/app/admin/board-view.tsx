@@ -234,7 +234,17 @@ function AvailableLifts({ date, today, lifts }: { date: string; today: string; l
                   key={l.id}
                   color="green"
                   variant="outlined"
-                  style={{ marginInlineEnd: 0, padding: "4px 10px", fontSize: 14, borderRadius: 999 }}
+                  // 名稱太長時在標籤裡換行，手機上整頁才不會被撐寬（手機看不到 title，所以不截斷）。
+                  // 標籤單行高約 32px：圓角 18px 在單行時仍是膠囊形，換行時不會切到文字
+                  style={{
+                    marginInlineEnd: 0,
+                    padding: "4px 10px",
+                    fontSize: 14,
+                    borderRadius: 18,
+                    maxWidth: "100%",
+                    whiteSpace: "normal",
+                    overflowWrap: "anywhere",
+                  }}
                 >
                   <Typography.Text strong style={{ color: "inherit" }}>
                     {liftLabel(l.siteName, l.code)}
