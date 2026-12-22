@@ -1,7 +1,7 @@
-// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、補登時日期選擇器不能點的日子（#140）、連帶取消的日子（#74）、手機卡片（#141）、取消／改派預設的日子和過去的日子（#151）、LINE 通知的說明和結果（#170、#171）、自走車異動的發送結果（#172）、狀態下方的小字（#175）、網址參數和篩選條件的互轉（#186）。
+// 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、補登時日期選擇器不能點的日子（#140）、連帶取消的日子（#74）、手機卡片（#141）、取消／改派預設的日子和過去的日子（#151）、LINE 通知的說明和結果（#170、#171）、補登前的說明和補登後的完成畫面（#203）、自走車異動的發送結果（#172）、狀態下方的小字（#175）、網址參數和篩選條件的互轉（#186）。
 import { describe, expect, it } from "vitest";
 import type { Lift, Reassignment, Reservation, ReservationListItem, Site } from "@/reservation/types";
-import { activeRangeNote, cancelledDaysItems, cardOrder, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, defaultManageDays, EMPTY_RESERVATION_FILTER, failedNotificationText, lineNotificationLabel, manageTarget, isReservationFiltered, notificationNotice, notificationOutcome, notificationResultView, pastDays, reassignmentLabel, reservationFilterFromParams, reservationFilterQuery, reservationRow, reserveErrorView, reserveOtherEnd, revealFilter, segmentsOf, statusByline, type ReservationFilterValues, type ReservationRow, withNotificationResults } from "./reservation-rows";
+import { activeRangeNote, cancelledDaysItems, cardOrder, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, defaultManageDays, EMPTY_RESERVATION_FILTER, failedNotificationText, lineNotificationLabel, manageTarget, isReservationFiltered, notificationNotice, notificationOutcome, notificationResultView, pastDays, reassignmentLabel, reservationFilterFromParams, reservationFilterQuery, reservationRow, reserveDoneView, reserveErrorView, reserveNotice, reserveOtherEnd, revealFilter, segmentsOf, statusByline, type ReservationFilterValues, type ReservationRow, withNotificationResults } from "./reservation-rows";
 
 const north: Site = { id: 1, name: "北廠", status: "active" };
 const south: Site = { id: 2, name: "南廠", status: "active" };
@@ -647,6 +647,61 @@ describe("管理對話框的 LINE 通知（#171）", () => {
 
     expect(notificationResultView("sent", self, 7)).toEqual({ type: "success", text: "已發送 LINE 通知給陳經理" });
     expect(notificationResultView("failed", self, 7)).toEqual({ type: "error", text: "LINE 通知發送失敗" });
+  });
+});
+
+describe("補登前的 LINE 通知說明（#203）", () => {
+  const ming = { id: 7, name: "王小明" };
+  const notice = (patch: Partial<Parameters<typeof reserveNotice>[0]> = {}) => reserveNotice({ endDate: TODAY, user: ming, viewerUserId: 8, today: TODAY, ...patch });
+
+  it("日期和使用者都選好、會發送時，寫明發給誰", () => {
+    expect(notice()).toBe("會發送 LINE 通知給王小明");
+    // 系統管理員沒有綁 LINE，沒有「自己」
+    expect(notice({ viewerUserId: null })).toBe("會發送 LINE 通知給王小明");
+  });
+
+  it("日期或使用者還沒選時，不顯示說明", () => {
+    expect(notice({ user: undefined })).toBeNull();
+    expect(notice({ endDate: undefined })).toBeNull();
+  });
+
+  it("整段都是過去的日期時，寫日期都已經過去", () => {
+    expect(notice({ endDate: "2026-12-19" })).toBe("日期都已經過去，不會發送 LINE 通知");
+  });
+
+  it("替自己補登時寫這是你自己的預約；日期又都已經過去時，寫日期的原因", () => {
+    expect(notice({ viewerUserId: 7 })).toBe("這是你自己的預約，不會發送 LINE 通知");
+    expect(notice({ viewerUserId: 7, endDate: "2026-12-19" })).toBe("日期都已經過去，不會發送 LINE 通知");
+  });
+});
+
+describe("補登後的完成畫面（#203）", () => {
+  const ming = { id: 7, name: "王小明" };
+  const segment = rowOf(item(reservation({})));
+  /** 看不到補好的那段的列表範圍 */
+  const elsewhere = { ...EMPTY_RESERVATION_FILTER, from: "2027-01-01", to: "2027-01-31" };
+  const done = (result: Parameters<typeof reserveDoneView>[0], filter: ReservationFilterValues | null = null) => reserveDoneView(result, { user: ming, viewerUserId: 8, filter });
+
+  it("有發送時顯示結果和補好的那段；發送失敗時請另外聯絡", () => {
+    expect(done({ notification: "sent", segments: [segment] })).toEqual({ segments: [segment], notification: { type: "success", text: "已發送 LINE 通知給王小明" } });
+    expect(done({ notification: "failed", segments: [segment] })).toEqual({ segments: [segment], notification: { type: "error", text: "LINE 通知發送失敗，請另外聯絡王小明" } });
+  });
+
+  it("有發送但讀不到補好的那段時，仍顯示通知結果，而且分得出是讀不到", () => {
+    expect(done({ notification: "sent", segments: null }, elsewhere)).toEqual({ segments: null, notification: { type: "success", text: "已發送 LINE 通知給王小明" } });
+  });
+
+  it("沒有發送時直接關閉；補好的那段不在列表範圍內時才列出那段，不帶通知結果", () => {
+    expect(done({ notification: null, segments: [segment] })).toBeNull();
+    expect(done({ notification: null, segments: [segment] }, EMPTY_RESERVATION_FILTER)).toBeNull();
+    expect(done({ notification: null, segments: null }, elsewhere)).toBeNull();
+    expect(done({ notification: null, segments: [segment] }, elsewhere)).toEqual({ segments: [segment] });
+  });
+
+  it("跨過午夜、預告和實際不同時，以送出後回傳的結果為準", () => {
+    // 頁面的今天還是 12/25，預告會發送；送出時已經是 12/26，規則層沒有發送
+    expect(reserveNotice({ endDate: "2026-12-25", user: ming, viewerUserId: 8, today: "2026-12-25" })).toBe("會發送 LINE 通知給王小明");
+    expect(done({ notification: null, segments: [segment] })).toBeNull();
   });
 });
 

@@ -2,7 +2,8 @@
 
 import { addDaysToDate, formatDatesLabel, formatShortRangeLabel, formatTaipeiShortDateTime, isDateString } from "@/lib/taipei-time";
 import { endDateWindow } from "@/reservation/reservation-days";
-import type { ManagedReservation } from "./reservation-dialogs";
+import { reserveNotificationDecision, type ReserveNotificationSkipReason } from "@/reservation/reserve-notification";
+import type { ManagedReservation, UserOption } from "./reservation-dialogs";
 import { liftLabel, RESERVATION_MAX_DAYS, type DateRange, type Reservation, type ReservationListItem, type ReservationNotification, type ReservationOrigin, type RuleError, type Site, type Reassignment, type ReassignmentHistory } from "@/reservation/types";
 
 /** 列表上的狀態：有效、提早結束（使用者提早結束過，還有有效的日子）、已取消（每一天都取消了） */
@@ -116,6 +117,28 @@ export function notificationNotice(reservation: Pick<ManagedReservation, "userNa
   return `會發送 LINE 通知給${reservation.userName}`;
 }
 
+const RESERVE_SKIP_NOTICE: Record<ReserveNotificationSkipReason, string> = {
+  past: "日期都已經過去，不會發送 LINE 通知",
+  self: "這是你自己的預約，不會發送 LINE 通知",
+};
+
+/**
+ * 補登表單在送出前的說明：會不會發送 LINE 通知、發給誰，不發送時寫原因；結束日或使用者還沒選時是 null（不顯示）。
+ * 這是用頁面算好的 today 做的預告，實際是否發送以送出後回傳的結果為準（#203）
+ */
+export function reserveNotice(input: {
+  endDate: string | undefined;
+  user: UserOption | undefined;
+  /** 登入者的使用者 id；系統管理員是 null */
+  viewerUserId: number | null;
+  today: string;
+}): string | null {
+  const { endDate, user, viewerUserId, today } = input;
+  if (endDate === undefined || user === undefined) return null;
+  const decision = reserveNotificationDecision({ endDate, userId: user.id, operatorUserId: viewerUserId, today });
+  return decision.send ? notificationNotice({ userName: user.name }) : RESERVE_SKIP_NOTICE[decision.reason];
+}
+
 /** 補登、取消或改派之後這次 LINE 通知的結果：results 是送出的通知；沒有送出任何通知時是 null（不顯示） */
 export function notificationOutcome(results: readonly { result: "sent" | "failed" }[]): "sent" | "failed" | null {
   return results[0]?.result ?? null;
@@ -132,6 +155,22 @@ export function notificationResultView(
 ): NotificationResultView {
   if (result === "sent") return { type: "success", text: `已發送 LINE 通知給${holder.userName}` };
   return { type: "error", text: holder.userId === viewerUserId ? "LINE 通知發送失敗" : `LINE 通知發送失敗，請另外聯絡${holder.userName}` };
+}
+
+/** 補登後完成畫面的內容；segments 讀不到時是 null，沒有發送通知時沒有 notification */
+export type ReserveDoneView = { segments: ReservationRow[] | null; notification?: NotificationResultView };
+
+/**
+ * 補登成立後要顯示的完成畫面，null 是直接關掉對話框。有發送 LINE 通知時一律顯示結果；
+ * 沒有發送時，只有補好的那段不在列表範圍內（filter，車況表是 null）才列出那段
+ */
+export function reserveDoneView(
+  result: { notification: "sent" | "failed" | null; segments: ReservationRow[] | null },
+  { user, viewerUserId, filter }: { user: UserOption; viewerUserId: number | null; filter: ReservationFilterValues | null },
+): ReserveDoneView | null {
+  const { notification, segments } = result;
+  if (notification) return { segments, notification: notificationResultView(notification, { userId: user.id, userName: user.name }, viewerUserId) };
+  return filter && segments && revealFilter(filter, segments) ? { segments } : null;
 }
 
 /** today 是台灣時間的今天（YYYY-MM-DD），判斷建立時間和 LINE 通知的時間要不要加年份 */

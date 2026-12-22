@@ -12,10 +12,15 @@ export type ReservationActionResult =
       ok: true;
       /** 這次 LINE 通知的結果；沒有發送（日期都已經過去、或替自己補登）時是 null。預約的變更已經成立，不因發送失敗撤回 */
       notification: "sent" | "failed" | null;
-      /** 取消或改派之後，這段預約拆成的各段（還有有效日子的，依日期排序）；補登時是補好的那段（讀不到時是空陣列） */
+      /** 取消或改派之後，這段預約拆成的各段（還有有效日子的，依日期排序） */
       segments: ReservationRow[];
     }
   | { ok: false; error: RuleError };
+
+/** 補登的結果：預約已經成立，只是讀不到補好的那段時 segments 是 null，和沒有有效的日子（空陣列）分開 */
+export type ReserveActionResult =
+  | (Omit<Extract<ReservationActionResult, { ok: true }>, "segments"> & { segments: ReservationRow[] | null })
+  | Extract<ReservationActionResult, { ok: false }>;
 
 /** 補登、改派時可以選的自走車：那段日期整段可以預約的車 */
 /** 可以改派過去的車；進場檢查中的車不會出現，所以都有車號，code 型別仍跟著自走車可為 null */
@@ -52,7 +57,7 @@ export async function adminReserveAction(input: {
   date: string;
   endDate?: string;
   note?: string;
-}): Promise<ReservationActionResult> {
+}): Promise<ReserveActionResult> {
   const ctx = await adminContext();
   const { rules, line } = app();
   const result = await rules.commands.adminReserve(ctx, {
@@ -66,8 +71,11 @@ export async function adminReserveAction(input: {
   const report = await line.deliverNotifications(result.notifications);
   revalidatePath("/admin", "layout");
   const reserved = result.value;
-  // 預約已經成立：讀補好的那段失敗時不當成補登失敗，回傳空陣列（畫面照舊關掉對話框、不提示）
-  const segments = await segmentsAfter(reserved.userId, { from: reserved.startDate, to: reserved.endDate }, [reserved.id]).catch(() => []);
+  // 預約已經成立：讀補好的那段失敗時不當成補登失敗，回傳 null
+  const segments = await segmentsAfter(reserved.userId, { from: reserved.startDate, to: reserved.endDate }, [reserved.id]).catch((err) => {
+    console.error("[admin] 補登成立，但讀不到補好的那段", reserved.id, err);
+    return null;
+  });
   return { ok: true, notification: notificationOutcome(report.results), segments };
 }
 
