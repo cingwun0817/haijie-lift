@@ -1064,6 +1064,21 @@ describe("預約自走車", () => {
     expect(await rules.queries.myReservations(u1.id, now)).toEqual([]);
   });
 
+  it("問備註時直接打字回覆「算了」，和按按鈕一樣放棄這次預約，不會變成備註", async () => {
+    await createLift("A-01", "一號車");
+    const u1 = await activeUser("U1", "王小明");
+    await pickSite("U1", "2026-12-14");
+    const [book] = rows(lastReply())[0].buttons;
+    await send(postback("U1", (book as { data: string }).data));
+
+    await send(text("U1", " 算了 "));
+    expect(lastReplyText()).toBe("好的，這次不預約了。要預約時，請重新點「預約自走車」。");
+    await send(text("U1", "早上 7 點到場"));
+
+    expect(lastReplyText()).toContain("請使用下方選單");
+    expect(await rules.queries.myReservations(u1.id, now)).toEqual([]);
+  });
+
   it("問備註時改點其他功能，就放棄這次預約，之後的文字不會被當成備註", async () => {
     await createLift("A-01", "一號車");
     await activeUser("U1", "王小明");

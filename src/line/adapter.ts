@@ -705,12 +705,17 @@ export function createLineAdapter({
     return reservedReply(await rules.commands.reserve(asUser(user), { liftId, startDate: range.from, endDate: range.to }));
   }
 
-  /** 收到備註：建立預約並回覆確認；備註不合格時請他重新輸入 */
+  /** 收到備註：建立預約並回覆確認；備註不合格時請他重新輸入；回覆「算了」時放棄 */
   async function onReservationNote(user: User, lineUserId: string, text: string | null): Promise<LineMessage[]> {
     const draft = noteDrafts.get(lineUserId, now());
     if (!draft) return [replies.useMenu()];
     const skip = bookWithoutNoteAction(draft);
     if (text === null || !text.trim()) return [replies.reservationNoteRequired(skip, RESERVE_GIVE_UP)];
+    // 直接打出按鈕上的「算了」：和按按鈕一樣放棄，不當成備註
+    if (text.trim() === RESERVE_GIVE_UP.label) {
+      noteDrafts.delete(lineUserId);
+      return [replies.reserveGivenUp()];
+    }
     const result = await rules.commands.reserve(asUser(user), { liftId: draft.liftId, startDate: draft.startDate, endDate: draft.endDate, note: text });
     if (!result.ok && result.error.code === "invalid_input") return [replies.reservationNoteInvalid(result.error.message, skip, RESERVE_GIVE_UP)];
     noteDrafts.delete(lineUserId);
