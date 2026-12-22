@@ -1,7 +1,7 @@
 "use client";
 
 import { EnvironmentOutlined, FileTextOutlined, PlusOutlined } from "@ant-design/icons";
-import { Alert, Button, Card, Empty, Flex, Modal, Select, Table, Tag, Typography, type TableColumnsType } from "antd";
+import { Alert, Button, Card, Empty, Flex, Modal, Select, Table, Tag, Typography, type TableColumnType } from "antd";
 import dayjs from "dayjs";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
@@ -23,6 +23,7 @@ import {
   type ReservationFilterValues,
   type ReservationRow,
 } from "./reservation-rows";
+import { RESERVATION_COLUMN_WIDTH, RESERVATION_TABLE_COLUMNS, RESERVATION_TABLE_SCROLL_X, type ReservationColumnKey } from "./table-layout";
 import styles from "./reservations.module.css";
 
 export type { ReservationFilterValues, ReservationRow } from "./reservation-rows";
@@ -32,6 +33,37 @@ function StatusTag({ row }: { row: ReservationRow }) {
     <Tag color={row.statusColor} style={{ marginInlineEnd: 0, width: "fit-content" }}>
       {row.statusLabel}
     </Tag>
+  );
+}
+
+/** 一段日期的文字；欄寬放不下時只在兩個日期之間換行，不會把一個日期拆成兩行 */
+function WrappableRange({ label }: { label: string }) {
+  const [from, to] = label.split("–");
+  return (
+    <span>
+      <span style={{ whiteSpace: "nowrap" }}>{to ? `${from}–` : from}</span>
+      {to && (
+        <>
+          <wbr />
+          <span style={{ whiteSpace: "nowrap" }}>{to}</span>
+        </>
+      )}
+    </span>
+  );
+}
+
+/** 表格的備註：最多兩行，截斷時滑過顯示全文（含原本的換行）；放得下時不顯示提示 */
+function NoteCell({ note }: { note: string }) {
+  return (
+    <Flex gap={6} align="baseline">
+      <FileTextOutlined style={{ color: "#94a3b8" }} />
+      <Typography.Paragraph
+        ellipsis={{ rows: 2, tooltip: { title: <span style={{ whiteSpace: "pre-wrap" }}>{note}</span> } }}
+        style={{ margin: 0, minWidth: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+      >
+        {note}
+      </Typography.Paragraph>
+    </Flex>
   );
 }
 
@@ -179,37 +211,37 @@ export function ReservationsTable({
   // 選了廠區時，自走車選單只列出那個廠區的車
   const liftOptions = filter.site === null ? options.lifts : options.lifts.filter((l) => l.siteId === filter.site);
 
-  const columns: TableColumnsType<ReservationRow> = [
-    {
+  // 每一欄的內容；寬度和順序在 table-layout
+  const columnByKey: Record<ReservationColumnKey, TableColumnType<ReservationRow>> = {
+    date: {
       title: "日期範圍",
       dataIndex: "date",
-      width: 150,
       // 依開始日；只在由早到晚、由晚到早之間切換，不會回到不排序
       sorter: compareByDateRange,
       sortDirections: ["ascend", "descend", "ascend"],
-      render: (_: string, r) => (
-        <Flex vertical gap={2}>
-          <span style={{ whiteSpace: "nowrap" }}>{formatShortRangeLabel({ from: r.date, to: r.endDate }, today)}</span>
-          {/* 有日子被取消或提早結束釋出時，另外寫出還有效的日子 */}
-          {activeRangeNote(r, today) && (
-            <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
-              {activeRangeNote(r, today)}
-            </Typography.Text>
-          )}
-        </Flex>
-      ),
+      render: (_: string, r) => {
+        const active = activeRangeNote(r, today);
+        return (
+          <Flex vertical gap={2}>
+            <WrappableRange label={formatShortRangeLabel({ from: r.date, to: r.endDate }, today)} />
+            {/* 有日子被取消或提早結束釋出時，另外寫出還有效的日子 */}
+            {active && (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                <WrappableRange label={active} />
+              </Typography.Text>
+            )}
+          </Flex>
+        );
+      },
     },
-    {
+    activeDays: {
       title: "有效天數",
       dataIndex: "activeDays",
-      width: 90,
       align: "right",
       render: (n: number) => `${n} 天`,
     },
-    {
+    lift: {
       title: "自走車",
-      key: "lift",
-      width: 180,
       render: (_, r) => (
         <Flex vertical style={{ lineHeight: 1.3, minWidth: 0 }}>
           <Typography.Text strong ellipsis>
@@ -222,34 +254,22 @@ export function ReservationsTable({
         </Flex>
       ),
     },
-    { title: "預約人", dataIndex: "userName", width: 120 },
-    {
+    userName: { title: "預約人", dataIndex: "userName" },
+    createdAt: {
       title: "建立時間",
       dataIndex: "createdAtLabel",
-      width: 140,
       // 預設由新到舊
       sorter: compareByCreatedAt,
       defaultSortOrder: "descend",
       sortDirections: ["descend", "ascend", "descend"],
-      render: (label: string) => <span style={{ whiteSpace: "nowrap" }}>{label}</span>,
     },
-    {
+    note: {
       title: "備註",
       dataIndex: "note",
-      render: (n: string) =>
-        n ? (
-          <Flex gap={6} align="baseline">
-            <FileTextOutlined style={{ color: "#94a3b8" }} />
-            <span style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{n}</span>
-          </Flex>
-        ) : (
-          <Typography.Text type="secondary">—</Typography.Text>
-        ),
+      render: (n: string) => (n ? <NoteCell note={n} /> : <Typography.Text type="secondary">—</Typography.Text>),
     },
-    {
+    status: {
       title: "狀態",
-      key: "status",
-      width: 170,
       render: (_, r) => (
         <Flex vertical gap={2}>
           <StatusTag row={r} />
@@ -262,10 +282,10 @@ export function ReservationsTable({
         </Flex>
       ),
     },
-    {
+    actions: {
       title: "操作",
-      key: "actions",
-      width: 120,
+      // 內容區比表格窄（小於 1440px 的螢幕）時要左右捲動；操作欄固定在右邊，不用捲動就按得到
+      fixed: "right",
       render: (_, r) => {
         const onManage = manageHandler(r);
         return onManage ? (
@@ -275,7 +295,13 @@ export function ReservationsTable({
         ) : null;
       },
     },
-  ];
+  };
+  const columns = RESERVATION_TABLE_COLUMNS.map((key) => ({
+    ...columnByKey[key],
+    key,
+    // 備註是彈性欄，不設寬度：內容區比 scroll.x 寬時，多出來的寬度都給它
+    width: key === "note" ? undefined : RESERVATION_COLUMN_WIDTH[key],
+  }));
 
   return (
     <Flex vertical gap={20}>
@@ -377,7 +403,7 @@ export function ReservationsTable({
                 columns={columns}
                 dataSource={rows}
                 pagination={{ pageSize: 50, hideOnSinglePage: true, showSizeChanger: false }}
-                scroll={{ x: 1040 }}
+                scroll={{ x: RESERVATION_TABLE_SCROLL_X }}
                 // 已取消的預約淡一點，一眼分得出來
                 onRow={(r) => (r.status === "cancelled" ? { style: { opacity: 0.6 } } : {})}
                 locale={{ emptyText: empty }}
