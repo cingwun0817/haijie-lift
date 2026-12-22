@@ -379,6 +379,10 @@ export const replies = {
     );
   },
   reserveFailed: (reason: string) => text(`預約失敗：${reason}`),
+  /** 預約文字指定的車或日期不能預約：附「看其他空車」（日期不能預約時不附）和「算了」 */
+  reservationTextFailed: (reason: string, actions: PostbackAction[]) => textWithQuickReply(`預約失敗：${reason}`, actions),
+  /** 預約文字看不懂車或日期 */
+  reservationTextNotUnderstood: () => text("看不懂這段預約內容。\n請回平台重新選擇自走車，或點下方選單的「預約自走車」。"),
 
   noReservations: () => text("你目前沒有預約。\n點下方選單的「預約自走車」開始預約。"),
   /**

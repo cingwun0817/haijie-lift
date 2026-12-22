@@ -1,0 +1,53 @@
+// 預約文字：平台帶進聊天室的固定格式文字，例如「預約自走車 北部廠區 A-02 2026/12/22–2026/12/24」。
+// 產生和解析放在一起，平台和 LINE 轉接層的格式才不會不一致。不依賴 store，畫面也能用。
+
+import { isDateString } from "@/lib/taipei-time";
+import { liftLabel, type DateRange } from "./types";
+
+const PREFIX = "預約自走車";
+
+/** 結尾的日期：一天，或用連接號連起來的開始日和結束日 */
+const DATES = /(\d{4}\/\d{1,2}\/\d{1,2})(?:\s*[-–—~～]\s*(\d{4}\/\d{1,2}\/\d{1,2}))?$/;
+
+/** 結尾像日期、但不一定是看得懂的格式，例如少了年份的「12/24」 */
+const LOOKS_LIKE_DATE = /(?:\d{1,2}\/\d{1,2}|\d{4}-\d{1,2}-\d{1,2})$/;
+
+/** 解析的結果；label 是還沒比對的「廠區＋車號」，range 是 null 時表示結尾像日期但看不懂 */
+export type ReservationText = { endsWithDate: false } | { endsWithDate: true; label: string; range: DateRange | null };
+
+/** 產生預約文字；只預約一天時只寫一個日期 */
+export function formatReservationText(lift: { siteName: string; code: string }, range: DateRange): string {
+  const date = (d: string) => d.replaceAll("-", "/");
+  const dates = range.from === range.to ? date(range.from) : `${date(range.from)}–${date(range.to)}`;
+  return `${PREFIX} ${liftLabel(lift.siteName, lift.code)} ${dates}`;
+}
+
+/**
+ * 讀出預約文字；開頭不是「預約自走車」時是 null。
+ * 廠區名稱和車號本身可能含有空白，所以只取出結尾的日期，中間整段留給 findLiftByLabel 比對。
+ * 只看格式：能不能預約這段日期由規則模組檢查。
+ */
+export function readReservationText(raw: string): ReservationText | null {
+  const text = raw.trim();
+  if (!text.startsWith(PREFIX)) return null;
+  const rest = text.slice(PREFIX.length);
+  const match = DATES.exec(rest);
+  if (!match) return LOOKS_LIKE_DATE.test(rest) ? { endsWithDate: true, label: rest.trim(), range: null } : { endsWithDate: false };
+  const range = { from: toDateString(match[1]), to: toDateString(match[2] ?? match[1]) };
+  return {
+    endsWithDate: true,
+    label: rest.slice(0, match.index).trim(),
+    range: isDateString(range.from) && isDateString(range.to) ? range : null,
+  };
+}
+
+/** 「2026/1/2」轉成「2026-01-02」 */
+function toDateString(date: string): string {
+  return date.split("/").map((part) => part.padStart(2, "0")).join("-");
+}
+
+/** 「廠區＋車號」和 label 完全相同的自走車；沒有，或不只一台時是 null。還沒有車號的車不比對 */
+export function findLiftByLabel<T extends { siteName: string; code: string | null }>(lifts: readonly T[], label: string): T | null {
+  const found = lifts.filter((l) => l.code !== null && liftLabel(l.siteName, l.code) === label);
+  return found.length === 1 ? found[0] : null;
+}

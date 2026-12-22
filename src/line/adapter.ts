@@ -1,5 +1,6 @@
 import { addDaysToDate, formatMonthDay, formatRangeLabel, taipeiDate } from "@/lib/taipei-time";
 import { datesOf, overlapOf } from "@/reservation/reservation-days";
+import { findLiftByLabel, readReservationText, type ReservationText } from "@/reservation/reservation-text";
 import {
   CANCEL_DEADLINE_MESSAGE,
   canReportUncharged,
@@ -13,7 +14,7 @@ import {
   userCanEndEarly,
   type ReservationRules,
 } from "@/reservation/rules";
-import { isTrade, liftLabel, TRADE_LABEL, TRADES, type DateRange, type LiftDay, type MyReservation, type Notification, type NotificationKind, type NotificationRecordTarget, type Reservation, type RuleError, type RegistrationDraft, type Site, type Trade, type User } from "@/reservation/types";
+import { isTrade, liftLabel, TRADE_LABEL, TRADES, type DateRange, type Lift, type LiftDay, type MyReservation, type Notification, type NotificationKind, type NotificationRecordTarget, type Reservation, type RuleError, type RegistrationDraft, type Site, type Trade, type User } from "@/reservation/types";
 import type { LineClient, LineMessage, PostbackAction } from "./client";
 import type { MessageEvent, PostbackEvent, WebhookBody, WebhookEvent } from "./events";
 import { listLiftLabel } from "./flex";
@@ -183,6 +184,11 @@ function siteAction(site: Site, range: DateRange, label: string): PostbackAction
     data: new URLSearchParams({ action: SITE_ACTION, site: String(site.id), start: range.from, end: range.to }).toString(),
     displayText: `${site.name} · ${formatRangeLabel(range)}`,
   };
+}
+
+/** 預約文字指定的車不能預約時的「看其他空車」：沿用同一段日期和那台車的廠區，直接到選車（同選廠區的按鈕） */
+function otherLiftsAction(site: Site, range: DateRange): PostbackAction {
+  return { ...siteAction(site, range, "看其他空車"), displayText: `看其他空車 · ${formatRangeLabel(range)}` };
 }
 
 /**
@@ -468,10 +474,19 @@ export function createLineAdapter({
       return trade ? fillProfile(user, { trade }) : askMissingProfile(missing);
     }
     if (user.status === "pending") return [replies.stillPending(user)];
+    // 預約文字優先當成新的預約，看不懂車或日期時也一樣：放棄做到一半的報修或備註，免得被當成故障描述或前一筆預約的備註
+    const booking = text === null ? null : readReservationText(text);
+    if (booking?.endsWithDate) {
+      repairDrafts.delete(lineUserId);
+      noteDrafts.delete(lineUserId);
+      return onReservationText(user, lineUserId, booking);
+    }
     // 報修選好車之後，這則文字訊息就是故障描述
     if (repairDrafts.get(lineUserId, now())) return onRepairDescription(user, lineUserId, text);
     // 按下「預約」之後，這則文字訊息就是備註
     if (noteDrafts.get(lineUserId, now())) return onReservationNote(user, lineUserId, text);
+    // 開頭是「預約自走車」但結尾不是日期
+    if (booking) return [replies.reservationTextNotUnderstood()];
     return [replies.useMenu()];
   }
 
@@ -692,9 +707,45 @@ export function createLineAdapter({
     const lift = await rules.queries.findLift(liftId);
     if (!lift) return [replies.reserveFailed("找不到這台自走車")];
     const site = await rules.queries.findSite(lift.siteId);
-    const booking = { liftId, startDate: range.from, endDate: range.to };
+    return [askNote(lineUserId, lift, site, range)];
+  }
+
+  /** 記下要預約的車和日期，問「要加備註嗎？」；呼叫端要先確認現在能預約 */
+  function askNote(lineUserId: string, lift: Lift, site: Site | null, range: DateRange): LineMessage {
+    const booking = { liftId: lift.id, startDate: range.from, endDate: range.to };
     noteDrafts.set(lineUserId, booking, now());
-    return [replies.askReservationNote(range, liftLabel(site?.name ?? "", lift.code), bookWithoutNoteAction(booking), RESERVE_GIVE_UP)];
+    return replies.askReservationNote(range, liftLabel(site?.name ?? "", lift.code), bookWithoutNoteAction(booking), RESERVE_GIVE_UP);
+  }
+
+  /**
+   * 收到預約文字（從平台帶進來，使用者可能改過）：找出車並重新檢查能不能預約，可以時直接問「要加備註嗎？」。
+   * 自己在這段日期裡已經有預約時，先提醒，不擋。
+   */
+  async function onReservationText(
+    user: User,
+    lineUserId: string,
+    { label, range }: Extract<ReservationText, { endsWithDate: true }>,
+  ): Promise<LineMessage[]> {
+    if (!range) return [replies.reservationTextNotUnderstood()];
+    const [lifts, sites] = await Promise.all([rules.queries.listLifts(), rules.queries.listSites()]);
+    const sitesById = new Map(sites.map((s) => [s.id, s]));
+    const found = findLiftByLabel(
+      lifts.flatMap((lift) => {
+        const site = sitesById.get(lift.siteId);
+        return site ? [{ lift, site, siteName: site.name, code: lift.code }] : [];
+      }),
+      label,
+    );
+    if (!found) return [replies.reservationTextNotUnderstood()];
+    const { lift, site } = found;
+    const blocked = await rules.queries.checkReserve(asUser(user), { liftId: lift.id, startDate: range.from, endDate: range.to });
+    if (blocked) {
+      // 日期本身不能預約時，換別台車也沒有用
+      const others = checkUserReservableRange(now(), range) ? [] : [otherLiftsAction(site, range)];
+      return [replies.reservationTextFailed(blocked.message, [...others, RESERVE_GIVE_UP])];
+    }
+    const held = await heldInRange(user, range);
+    return [...(held.length > 0 ? [replies.alreadyReservedReminder(held)] : []), askNote(lineUserId, lift, site, range)];
   }
 
   /** 按「不用備註」：直接建立沒有備註的預約 */
