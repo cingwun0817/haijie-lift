@@ -32,10 +32,12 @@
   order: 1;
 }
 
-/* 手機篩選最多兩行（#141）：第一行日期範圍和「清除篩選」，第二行廠區、自走車、使用者三個下拉平分 */
+/* 手機篩選最多兩行（#141）：第一行日期範圍和「清除篩選」，第二行廠區、自走車、使用者三個下拉 */
 @media (max-width: 767.98px) {
+  /* 直向又允許換行時，每一行的寬度由內容決定、不會縮到容器的寬度，整頁會左右滑動，所以要取消換行（#197） */
   .filters {
     flex-direction: column;
+    flex-wrap: nowrap;
   }
 
   .filterRow {
@@ -53,6 +55,31 @@
   .filterRow > .clear {
     flex: none;
     padding-inline: 8px;
+  }
+
+  /*
+   * 三個下拉（#197）：左右留白收成 8px、不顯示廠區的圖示，360px 寬時預設文字才放得下。
+   * 起始寬度是放得下預設文字的寬度：文字（4 或 5 個 14px 的字）加留白 16、框線 2、箭頭和間距 18。
+   * 寫成固定值，分到的寬度就不會隨選到的內容改變；放不下的名稱在自己的下拉裡截斷。
+   */
+  .filterRow > .site,
+  .filterRow > .lift,
+  .filterRow > .user {
+    flex: 1 1 106px;
+    padding-inline: 8px;
+  }
+
+  .filterRow > .site {
+    flex-basis: 92px;
+  }
+
+  .filterRow > .site :global(.ant-select-prefix) {
+    display: none;
+  }
+
+  /* 清除鈕跟著留白移動，才會和箭頭疊在同一個位置。.filterRow 寫兩次，蓋過 antd 本身的樣式 */
+  .filterRow.filterRow > * > :global(.ant-select-clear) {
+    inset-inline-end: 8px;
   }
 }
 
