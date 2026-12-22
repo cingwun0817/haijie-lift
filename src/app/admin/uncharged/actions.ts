@@ -16,7 +16,8 @@ export async function revokeUnchargedAction(violationId: number, input: { reason
   if (!result.ok) return result;
   // 撤銷已經成立；推播失敗只回報，不撤回撤銷
   const report = await line.deliverNotifications(result.notifications);
-  revalidatePath("/admin/uncharged");
+  // 導覽列的達 3 次未收訖人數也會變
+  revalidatePath("/admin", "layout");
   return { ok: true, notified: report.failed === 0 };
 }
 
@@ -30,7 +31,8 @@ export async function markFineReceivedAction(userId: number, month: string, inpu
   if (!result.ok) return result;
   // 標記已經成立；推播失敗只回報，不撤回標記
   const report = await line.deliverNotifications(result.notifications);
-  revalidatePath("/admin/uncharged");
+  // 導覽列的達 3 次未收訖人數也會變
+  revalidatePath("/admin", "layout");
   return { ok: true, notified: report.failed === 0 };
 }
 
@@ -41,6 +43,7 @@ export async function cancelFineReceivedAction(fineId: number, input: { reason: 
   const ctx = await adminContext();
   const result = await app().rules.commands.cancelFineReceived(ctx, Number(fineId), { reason: asString(input?.reason) });
   if (!result.ok) return result;
-  revalidatePath("/admin/uncharged");
+  // 導覽列的達 3 次未收訖人數也會變
+  revalidatePath("/admin", "layout");
   return { ok: true };
 }

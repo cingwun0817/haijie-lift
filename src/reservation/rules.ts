@@ -7,6 +7,7 @@ import {
   isMonthString,
   taipeiDate,
   taipeiDayStart,
+  taipeiMonth,
 } from "@/lib/taipei-time";
 import { originWithoutEntry, reassignmentHistory } from "./reassignments";
 import { describeAuditEntry, describeReassignment, type AuditEntryView, type AuditLookups } from "./audit-view";
@@ -38,6 +39,7 @@ import {
   type LiftStatus,
   type Notification,
   type NotificationRecordTarget,
+  type OutstandingFineCounts,
   type MyReservation,
   type NotifiedLift,
   type RegistrationDraft,
@@ -603,6 +605,13 @@ export type CancelFineInput = { reason: string };
 export function monthRangeOf(date: string): DateRange {
   const from = `${date.slice(0, 7)}-01`;
   return { from, to: addDaysToDate(addMonthsToDate(from, 1), -1) };
+}
+
+/** 每位使用者的違規次數：已撤銷的不算，沒有違規的人不列出 */
+function violationCounts(violations: readonly Pick<UnchargedViolation, "userId" | "revokedAt">[]): Map<number, number> {
+  const counts = new Map<number, number>();
+  for (const v of violations) if (v.revokedAt === null) counts.set(v.userId, (counts.get(v.userId) ?? 0) + 1);
+  return counts;
 }
 
 /** 往回找使用日的範圍：回報日（台灣時間的今天）和之前的 UNCHARGED_LOOKBACK_DAYS - 1 天 */
@@ -2111,21 +2120,6 @@ export function createReservationRules(store: Store) {
                 monthCount,
               },
             ];
-      // 達 3 次以上：通知每一位已啟用的管理者和最高管理者（當事人已停用時照樣通知）
-      if (monthCount >= UNCHARGED_MONTHLY_LIMIT) {
-        const managers = (await store.users.list())
-          .filter((u) => u.status === "active" && (u.role === "manager" || u.role === "super_manager"))
-          .sort((a, b) => a.id - b.id);
-        for (const manager of managers) {
-          notifications.push({
-            userId: manager.id,
-            kind: "uncharged.limit_reached",
-            violator: { id: target.user.id, name: target.user.name },
-            month: violation.usageDate.slice(0, 7),
-            monthCount,
-          });
-        }
-      }
       return { ok: true, value: { violation, monthCount }, notifications };
     },
 
@@ -2700,8 +2694,7 @@ export function createReservationRules(store: Store) {
         reporterName: usersById.get(v.reporterId)?.name ?? "",
         revokerName: v.revokedBy === null ? null : v.revokedBy.type === "admin" ? ACTOR_ROLE_LABEL.system_admin : (usersById.get(v.revokedBy.userId)?.name ?? ""),
       }));
-      const counts = new Map<number, number>();
-      for (const v of views) if (v.status === "active") counts.set(v.userId, (counts.get(v.userId) ?? 0) + 1);
+      const counts = violationCounts(violations);
       // 有收訖標記的人也列出來：標記後違規被撤銷、次數不到 3 次（甚至 0 次）時，標記照樣保留
       const finesByUser = new Map(fines.map((f) => [f.userId, f]));
       for (const userId of finesByUser.keys()) if (!counts.has(userId)) counts.set(userId, 0);
@@ -2723,6 +2716,27 @@ export function createReservationRules(store: Store) {
       }));
       perUser.sort((a, b) => b.count - a.count || a.userName.localeCompare(b.userName, "zh-Hant") || a.userId - b.userId);
       return { month, violations: views, users: perUser };
+    },
+
+    /**
+     * 上個月和本月（台灣時間）各有幾人違規次數達 UNCHARGED_MONTHLY_LIMIT 以上、還沒標記罰款收訖，
+     * 和 unchargedMonth 裡 reachedLimit 而且沒有 fine 的人數相同（已停用的人和管理者都算）。
+     * 後台每一頁的選單都會查，所以只讀這兩個月的違規和收訖標記
+     */
+    async outstandingFineCounts(now: Date): Promise<OutstandingFineCounts> {
+      const month = taipeiMonth(now);
+      const previous = addMonthsToDate(`${month}-01`, -1).slice(0, 7);
+      const [violations, previousFines, fines] = await Promise.all([
+        store.unchargedViolations.list({ from: `${previous}-01`, to: monthRangeOf(`${month}-01`).to, revoked: false }),
+        store.unchargedFines.list({ month: previous, cancelled: false }),
+        store.unchargedFines.list({ month, cancelled: false }),
+      ]);
+      const outstanding = (m: string, received: UnchargedFine[]) => {
+        const paid = new Set(received.map((f) => f.userId));
+        const counts = violationCounts(violations.filter((v) => v.usageDate.startsWith(m)));
+        return { month: m, people: [...counts].filter(([userId, count]) => count >= UNCHARGED_MONTHLY_LIMIT && !paid.has(userId)).length };
+      };
+      return { lastMonth: outstanding(previous, previousFines), thisMonth: outstanding(month, fines) };
     },
 
     /**
