@@ -740,33 +740,6 @@ export const replies = {
     );
   },
 
-  /** 推播給管理者：violator 在 month（YYYY-MM）的未充電違規次數達 UNCHARGED_MONTHLY_LIMIT 次以上；有平台網址時附「查看違規」按鈕 */
-  unchargedLimitReachedNotice: (violator: { name: string }, month: string, monthCount: number, platformUrl: string | null): FlexMessage => {
-    const [year, mm] = month.split("-");
-    const monthLabel = `${Number(mm)} 月`;
-    const buttons = [];
-    if (platformUrl) {
-      const open: UriAction = { type: "uri", label: "查看違規", uri: new URL(`admin/uncharged?month=${month}`, platformUrl).toString() };
-      buttons.push(button(open, { style: "primary", color: COLOR.danger }));
-    }
-    return flex(
-      `${violator.name} ${monthLabel}的未充電違規已達 ${UNCHARGED_MONTHLY_LIMIT} 次（目前 ${monthCount} 次）`,
-      card({
-        title: `未充電違規達 ${UNCHARGED_MONTHLY_LIMIT} 次`,
-        subtitle: `${violator.name} ${monthLabel}的未充電違規已達 ${UNCHARGED_MONTHLY_LIMIT} 次`,
-        color: COLOR.danger,
-        body: [
-          field("使用者", violator.name),
-          field("月份", `${year} 年 ${monthLabel}`),
-          field("本月次數", `${monthCount} 次`, COLOR.danger),
-          { type: "separator", margin: "md" },
-          { type: "text", text: "可以在平台的「未充電違規」頁查看每一筆違規。", size: "xs", color: COLOR.muted, wrap: true },
-        ],
-        buttons,
-      }),
-    );
-  },
-
   /** 啟用推播；有平台網址時附「開啟平台」按鈕，讓他用 LINE 登入平台看車況和自己的預約 */
   activated: (platformUrl: string | null): FlexMessage => {
     const body: FlexComponent[] = [

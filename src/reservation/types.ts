@@ -472,7 +472,7 @@ export type UnchargedViolation = {
   revokeReason: string | null;
 };
 
-/** 每人每個自然月的違規次數達到這個數字以上時標示出來、通知管理者（GLOSSARY.md「違規次數」） */
+/** 每人每個自然月的違規次數達到這個數字以上時標示出來、算進後台選單的未收訖人數（GLOSSARY.md「違規次數」） */
 export const UNCHARGED_MONTHLY_LIMIT = 3;
 
 /** 撤銷違規的原因的長度上限（以字元計） */
@@ -538,6 +538,12 @@ export type UserUnchargedMonth = {
   violations: (UnchargedViolation & { siteName: string })[];
   fineReceived: boolean;
 };
+
+/** 某月（YYYY-MM）違規次數達 UNCHARGED_MONTHLY_LIMIT 以上、還沒標記罰款收訖的人數 */
+export type OutstandingFineCount = { month: string; people: number };
+
+/** 上個月和本月（台灣時間的自然月）各自達 3 次未收訖的人數；後台選單用 */
+export type OutstandingFineCounts = { lastMonth: OutstandingFineCount; thisMonth: OutstandingFineCount };
 
 export type AuditAction =
   | "site.created"
@@ -670,8 +676,6 @@ export type AuditFilter = {
  * - uncharged.recorded：有人回報他用過的自走車未充電，記了一筆未充電違規；當事人已停用時不產生。
  * - uncharged.revoked：他的一筆未充電違規被管理者撤銷；當事人已停用時不產生。
  * - uncharged.fine_received：他某個月的未充電罰款被管理者標記收訖；當事人已停用時不產生。
- * - uncharged.limit_reached：給管理者和最高管理者：violator 當月（使用日所在的月份）的違規次數達 UNCHARGED_MONTHLY_LIMIT 以上；
- *   每成立一筆都通知一次，當事人已停用時照樣通知。
  * - reservation.reassigned：管理者在平台上把他的預約（整段或其中幾天）改派到另一台自走車，可以是別的廠區；
  *   range 是被改派的日子，from 是原本的車（原廠區），to 是新的車（新廠區）。
  * record 是送出後要替哪幾筆預約留下發送紀錄（見 NotificationRecordTarget）；沒有 record 的通知不留紀錄。
@@ -689,8 +693,6 @@ export type Notification =
   | { userId: number; kind: "uncharged.revoked"; usageDate: string; lift: NotifiedLift; reason: string; monthCount: number }
   /** 罰款收訖：month 是 YYYY-MM */
   | { userId: number; kind: "uncharged.fine_received"; month: string }
-  /** 違規次數達 UNCHARGED_MONTHLY_LIMIT 以上：month 是 YYYY-MM，monthCount 是那個月目前的次數 */
-  | { userId: number; kind: "uncharged.limit_reached"; violator: { id: number; name: string }; month: string; monthCount: number }
   | { userId: number; kind: "reservation.cancelled_by_manager"; range: DateRange; lift: NotifiedLift; record: NotificationRecordTarget }
   | { userId: number; kind: "reservation.reassigned"; range: DateRange; from: NotifiedLift; to: NotifiedLift; record: NotificationRecordTarget }
   | {

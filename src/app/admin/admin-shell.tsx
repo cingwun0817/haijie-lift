@@ -9,8 +9,9 @@ import { BrandMark } from "../brand-mark";
 import { SiteFooter } from "../site-footer";
 import { logoutAction } from "../session-actions";
 import { DESKTOP_CONTENT_PADDING_X, SIDER_WIDTH } from "./layout-size";
+import { UNCHARGED_PATH, type UnchargedNav } from "./uncharged-nav";
 
-function navItems(pendingUsers: number, openRepairs: number, canManageSites: boolean) {
+function navItems(pendingUsers: number, openRepairs: number, uncharged: UnchargedNav, canManageSites: boolean) {
   return [
     { key: "/admin", icon: <CalendarOutlined />, label: <Link href="/admin">車況表</Link> },
     { key: "/admin/reservations", icon: <ScheduleOutlined />, label: <Link href="/admin/reservations">預約</Link> },
@@ -31,7 +32,23 @@ function navItems(pendingUsers: number, openRepairs: number, canManageSites: boo
         </Link>
       ),
     },
-    { key: "/admin/uncharged", icon: <ThunderboltOutlined />, label: <Link href="/admin/uncharged">未充電違規</Link> },
+    {
+      // key 不帶月份：目前的頁面只用路徑判斷，連到上個月時也照樣標示
+      key: UNCHARGED_PATH,
+      icon: <ThunderboltOutlined />,
+      label: (
+        <Link href={uncharged.href}>
+          <Flex align="center" justify="space-between">
+            <span>未充電違規</span>
+            {uncharged.people > 0 && (
+              <Tooltip title={uncharged.text} placement="right">
+                <Badge count={uncharged.people} color="#dc2626" aria-label={uncharged.text} />
+              </Tooltip>
+            )}
+          </Flex>
+        </Link>
+      ),
+    },
     // 廠區清單只有最高管理者和系統管理員能維護
     ...(canManageSites
       ? [{ key: "/admin/sites", icon: <EnvironmentOutlined />, label: <Link href="/admin/sites">廠區</Link> }]
@@ -79,6 +96,7 @@ export function AdminShell({
   devMode,
   pendingUsers,
   openRepairs,
+  uncharged,
   canManageSites,
   children,
 }: {
@@ -92,6 +110,8 @@ export function AdminShell({
   pendingUsers: number;
   /** 導覽列顯示的待處理報修件數 */
   openRepairs: number;
+  /** 導覽列「未充電違規」的達 3 次未收訖人數、提示文字和連結 */
+  uncharged: UnchargedNav;
   /** 最高管理者和系統管理員才看得到「廠區」 */
   canManageSites: boolean;
   children: React.ReactNode;
@@ -99,7 +119,7 @@ export function AdminShell({
   const pathname = usePathname();
   const { token } = theme.useToken();
   const [loggingOut, startLogout] = useTransition();
-  const items = navItems(pendingUsers, openRepairs, canManageSites);
+  const items = navItems(pendingUsers, openRepairs, uncharged, canManageSites);
   // 首頁（/admin）只在完全相同時選取，其他頁面包含子路徑
   const selected = items
     .filter((item) => (item.key === "/admin" ? pathname === item.key : pathname.startsWith(item.key)))
@@ -148,8 +168,8 @@ export function AdminShell({
           <Flex align="center" justify="space-between" style={{ height: "100%" }}>
             <Flex align="center" gap={8}>
               {!isDesktop && (
-                // 導覽列收在抽屜裡時，選單按鈕上也要看得到待啟用人數和待處理報修件數
-                <Badge count={pendingUsers + openRepairs} size="small" color="#f59e0b" offset={[-4, 4]}>
+                // 導覽列收在抽屜裡時，選單按鈕上也要看得到待啟用人數、待處理報修件數和達 3 次未收訖的人數
+                <Badge count={pendingUsers + openRepairs + uncharged.people} size="small" color="#f59e0b" offset={[-4, 4]}>
                   <Button type="text" icon={<MenuOutlined />} aria-label="開啟選單" onClick={() => setDrawerOpen(true)} />
                 </Badge>
               )}

@@ -349,8 +349,6 @@ function notificationMessages(notification: Notification, platformUrl: string | 
       return [replies.unchargedRevokedNotice(notification.usageDate, notification.lift, notification.reason, notification.monthCount)];
     case "uncharged.fine_received":
       return [replies.unchargedFineReceivedNotice(notification.month)];
-    case "uncharged.limit_reached":
-      return [replies.unchargedLimitReachedNotice(notification.violator, notification.month, notification.monthCount, platformUrl)];
   }
 }
 
