@@ -1,7 +1,7 @@
 // 預約管理頁和車況表的畫面資料：列表的一列（含建立時間，#103）、欄位排序、處理後拆出來的各段、處理後（取消、改派、補登）的段不在列表範圍時的篩選條件（#127、#128）、補登失敗時的說明、補登時日期選擇器不能點的日子（#140）、連帶取消的日子（#74）、手機卡片（#141）、取消／改派預設的日子和過去的日子（#151）、LINE 通知的說明和結果（#170、#171）、自走車異動的發送結果（#172）、狀態下方的小字（#175）、網址參數和篩選條件的互轉（#186）。
 import { describe, expect, it } from "vitest";
 import type { Lift, Reassignment, Reservation, ReservationListItem, Site } from "@/reservation/types";
-import { activeRangeNote, cancelledDaysItems, cardOrder, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, defaultManageDays, EMPTY_RESERVATION_FILTER, failedNotificationText, lineNotificationLabel, manageTarget, isReservationFiltered, notificationNotice, notificationOutcome, notificationResultView, pastDays, reassignmentLabel, reservationFilterFromParams, reservationFilterQuery, reservationRow, reserveErrorView, revealFilter, segmentsOf, statusByline, type ReservationFilterValues, type ReservationRow, withNotificationResults } from "./reservation-rows";
+import { activeRangeNote, cancelledDaysItems, cardOrder, compareByCreatedAt, isReserveDateDisabled, compareByDateRange, defaultManageDays, EMPTY_RESERVATION_FILTER, failedNotificationText, lineNotificationLabel, manageTarget, isReservationFiltered, notificationNotice, notificationOutcome, notificationResultView, pastDays, reassignmentLabel, reservationFilterFromParams, reservationFilterQuery, reservationRow, reserveErrorView, reserveOtherEnd, revealFilter, segmentsOf, statusByline, type ReservationFilterValues, type ReservationRow, withNotificationResults } from "./reservation-rows";
 
 const north: Site = { id: 1, name: "北廠", status: "active" };
 const south: Site = { id: 2, name: "南廠", status: "active" };
@@ -373,6 +373,55 @@ describe("補登時日期選擇器不能點的日子（#140）", () => {
   it("還沒有另一端的日子時都能點：開始日不限制，包括過去", () => {
     expect(isReserveDateDisabled("2020-01-01", null)).toBe(false);
     expect(isReserveDateDisabled("2030-12-31", null)).toBe(false);
+  });
+});
+
+describe("補登時日期選擇器拿哪一天當另一端（#192）", () => {
+  const formStart = "2026-12-22";
+
+  /** 選擇器送出整段時的驗證：先驗開始日（不給 from），再驗結束日（from 是開始日）。回傳兩端各自是不是不能選 */
+  const submitDisabled = (start: string, end: string, state: { picking: "start" | "end"; pickedStart: string | null }) => [
+    isReserveDateDisabled(start, reserveOtherEnd({ from: null, formStart, ...state })),
+    isReserveDateDisabled(end, reserveOtherEnd({ from: start, formStart, ...state })),
+  ];
+
+  it("往未來選離表單原本的日期超過 13 天的一段，送出時兩端都可以選", () => {
+    expect(submitDisabled("2027-01-11", "2027-01-15", { picking: "end", pickedStart: "2027-01-11" })).toEqual([false, false]);
+  });
+
+  it("往過去選離表單原本的日期超過 13 天的一段，送出時兩端都可以選", () => {
+    expect(submitDisabled("2026-12-01", "2026-12-03", { picking: "end", pickedStart: "2026-12-01" })).toEqual([false, false]);
+  });
+
+  it("先選較晚的日子再選較早的日子，對調後送出時兩端都可以選", () => {
+    // 選擇器在同一次點擊裡對調並驗證，這時記下的開始日還是先選的 2027-01-11
+    expect(submitDisabled("2027-01-05", "2027-01-11", { picking: "end", pickedStart: "2027-01-11" })).toEqual([false, false]);
+  });
+
+  it("先選結束日再選開始日，送出時兩端都可以選", () => {
+    expect(submitDisabled("2027-01-11", "2027-01-15", { picking: "start", pickedStart: formStart })).toEqual([false, false]);
+  });
+
+  it("超過 14 天的一段，送出時結束日照樣不能選", () => {
+    expect(submitDisabled("2027-01-11", "2027-01-25", { picking: "end", pickedStart: "2027-01-11" })).toEqual([false, true]);
+  });
+
+  it("這次選好開始日後，結束日只能選到這次的開始日 + 13 天，不看表單原本的開始日", () => {
+    const other = reserveOtherEnd({ from: "2027-01-11", picking: "end", pickedStart: "2027-01-11", formStart });
+
+    expect(isReserveDateDisabled("2027-01-24", other)).toBe(false);
+    expect(isReserveDateDisabled("2027-01-25", other)).toBe(true);
+  });
+
+  it("只點結束日欄位、開始日沒動過時，用表單裡的開始日限制結束日", () => {
+    const other = reserveOtherEnd({ from: null, picking: "end", pickedStart: null, formStart });
+
+    expect(isReserveDateDisabled("2027-01-04", other)).toBe(false);
+    expect(isReserveDateDisabled("2027-01-05", other)).toBe(true);
+  });
+
+  it("正在選開始日、另一端這次還沒選過時不限制", () => {
+    expect(reserveOtherEnd({ from: null, picking: "start", pickedStart: null, formStart })).toBeNull();
   });
 });
 
