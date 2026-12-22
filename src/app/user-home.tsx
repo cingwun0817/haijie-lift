@@ -5,7 +5,7 @@ import { Button, Card, Empty, Flex, Select, Tag, Typography } from "antd";
 import dayjs from "dayjs";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTransition, type ReactNode } from "react";
-import { formatDateLabel, formatRangeLabel, formatTaipeiDateTime } from "@/lib/taipei-time";
+import { formatDateLabel, formatShortRangeLabel, formatTaipeiDateTime } from "@/lib/taipei-time";
 import type { UserLiftDay, UserPlatformView } from "@/platform/user-view";
 import { LIFT_PENDING_CHECK_LABEL, liftLabel } from "@/reservation/types";
 import { BrandMark } from "./brand-mark";
@@ -133,6 +133,8 @@ function DayStatus({ view }: { view: UserPlatformView }) {
 }
 
 function MyReservations({ view }: { view: UserPlatformView }) {
+  // 台灣時間的今天，由伺服器算好
+  const today = view.window.from;
   return (
     <Card
       variant="borderless"
@@ -160,7 +162,7 @@ function MyReservations({ view }: { view: UserPlatformView }) {
               }
             >
               <Typography.Text strong>
-                {formatRangeLabel({ from: r.date, to: r.endDate })}
+                {formatShortRangeLabel({ from: r.date, to: r.endDate }, today)}
                 <Typography.Text type="secondary" style={{ marginLeft: 8, fontSize: 12, fontWeight: 400 }}>
                   共 {r.activeDays} 天
                 </Typography.Text>

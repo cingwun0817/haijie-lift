@@ -382,6 +382,7 @@ function MoveForm({
   lift,
   sites,
   label,
+  today,
   onLockChange,
   onCancel,
   onSaved,
@@ -389,6 +390,8 @@ function MoveForm({
   lift: Lift;
   sites: Site[];
   label: string;
+  /** 台灣時間的今天（YYYY-MM-DD），由伺服器傳入，避免瀏覽器時區不同 */
+  today: string;
   /** 開始處理時鎖住對話框（見 manageModalProps），處理後照 liftDialogLockedAfter 決定要不要解開 */
   onLockChange: (locked: boolean) => void;
   onCancel: () => void;
@@ -451,7 +454,7 @@ function MoveForm({
           title={`這台車今天起還有 ${step.affected.length} 筆預約，換到${siteName(step.values.siteId)}後會被取消`}
           description="今天起的日子會取消，過去的日子保留；系統會發送 LINE 通知給每位預約人，完成後列出這些預約和發送結果，方便你改派。"
         />
-        <ReservationList items={step.affected} />
+        <ReservationList items={step.affected} today={today} />
         <Flex justify="flex-end" gap={8}>
           <Button onClick={onCancel} disabled={pending}>
             取消
@@ -465,7 +468,7 @@ function MoveForm({
   }
 
   if (step.kind === "done") {
-    return <CancelledDone change={`已把 ${label} 換到${step.siteName}`} cancelled={step.cancelled} onClose={onSaved} />;
+    return <CancelledDone change={`已把 ${label} 換到${step.siteName}`} cancelled={step.cancelled} today={today} onClose={onSaved} />;
   }
 
   return (
@@ -572,11 +575,14 @@ export function LiftsTable({
   lifts,
   sites,
   upcoming,
+  today,
   canCorrectSerial,
 }: {
   lifts: Lift[];
   sites: Site[];
   upcoming: Record<number, number>;
+  /** 台灣時間的今天（YYYY-MM-DD），由伺服器傳入，避免瀏覽器時區不同 */
+  today: string;
   /** 登入者能不能修正出廠序號（最高管理者和系統管理員） */
   canCorrectSerial: boolean;
 }) {
@@ -904,6 +910,7 @@ export function LiftsTable({
             lift={editing.lift}
             sites={sites}
             label={labelOf(editing.lift, sitesById)}
+            today={today}
             onLockChange={setDialogLocked}
             onCancel={() => setDialogOpen(false)}
             onSaved={saved}
@@ -950,6 +957,7 @@ export function LiftsTable({
           <CancelledDone
             change={`已${STATUS_CHANGE[statusDialog.to].verb}`}
             cancelled={statusDialog.cancelled}
+            today={today}
             onClose={() => setStatusOpen(false)}
           />
         )}

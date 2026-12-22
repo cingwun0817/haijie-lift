@@ -24,7 +24,7 @@ import {
 } from "antd";
 import { usePathname, useRouter } from "next/navigation";
 import { useMemo, useState, useTransition, type ReactNode } from "react";
-import { formatRangeLabel, formatTaipeiDateTime } from "@/lib/taipei-time";
+import { formatShortRangeLabel, formatTaipeiDateTime } from "@/lib/taipei-time";
 import { normalizePhone, PHONE_EXAMPLE, PHONE_FORMAT_MESSAGE } from "@/reservation/phone";
 import {
   ROLES,
@@ -387,10 +387,13 @@ export function UsersTable({
   users,
   counts,
   status,
+  today,
 }: {
   users: UserRow[];
   counts: Record<UserStatus, number>;
   status: Filter;
+  /** 台灣時間的今天（YYYY-MM-DD），由伺服器傳入，避免瀏覽器時區不同 */
+  today: string;
 }) {
   const { message, modal } = App.useApp();
   const router = useRouter();
@@ -471,7 +474,7 @@ export function UsersTable({
                 <Typography.Text type="secondary">今天起的日子已取消，過去的日子保留；停用不推播通知。</Typography.Text>
                 {result.cancelled.map((c) => (
                   <Typography.Text key={c.id}>
-                    {c.liftLabel}：取消 {formatRangeLabel({ from: c.date, to: c.endDate })}
+                    {c.liftLabel}：取消 {formatShortRangeLabel({ from: c.date, to: c.endDate }, today)}
                   </Typography.Text>
                 ))}
               </Flex>
