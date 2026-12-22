@@ -55,6 +55,17 @@ export function addMonthsToDate(date: string, months: number): string {
   return first.toISOString().slice(0, 10);
 }
 
+/** 上個月（YYYY-MM）；1 月的上個月是去年 12 月 */
+export function previousMonth(month: string): string {
+  return addMonthsToDate(`${month}-01`, -1).slice(0, 7);
+}
+
+/** 月份（YYYY-MM）的年月，例如 2026 年 11 月 */
+export function formatMonthLabel(month: string): string {
+  const [y, m] = month.split("-");
+  return `${y} 年 ${Number(m)} 月`;
+}
+
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 
 /** 日期（YYYY-MM-DD）的月日，例如 12/14 */

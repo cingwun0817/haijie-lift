@@ -675,7 +675,6 @@ export type AuditFilter = {
  * - reservation.cancelled_by_manager：管理者在平台上取消了他的預約（整段或其中幾天）；range 是被取消的日子。
  * - uncharged.recorded：有人回報他用過的自走車未充電，記了一筆未充電違規；當事人已停用時不產生。
  * - uncharged.revoked：他的一筆未充電違規被管理者撤銷；當事人已停用時不產生。
- * - uncharged.fine_received：他某個月的未充電罰款被管理者標記收訖；當事人已停用時不產生。
  * - reservation.reassigned：管理者在平台上把他的預約（整段或其中幾天）改派到另一台自走車，可以是別的廠區；
  *   range 是被改派的日子，from 是原本的車（原廠區），to 是新的車（新廠區）。
  * record 是送出後要替哪幾筆預約留下發送紀錄（見 NotificationRecordTarget）；沒有 record 的通知不留紀錄。
@@ -691,8 +690,6 @@ export type Notification =
   | { userId: number; kind: "uncharged.recorded"; usageDate: string; lift: NotifiedLift; monthCount: number }
   /** 未充電違規被撤銷：usageDate、lift 同 uncharged.recorded，reason 是撤銷的原因，monthCount 是撤銷後使用日所在月份（不一定是本月）的違規次數 */
   | { userId: number; kind: "uncharged.revoked"; usageDate: string; lift: NotifiedLift; reason: string; monthCount: number }
-  /** 罰款收訖：month 是 YYYY-MM */
-  | { userId: number; kind: "uncharged.fine_received"; month: string }
   | { userId: number; kind: "reservation.cancelled_by_manager"; range: DateRange; lift: NotifiedLift; record: NotificationRecordTarget }
   | { userId: number; kind: "reservation.reassigned"; range: DateRange; from: NotifiedLift; to: NotifiedLift; record: NotificationRecordTarget }
   | {

@@ -21,19 +21,16 @@ export async function revokeUnchargedAction(violationId: number, input: { reason
   return { ok: true, notified: report.failed === 0 };
 }
 
-/** 標記某人某月（YYYY-MM）的罰款收訖（備註選填），推播給當事人；notified 同上 */
-export type MarkFineResult = { ok: true; notified: boolean } | { ok: false; error: RuleError };
+/** 標記某人某月（YYYY-MM）的罰款收訖（備註選填），不推播 */
+export type MarkFineResult = { ok: true } | { ok: false; error: RuleError };
 
 export async function markFineReceivedAction(userId: number, month: string, input: { note: string }): Promise<MarkFineResult> {
   const ctx = await adminContext();
-  const { rules, line } = app();
-  const result = await rules.commands.markFineReceived(ctx, { userId: Number(userId), month: asString(month), note: asString(input?.note) });
+  const result = await app().rules.commands.markFineReceived(ctx, { userId: Number(userId), month: asString(month), note: asString(input?.note) });
   if (!result.ok) return result;
-  // 標記已經成立；推播失敗只回報，不撤回標記
-  const report = await line.deliverNotifications(result.notifications);
   // 導覽列的達 3 次未收訖人數也會變
   revalidatePath("/admin", "layout");
-  return { ok: true, notified: report.failed === 0 };
+  return { ok: true };
 }
 
 export type CancelFineResult = { ok: true } | { ok: false; error: RuleError };

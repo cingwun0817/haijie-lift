@@ -5,6 +5,7 @@ import { App, Button, Card, Empty, Flex, Form, Input, Modal, Table, Tag, Typogra
 import dayjs from "dayjs";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { formatMonthLabel } from "@/lib/taipei-time";
 import {
   UNCHARGED_FINE_TEXT_MAX_LENGTH,
   UNCHARGED_MONTHLY_LIMIT,
@@ -48,11 +49,6 @@ export type CountRow = Omit<UnchargedMonthCount, "fine"> & {
 /** YYYY-MM 加減月份 */
 function shiftMonth(month: string, months: number): string {
   return dayjs(`${month}-01`).add(months, "month").format("YYYY-MM");
-}
-
-function monthLabel(month: string): string {
-  const [year, mm] = month.split("-");
-  return `${year} 年 ${Number(mm)} 月`;
 }
 
 /** 撤銷違規的表單：原因必填；撤銷不能復原 */
@@ -111,15 +107,14 @@ function MarkFineForm({ row, month, onCancel, onSaved }: { row: CountRow; month:
         else message.error(result.error.message);
         return;
       }
-      if (result.notified) message.success(`已標記收訖，已通知 ${row.userName}`);
-      else message.warning(`已標記收訖，但通知 ${row.userName} 失敗`);
+      message.success("已標記收訖");
       onSaved();
     });
 
   return (
     <Form form={form} layout="vertical" initialValues={{ note: "" }} onFinish={submit} disabled={pending} style={{ marginTop: 16 }}>
       <Typography.Paragraph type="secondary">
-        {row.userName} {monthLabel(month)}的違規 {row.count} 次。不記金額，標記後會通知當事人。
+        {row.userName} {formatMonthLabel(month)}的違規 {row.count} 次。不記金額，不會通知當事人。
       </Typography.Paragraph>
       <Form.Item name="note" label="備註（選填）">
         <Input.TextArea rows={3} maxLength={UNCHARGED_FINE_TEXT_MAX_LENGTH} showCount placeholder="例如 現金交給陳經理" autoFocus />
@@ -155,7 +150,7 @@ function CancelFineForm({ row, month, onCancel, onSaved }: { row: CountRow; mont
   return (
     <Form form={form} layout="vertical" initialValues={{ reason: "" }} onFinish={submit} disabled={pending} style={{ marginTop: 16 }}>
       <Typography.Paragraph type="secondary">
-        {row.userName} {monthLabel(month)}的罰款收訖（{row.fine?.markerName} · {row.fine?.markedAt}）。
+        {row.userName} {formatMonthLabel(month)}的罰款收訖（{row.fine?.markerName} · {row.fine?.markedAt}）。
       </Typography.Paragraph>
       <Form.Item
         name="reason"
@@ -456,7 +451,7 @@ export function UnchargedTable({
 
       <div style={{ opacity: pending ? 0.5 : 1, transition: "opacity .15s" }}>
         <Flex vertical gap={20}>
-          <Card title={`${monthLabel(month)}每人違規次數`} variant="borderless" styles={{ body: { padding: 0 } }}>
+          <Card title={`${formatMonthLabel(month)}每人違規次數`} variant="borderless" styles={{ body: { padding: 0 } }}>
             <ResponsiveList
               cards={
                 <CardList
@@ -488,7 +483,7 @@ export function UnchargedTable({
             />
           </Card>
 
-          <Card title={`${monthLabel(month)}的違規（${violations.length} 筆）`} variant="borderless" styles={{ body: { padding: 0 } }}>
+          <Card title={`${formatMonthLabel(month)}的違規（${violations.length} 筆）`} variant="borderless" styles={{ body: { padding: 0 } }}>
             <ResponsiveList
               cards={
                 <CardList

@@ -1,6 +1,6 @@
 // 未充電回報（#116）：誰可以回報、違規記給誰（最近一個有效預約日，往回最多 14 天）、重複回報、
 // 確認後資料變動、推播當事人本月第幾次，以及操作紀錄。撤銷違規（#119）：原因必填、不能復原、不算進次數、撤銷後可以重新成立。
-// 罰款收訖（#120）：未達 3 次不能標記、不能重複標記、取消時原因必填、撤銷違規後標記保留、推播和操作紀錄。
+// 罰款收訖（#120）：未達 3 次不能標記、不能重複標記、取消時原因必填、撤銷違規後標記保留、操作紀錄，以及不產生通知。
 import { beforeEach, describe, expect, it } from "vitest";
 import { createMemoryStore } from "./memory-store";
 import { canReportUncharged, createReservationRules, type ReservationRules } from "./rules";
@@ -1237,13 +1237,15 @@ describe("罰款收訖", () => {
     expect((await rules.queries.userUnchargedMonth(ming.id, "2026-12")).fineReceived).toBe(true);
   });
 
-  it("推播給當事人「<年月> 的未充電罰款已收訖」；當事人已停用時不推播", async () => {
+  it("標記收訖成功時沒有任何通知，取消標記也沒有；當事人已停用時相同", async () => {
     const { ming } = await violations(3);
 
-    const result = await rules.commands.markFineReceived(admin, { userId: ming.id, month: "2026-12" });
-    expect(result.ok && result.notifications).toEqual([{ userId: ming.id, kind: "uncharged.fine_received", month: "2026-12" }]);
+    const marked = await rules.commands.markFineReceived(admin, { userId: ming.id, month: "2026-12" });
+    if (!marked.ok) throw new Error(marked.error.message);
+    expect(marked.notifications).toEqual([]);
+    const cancelled = await rules.commands.cancelFineReceived(admin, marked.value.id, { reason: "按錯了" });
+    expect(cancelled.ok && cancelled.notifications).toEqual([]);
 
-    if (result.ok) await rules.commands.cancelFineReceived(admin, result.value.id, { reason: "按錯了" });
     await rules.commands.disableUser(admin, ming.id);
     const disabled = await rules.commands.markFineReceived(admin, { userId: ming.id, month: "2026-12" });
     expect(disabled.ok && disabled.notifications).toEqual([]);

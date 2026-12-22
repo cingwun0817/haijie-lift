@@ -5,7 +5,7 @@ import { Button, Card, Empty, Flex, Select, Tag, Typography } from "antd";
 import dayjs from "dayjs";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTransition, type ReactNode } from "react";
-import { formatDateLabel, formatShortRangeLabel, formatTaipeiDateTime } from "@/lib/taipei-time";
+import { formatDateLabel, formatMonthLabel, formatShortRangeLabel, formatTaipeiDateTime } from "@/lib/taipei-time";
 import type { UserLiftDay, UserPlatformView } from "@/platform/user-view";
 import { LIFT_PENDING_CHECK_LABEL, liftLabel } from "@/reservation/types";
 import { BrandMark } from "./brand-mark";
@@ -181,10 +181,10 @@ function MyReservations({ view }: { view: UserPlatformView }) {
   );
 }
 
-/** 自己本月的未充電違規（依使用日）和次數，以及本月是否已標記罰款收訖；沒有違規時顯示本月沒有違規 */
+/** 自己本月的未充電違規（依使用日）和次數；本月和上個月有標記罰款收訖的各顯示一行，本月在上。沒有違規時顯示本月沒有違規 */
 function MyUncharged({ view }: { view: UserPlatformView }) {
-  const { month, count, violations, fineReceived } = view.uncharged;
-  const [y, m] = month.split("-");
+  const { month, count, violations, fineReceived, lastMonth } = view.uncharged;
+  const receivedMonths = [{ month, fineReceived }, lastMonth].filter((f) => f.fineReceived).map((f) => f.month);
   return (
     <Card
       variant="borderless"
@@ -196,20 +196,20 @@ function MyUncharged({ view }: { view: UserPlatformView }) {
       }
       extra={
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          {Number(y)} 年 {Number(m)} 月共 {count} 次
+          {formatMonthLabel(month)}共 {count} 次
         </Typography.Text>
       }
     >
-      {fineReceived && (
-        <Flex align="center" gap={8} style={{ marginBottom: 12 }}>
+      {receivedMonths.map((received) => (
+        <Flex key={received} align="center" gap={8} style={{ marginBottom: 12 }}>
           <Tag color="green" variant="filled" icon={<CheckCircleOutlined />}>
             罰款已收訖
           </Tag>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {Number(y)} 年 {Number(m)} 月的未充電罰款已收訖
+            {`${formatMonthLabel(received)}的未充電罰款已收訖`}
           </Typography.Text>
         </Flex>
-      )}
+      ))}
       {violations.length === 0 ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="本月沒有未充電違規" />
       ) : (

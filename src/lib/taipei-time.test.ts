@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatShortRangeLabel, addDaysToDate, addMonthsToDate, formatTaipeiDateTime, formatTaipeiDateTimeSeconds, formatTaipeiTime, taipeiDate, taipeiIsoString } from "./taipei-time";
+import { formatShortRangeLabel, addDaysToDate, addMonthsToDate, formatMonthLabel, previousMonth, formatTaipeiDateTime, formatTaipeiDateTimeSeconds, formatTaipeiTime, taipeiDate, taipeiIsoString } from "./taipei-time";
 
 describe("台灣時間", () => {
   it("日期以 Asia/Taipei 計算，在 UTC 16:00 換日", () => {
@@ -29,6 +29,13 @@ describe("台灣時間", () => {
     expect(addMonthsToDate("2026-05-31", -3)).toBe("2026-02-28");
     expect(addMonthsToDate("2028-05-31", -3)).toBe("2028-02-29");
     expect(addMonthsToDate("2026-11-30", 3)).toBe("2027-02-28");
+  });
+
+  it("上個月：1 月的上個月是去年 12 月；月份寫成年月，不補零", () => {
+    expect(previousMonth("2026-12")).toBe("2026-11");
+    expect(previousMonth("2027-01")).toBe("2026-12");
+    expect(formatMonthLabel("2026-11")).toBe("2026 年 11 月");
+    expect(formatMonthLabel("2027-01")).toBe("2027 年 1 月");
   });
 });
 
