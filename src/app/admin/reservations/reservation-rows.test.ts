@@ -517,6 +517,11 @@ describe("最近一次的 LINE 通知（#170）", () => {
       text: "改派的 LINE 通知發送失敗 12/21 14:30",
       failed: true,
     });
+    expect(lineNotificationLabel({ ...notification, event: "reserved" }, TODAY)).toEqual({ text: "預約成功的 LINE 通知已發送 12/21 14:30", failed: false });
+    expect(lineNotificationLabel({ ...notification, event: "reserved", result: "failed" }, TODAY)).toEqual({
+      text: "預約成功的 LINE 通知發送失敗 12/21 14:30",
+      failed: true,
+    });
     expect(lineNotificationLabel({ ...notification, result: "skipped_self" }, TODAY)).toEqual({
       text: "取消的 LINE 通知未發送（本人操作）12/21 14:30",
       failed: false,

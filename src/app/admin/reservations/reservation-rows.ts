@@ -93,7 +93,7 @@ export function reassignmentLabel({ moved, movedOut }: ReassignmentHistory, toda
 /** 最近一次的 LINE 通知在畫面上的文字；failed 是發送失敗，用紅字顯示 */
 export type LineNotificationLabel = { text: string; failed: boolean };
 
-const NOTIFICATION_EVENT_LABEL: Record<ReservationNotification["event"], string> = { cancelled: "取消", reassigned: "改派" };
+const NOTIFICATION_EVENT_LABEL: Record<ReservationNotification["event"], string> = { cancelled: "取消", reassigned: "改派", reserved: "預約成功" };
 
 /** 時間接在結果後面：全形的「）」後面不加空格 */
 const NOTIFICATION_RESULT_LABEL: Record<ReservationNotification["result"], string> = {
@@ -116,7 +116,7 @@ export function notificationNotice(reservation: Pick<ManagedReservation, "userNa
   return `會發送 LINE 通知給${reservation.userName}`;
 }
 
-/** 取消或改派之後這次 LINE 通知的結果：results 是送出的通知；沒有送出任何通知時是 null（不顯示） */
+/** 補登、取消或改派之後這次 LINE 通知的結果：results 是送出的通知；沒有送出任何通知時是 null（不顯示） */
 export function notificationOutcome(results: readonly { result: "sent" | "failed" }[]): "sent" | "failed" | null {
   return results[0]?.result ?? null;
 }

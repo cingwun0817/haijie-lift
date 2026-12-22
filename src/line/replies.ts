@@ -496,6 +496,25 @@ export const replies = {
       }),
     );
   },
+  /** 推播：管理者在平台替他補登了一筆預約；range 是整段日期（包括已經過去的日子），note 是空字串時不列備註 */
+  reservedByManager: (range: DateRange, lift: NotifiedLift, note: string, myReservations: PostbackAction): FlexMessage => {
+    const rows = [
+      field("日期", formatPeriodLabel(range)),
+      field("廠區", lift.siteName),
+      field("自走車", `${liftCodeLabel(lift.code)}（${lift.name}）`),
+    ];
+    if (note) rows.push(field("備註", note));
+    return flex(
+      `管理者已幫你預約 ${formatPeriodLabel(range)}：${liftLabel(lift.siteName, lift.code)}`,
+      card({
+        title: "預約成功",
+        subtitle: "管理者已幫你預約",
+        color: COLOR.ok,
+        body: rows,
+        buttons: [button(myReservations, { style: "secondary" })],
+      }),
+    );
+  },
   /** 推播：管理者取消了他的預約（整段或其中幾天）；range 是被取消的日子 */
   cancelledByManager: (range: DateRange, lift: NotifiedLift): FlexMessage =>
     flex(

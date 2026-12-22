@@ -15,6 +15,7 @@ import { originWithoutEntry, reassignmentHistory } from "./reassignments";
 import { describeAuditEntry, describeReassignment, type AuditEntryView, type AuditLookups } from "./audit-view";
 import { datesOf, dayCount } from "./reservation-days";
 import { can, canAssignRole, canManageUser, isRole, type Operator, type Permission } from "./permissions";
+import { reserveNotificationDecision } from "./reserve-notification";
 import { normalizePhone, PHONE_FORMAT_MESSAGE } from "./phone";
 import { UniqueViolationError, type NewAuditEntry, type ReservationLift, type Store } from "./store";
 import {
@@ -518,6 +519,31 @@ export function reassignNotifications(
       from: notifiedLift(from.lift, from.site),
       to: notifiedLift(to.lift, to.site),
       record: reassignRecord(reservation, reassigned),
+    },
+  ];
+}
+
+/**
+ * 管理者補登成功時要推播的通知：推播給預約人，range 是整段日期，廠區和車號用這筆預約記下的（site 是預約記下的廠區）。
+ * 整段日期都已經過去、或管理者替自己補登時沒有通知；now 是執行補登的時間。
+ */
+function managerReserveNotifications(
+  reservation: Reservation,
+  lift: Pick<Lift, "id" | "name">,
+  site: Site | null,
+  operatorUserId: number | null,
+  now: Date,
+): Notification[] {
+  const { id, userId, startDate, endDate, liftCode, note } = reservation;
+  if (!reserveNotificationDecision({ endDate, userId, operatorUserId, today: taipeiDate(now) }).send) return [];
+  return [
+    {
+      userId,
+      kind: "reservation.reserved_by_manager",
+      range: { from: startDate, to: endDate },
+      lift: notifiedLift({ id: lift.id, code: liftCode, name: lift.name }, site),
+      note,
+      record: { event: "reserved", reservationIds: [id] },
     },
   ];
 }
@@ -1508,7 +1534,8 @@ export function createReservationRules(store: Store) {
     /**
      * 管理者補登：替任何已啟用的使用者預約一段日期，開始日不限制（包括過去），不受 30 天上限限制；
      * 每段一樣最多 RESERVATION_MAX_DAYS 天，仍然遵守「一台車一天只屬於一個人」與整段成立或失敗（這個人那幾天已經有別台車的預約也可以），
-     * 維修中、已除役的自走車也不能預約。不推播。
+     * 維修中、已除役的自走車也不能預約。
+     * 日期包含今天或之後的日子、而且不是替自己補登時，推播給預約人（見 managerReserveNotifications）。
      */
     async adminReserve(ctx: CommandContext, input: AdminReserveInput): Promise<CommandResult<Reservation>> {
       const op = await authorize(ctx, "platform.manage");
@@ -1529,7 +1556,9 @@ export function createReservationRules(store: Store) {
       if (lift.code === null) return fail(liftPendingCheck(lift, site));
       const conflict = await describeConflict(range, lift, user.id, user.name);
       if (conflict) return fail(conflict);
-      return insertReservation(ctx, op, { user, lift, site, range, note: note.note }, null, user.name);
+      return insertReservation(ctx, op, { user, lift, site, range, note: note.note }, null, user.name, (reservation, reservedSite) =>
+        managerReserveNotifications(reservation, lift, reservedSite, op.userId, ctx.now),
+      );
     },
   };
 
@@ -1541,6 +1570,7 @@ export function createReservationRules(store: Store) {
   /**
    * 在交易中建立預約（連同範圍裡的每一天）並寫入一筆操作紀錄：依上鎖順序鎖住廠區、自走車和使用者，再確認一次狀態。
    * disabledMessage 是使用者已不是已啟用時的說明（null 時用給管理者的說明）；who 是衝突訊息裡稱呼使用者的方式。
+   * notify 產生預約成立後要推播的通知（site 是預約記下的廠區）；聊天室預約用回覆訊息，沒有通知。
    */
   async function insertReservation(
     ctx: CommandContext,
@@ -1548,11 +1578,12 @@ export function createReservationRules(store: Store) {
     input: { user: User; lift: Lift; site: Site | null; range: DateRange; note: string },
     disabledMessage: string | null,
     who: string,
+    notify: (reservation: Reservation, site: Site | null) => Notification[] = () => [],
   ): Promise<CommandResult<Reservation>> {
     const { user, lift, site, range } = input;
     const userId = user.id;
     try {
-      const outcome = await store.transaction(async (tx): Promise<Reservation | RuleError> => {
+      const outcome = await store.transaction(async (tx): Promise<{ reservation: Reservation; site: Site | null } | RuleError> => {
         // 依上鎖順序：廠區 → 自走車 → 使用者。上鎖計畫是交易外讀到的車子所在廠區（新增預約時外鍵檢查要鎖廠區）
         const plannedSite = await tx.sites.lock(lift.siteId);
         // 鎖住自走車再確認一次狀態：管理者可能剛好同時把這台車設成維修中或除役
@@ -1590,10 +1621,10 @@ export function createReservationRules(store: Store) {
           target: { type: "reservation", id: reservation.id },
           summary: { ...reservationSummary(reservation, currentSite, me), note: reservation.note },
         });
-        return reservation;
+        return { reservation, site: currentSite };
       });
       if ("code" in outcome) return fail(outcome);
-      return { ok: true, value: outcome, notifications: [] };
+      return { ok: true, value: outcome.reservation, notifications: notify(outcome.reservation, outcome.site) };
     } catch (err) {
       if (!(err instanceof UniqueViolationError)) throw err;
       const raced = await describeConflict(range, lift, userId, who);

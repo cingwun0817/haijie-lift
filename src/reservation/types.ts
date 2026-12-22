@@ -292,8 +292,8 @@ export type ReservationFilter = {
   limit?: number;
 };
 
-/** 預約的 LINE 通知是因為什麼發的：預約被取消，或被改派（GLOSSARY.md「LINE 通知」） */
-export type ReservationNotificationEvent = "cancelled" | "reassigned";
+/** 預約的 LINE 通知是因為什麼發的：預約被取消、被改派，或管理者替他補登（GLOSSARY.md「LINE 通知」） */
+export type ReservationNotificationEvent = "cancelled" | "reassigned" | "reserved";
 
 /**
  * LINE 通知的結果：
@@ -312,7 +312,7 @@ export type ReservationNotification = {
   occurredAt: Date;
 };
 
-/** 一則通知要記在哪幾筆預約、是取消還是改派；單純被拆出來、日子和車都沒變的那段不算受影響 */
+/** 一則通知要記在哪幾筆預約、是取消、改派還是補登；單純被拆出來、日子和車都沒變的那段不算受影響 */
 export type NotificationRecordTarget = { event: ReservationNotificationEvent; reservationIds: number[] };
 
 /** 一次改派：什麼時候、誰、改派哪幾天、從哪台車到哪台車（改派當時的廠區＋車號，稱呼和操作紀錄一致） */
@@ -673,6 +673,8 @@ export type AuditFilter = {
  * - reservation.cancelled_by_lift：預約的自走車被設成維修中、已除役或換廠區，預約因此被取消；
  *   同一位使用者在這台車上被取消的所有日期合成一則（依日期排序）。lift 是取消前的廠區和車號。
  * - reservation.cancelled_by_manager：管理者在平台上取消了他的預約（整段或其中幾天）；range 是被取消的日子。
+ * - reservation.reserved_by_manager：管理者在平台上替他補登了一筆預約；range 是整段日期，lift 是這筆預約記下的廠區和車號，
+ *   note 是備註（沒有時是空字串）。整段日期都已經過去、或管理者替自己補登時不產生（見 reserveNotificationDecision）。
  * - uncharged.recorded：有人回報他用過的自走車未充電，記了一筆未充電違規；當事人已停用時不產生。
  * - uncharged.revoked：他的一筆未充電違規被管理者撤銷；當事人已停用時不產生。
  * - reservation.reassigned：管理者在平台上把他的預約（整段或其中幾天）改派到另一台自走車，可以是別的廠區；
@@ -691,6 +693,7 @@ export type Notification =
   /** 未充電違規被撤銷：usageDate、lift 同 uncharged.recorded，reason 是撤銷的原因，monthCount 是撤銷後使用日所在月份（不一定是本月）的違規次數 */
   | { userId: number; kind: "uncharged.revoked"; usageDate: string; lift: NotifiedLift; reason: string; monthCount: number }
   | { userId: number; kind: "reservation.cancelled_by_manager"; range: DateRange; lift: NotifiedLift; record: NotificationRecordTarget }
+  | { userId: number; kind: "reservation.reserved_by_manager"; range: DateRange; lift: NotifiedLift; note: string; record: NotificationRecordTarget }
   | { userId: number; kind: "reservation.reassigned"; range: DateRange; from: NotifiedLift; to: NotifiedLift; record: NotificationRecordTarget }
   | {
       userId: number;

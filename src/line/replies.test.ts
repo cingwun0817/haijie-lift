@@ -422,6 +422,39 @@ describe("推播（Flex 通知卡）", () => {
   });
 });
 
+describe("補登的通知（Flex，#202）", () => {
+  const my = action("我的預約", "action=my-reservations");
+  const a01 = { code: "A-01", name: "一號車", siteName: "北廠" };
+
+  it("寫明管理者已幫他預約，列出日期範圍和天數、廠區、自走車、備註，只附「我的預約」按鈕", () => {
+    const message = replies.reservedByManager(RANGE, a01, "早上 7 點到場", my);
+
+    expect(message.altText).toBe("管理者已幫你預約 12/14（一）–12/16（三），共 3 天：北廠 A-01");
+    expect(texts(message.contents).map((t) => t.text)).toEqual([
+      "預約成功",
+      "管理者已幫你預約",
+      "日期",
+      "12/14（一）–12/16（三），共 3 天",
+      "廠區",
+      "北廠",
+      "自走車",
+      "A-01（一號車）",
+      "備註",
+      "早上 7 點到場",
+    ]);
+    expect(buttons(message.contents).map((b) => b.action)).toEqual([my]);
+  });
+
+  it("只有一天時只寫那一天；沒有備註時不列備註", () => {
+    const message = replies.reservedByManager({ from: DATE, to: DATE }, a01, "", my);
+
+    expect(message.altText).toBe("管理者已幫你預約 12/14（一）：北廠 A-01");
+    const shown = texts(message.contents).map((t) => t.text);
+    expect(shown).toContain("12/14（一）");
+    expect(shown).not.toContain("備註");
+  });
+});
+
 describe("替代文字（altText）", () => {
   it("每則 Flex 訊息都有可讀的替代文字，且在 1500 字內", () => {
     const l = lift(1, "A-01", "一號車");
@@ -439,6 +472,7 @@ describe("替代文字（altText）", () => {
       ),
       replies.confirmCancel({ reservation: reservation(1, 1, 7, "王小明"), lift: l, site: site(), cancellable: true, endableEarly: false }, my, my),
       replies.cancelledByLift({ code: "A-01", name: "一號車", siteName: "北廠" }, "maintenance", [DATE]),
+      replies.reservedByManager({ from: DATE, to: DATE }, { code: "A-01", name: "一號車", siteName: "北廠" }, "", my),
       replies.cancelledByManager({ from: DATE, to: DATE }, { code: "A-01", name: "一號車", siteName: "北廠" }),
       replies.reassigned({ from: DATE, to: DATE }, { code: "A-01", name: "一號車", siteName: "北廠" }, { code: "A-02", name: "二號車", siteName: "北廠" }),
       replies.activated(null),

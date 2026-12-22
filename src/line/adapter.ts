@@ -158,7 +158,7 @@ const CANCEL_KEEP: PostbackAction = {
   displayText: "算了",
 };
 
-/** 預約收據上的「我的預約」按鈕：和圖文選單的「我的預約」相同 */
+/** 預約收據和補登通知上的「我的預約」按鈕：和圖文選單的「我的預約」相同 */
 const MY_RESERVATIONS: PostbackAction = {
   type: "postback",
   label: "我的預約",
@@ -341,6 +341,8 @@ function notificationMessages(notification: Notification, platformUrl: string | 
       return [replies.cancelledByLift(notification.lift, notification.cause, notification.dates)];
     case "reservation.cancelled_by_manager":
       return [replies.cancelledByManager(notification.range, notification.lift)];
+    case "reservation.reserved_by_manager":
+      return [replies.reservedByManager(notification.range, notification.lift, notification.note, MY_RESERVATIONS)];
     case "reservation.reassigned":
       return [replies.reassigned(notification.range, notification.from, notification.to)];
     case "uncharged.recorded":
