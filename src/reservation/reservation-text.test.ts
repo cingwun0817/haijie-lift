@@ -56,6 +56,19 @@ describe("解析預約文字", () => {
     }
   });
 
+  it.each([
+    "2026/12/22–24",
+    "2026/12/22（二）",
+    "2026/12/22(二)–2026/12/24(週四)",
+    "2026/12/22。",
+    "２０２６／１２／２２",
+    "12月24日",
+    "12 月 22 日–24 日",
+    "2026/12/222",
+  ])("改過寫法的日期「%s」看不懂，但仍然算結尾是日期，不會被當成備註或故障描述", (dates) => {
+    expect(readReservationText(`預約自走車 北部廠區 A-02 ${dates}`)).toEqual(expect.objectContaining({ endsWithDate: true, range: null }));
+  });
+
   it("開頭不是「預約自走車」時是 null；結尾不是日期時 endsWithDate 是 false", () => {
     expect(readReservationText("我要預約自走車 北部廠區 A-02 2026/12/22")).toBeNull();
     expect(readReservationText("預約自走車 北部廠區 A-02")).toEqual({ endsWithDate: false });

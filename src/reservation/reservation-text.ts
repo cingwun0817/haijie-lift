@@ -9,8 +9,19 @@ const PREFIX = "預約自走車";
 /** 結尾的日期：一天，或用連接號連起來的開始日和結束日 */
 const DATES = /(\d{4}\/\d{1,2}\/\d{1,2})(?:\s*[-–—~～]\s*(\d{4}\/\d{1,2}\/\d{1,2}))?$/;
 
-/** 結尾像日期、但不一定是看得懂的格式，例如少了年份的「12/24」 */
-const LOOKS_LIKE_DATE = /(?:\d{1,2}\/\d{1,2}|\d{4}-\d{1,2}-\d{1,2})$/;
+/**
+ * 結尾像日期、但不是看得懂的格式：少了年份「12/24」、結束日只寫日「12/22–24」、「2026-12-24」、「12月24日」。
+ * 寧可多認一些：漏掉的會被當成前一筆預約的備註，直接把前一台車訂下來
+ */
+const LOOKS_LIKE_DATE = /(?:\d\/\d+(?:\s*[-–—~]\s*\d+)?|\d{4}-\d{1,2}-\d{1,2}|\d\s*月\s*\d{1,2}\s*[日號]?(?:\s*[-–—~]\s*\d{1,2}\s*[日號]?)?)$/;
+
+/** 日期後面的星期和標點，例如「（四）」「。」 */
+const AFTER_DATE = /(?:\s|[。.,、!;]|\((?:週|星期)?[一二三四五六日]\))+$/;
+
+/** 先把全形的數字、斜線和括號轉成半形，再去掉星期和標點 */
+function looksLikeDate(text: string): boolean {
+  return LOOKS_LIKE_DATE.test(text.normalize("NFKC").replace(AFTER_DATE, ""));
+}
 
 /** 解析的結果；label 是還沒比對的「廠區＋車號」，range 是 null 時表示結尾像日期但看不懂 */
 export type ReservationText = { endsWithDate: false } | { endsWithDate: true; label: string; range: DateRange | null };
@@ -32,7 +43,7 @@ export function readReservationText(raw: string): ReservationText | null {
   if (!text.startsWith(PREFIX)) return null;
   const rest = text.slice(PREFIX.length);
   const match = DATES.exec(rest);
-  if (!match) return LOOKS_LIKE_DATE.test(rest) ? { endsWithDate: true, label: rest.trim(), range: null } : { endsWithDate: false };
+  if (!match) return looksLikeDate(rest) ? { endsWithDate: true, label: rest.trim(), range: null } : { endsWithDate: false };
   const range = { from: toDateString(match[1]), to: toDateString(match[2] ?? match[1]) };
   return {
     endsWithDate: true,
