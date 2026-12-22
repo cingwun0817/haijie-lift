@@ -1,8 +1,9 @@
-// 管理對話框和完成畫面實際畫出來的內容（#171）：操作前的 LINE 通知說明、最近一次的通知、處理後固定顯示的結果。
+// 管理對話框和完成畫面實際畫出來的內容（#171）：操作前的 LINE 通知說明、最近一次的通知、處理後固定顯示的結果；補登後的完成畫面（#203）。
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { manageModalProps, ManageReservation, Segments, type ManagedReservation } from "./reservation-dialogs";
+import { EMPTY_RESERVATION_FILTER, type ReservationRow } from "./reservation-rows";
 
 // Server Action 會連到資料庫；這裡只看畫面，不執行操作
 vi.mock("./actions", () => ({}));
@@ -76,7 +77,60 @@ describe("完成畫面", () => {
     expect(html).toContain("LINE 通知發送失敗，請另外聯絡王小明");
   });
 
-  it("補登不發通知，不顯示 LINE 通知的結果", () => {
-    expect(renderToStaticMarkup(createElement(Segments, { today: "2026-12-20", heading: "補好的這段：", segments: [], onDone: noop }))).not.toContain("LINE 通知");
+  const segment: ReservationRow = {
+    ...reservation,
+    activeDays: 3,
+    siteId: 1,
+    liftCode: "3",
+    liftSerialNumber: "SN-3",
+    liftName: "三號車",
+    status: "active",
+    statusLabel: "有效",
+    statusColor: "blue",
+    createdAt: "2026-12-20T02:00:00.000Z",
+    createdAtLabel: "12/20 10:00",
+    origin: "created",
+    createdByName: "陳經理",
+    cancelledByName: null,
+  };
+  const sent = { type: "success", text: "已發送 LINE 通知給王小明" } as const;
+  const reserved = (patch: Partial<Parameters<typeof Segments>[0]>) =>
+    renderToStaticMarkup(createElement(Segments, { today: "2026-12-20", heading: "補好的這段：", segments: [segment], onDone: noop, ...patch }));
+
+  it("補登有發送時，顯示通知結果和補好的那段（#203）", () => {
+    const html = reserved({ notification: sent });
+
+    expect(html).toContain("已發送 LINE 通知給王小明");
+    expect(html).toContain("補好的這段：");
+    expect(html).toContain("12/24（四）–12/26（六）");
+  });
+
+  it("補登有發送、補好的那段不在列表範圍內時，通知結果和「顯示這段」都出現（#203）", () => {
+    const html = reserved({ notification: sent, list: { filter: { ...EMPTY_RESERVATION_FILTER, from: "2027-01-01" }, onReveal: noop } });
+
+    expect(html).toContain("已發送 LINE 通知給王小明");
+    expect(html).toContain("顯示這段");
+  });
+
+  it("補登讀不到補好的那段時，仍顯示通知結果，不寫沒有有效的日子（#203）", () => {
+    const html = reserved({ notification: sent, segments: null, list: { filter: EMPTY_RESERVATION_FILTER, onReveal: noop } });
+
+    expect(html).toContain("已發送 LINE 通知給王小明");
+    expect(html).toContain("預約已補登，但讀不到補好的這段。");
+    expect(html).not.toContain("沒有有效的日子");
+  });
+
+  it("補登後真的沒有有效的日子時，才寫沒有有效的日子（#203）", () => {
+    const html = reserved({ notification: sent, segments: [] });
+
+    expect(html).toContain("已發送 LINE 通知給王小明");
+    expect(html).toContain("這段預約已經沒有有效的日子。");
+  });
+
+  it("補登沒有發送時，不顯示 LINE 通知的結果", () => {
+    const html = reserved({});
+
+    expect(html).toContain("補好的這段：");
+    expect(html).not.toContain("LINE 通知");
   });
 });

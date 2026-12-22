@@ -24,11 +24,14 @@ import {
   notificationResultView,
   type NotificationResultView,
   pastDays,
+  reserveDoneView,
   reserveErrorView,
+  reserveNotice,
   reserveOtherEnd,
   revealFilter,
   type LineNotificationLabel,
   type ReassignmentLabel,
+  type ReserveDoneView,
   type ReservationFilterValues,
   type ReservationRow,
 } from "./reservation-rows";
@@ -138,7 +141,8 @@ const toDate = (d: Dayjs) => d.format("YYYY-MM-DD");
  * 再選廠區、那段日期整段可以預約的車，然後選使用者、填備註。
  * 有一天卡住時整段不成立，日期欄位列出原因和卡住的日期。
  * 從車況表點空格子開啟時，自走車已經決定（fixed），開始日預設是那一格。
- * 從預約列表開啟（list）、補好的那段不在列表範圍內時，列出那段並提示，可一鍵顯示；看得到時直接關掉。
+ * 日期和使用者都選好後，寫明會不會發送 LINE 通知給使用者。有發送時停在完成畫面，固定顯示結果和補好的那段；
+ * 沒有發送時直接關掉，只有從預約列表開啟（list）、補好的那段不在列表範圍內時，才列出那段並提示，可一鍵顯示。
  */
 export function ReserveForm({
   initial,
@@ -146,7 +150,9 @@ export function ReserveForm({
   fixed,
   users,
   sites,
+  viewerUserId,
   list,
+  onLockChange,
   onCancel,
   onDone,
 }: {
@@ -159,39 +165,49 @@ export function ReserveForm({
   users: UserOption[];
   /** 使用中的廠區 */
   sites: SiteOption[];
+  /** 登入者的使用者 id，判斷是不是替自己補登；系統管理員是 null */
+  viewerUserId: number | null;
   /** 從預約列表開啟時：補好的那段不在列表範圍內就提示（車況表不給） */
   list?: ListContext;
+  /** 開始處理時鎖住對話框（見 manageModalProps），失敗或沒有發送通知時解開；有發送時一直鎖到按「完成」 */
+  onLockChange: (locked: boolean) => void;
   onCancel: () => void;
   onDone: () => void;
 }) {
   const { message } = App.useApp();
   const [form] = Form.useForm<ReserveValues>();
   const [pending, startTransition] = useTransition();
-  // 補好的那段不在列表範圍內時才有值：改成列出那段和提示
-  const [reserved, setReserved] = useState<ReservationRow[] | null>(null);
+  // 有值時改成完成畫面（見 reserveDoneView）
+  const [reserved, setReserved] = useState<ReserveDoneView | null>(null);
   // 日期選擇器正在選哪一端：決定哪些日子灰掉（#140）
   const [picking, setPicking] = useState<"start" | "end">("start");
   // 日期選擇器目前的開始日，還沒送出到表單；還沒動過時是 null（#192）
   const [pickedStart, setPickedStart] = useState<string | null>(null);
   const dates = Form.useWatch("dates", form);
   const siteId = Form.useWatch("siteId", form);
+  const userId = Form.useWatch("userId", form);
   const from = dates?.[0] ? toDate(dates[0]) : null;
   const to = dates?.[1] ? toDate(dates[1]) : undefined;
+  const notice = reserveNotice({ endDate: to, user: users.find((u) => u.id === userId), viewerUserId, today });
   const { lifts, loading } = useAvailableLifts(fixed ? null : from, to);
   const liftOptions = lifts
     .filter((l) => l.siteId === siteId)
     .map((l) => ({ value: l.id, label: `${liftLabel(l.siteName, l.code)}（${l.serialNumber}）　${l.name}` }));
 
-  const submit = (values: ReserveValues) =>
+  const submit = (values: ReserveValues) => {
+    // 打開表單之後被停用、名單裡找不到時照樣送出，由規則模組回傳原因
+    const user = users.find((u) => u.id === values.userId) ?? { id: values.userId ?? 0, name: "" };
+    onLockChange(true);
     startTransition(async () => {
       const result = await adminReserveAction({
-        userId: values.userId ?? 0,
+        userId: user.id,
         liftId: fixed ? (initial.liftId ?? 0) : (values.liftId ?? 0),
         date: toDate(values.dates[0]),
         endDate: toDate(values.dates[1]),
         note: values.note ?? "",
       });
       if (!result.ok) {
+        onLockChange(false);
         const view = reserveErrorView(result.error);
         const errors = view.blockedDates ? [view.message, `卡住的日期：${view.blockedDates}`] : [view.message];
         if (view.field === null || (fixed && view.field === "liftId")) message.error(view.message);
@@ -199,11 +215,17 @@ export function ReserveForm({
         return;
       }
       message.success("已補登預約");
-      if (list && revealFilter(list.filter, result.segments)) setReserved(result.segments);
+      // 是否發送以回傳的結果為準，不看送出前的預告（notice）
+      const done = reserveDoneView(result, { user, viewerUserId, filter: list?.filter ?? null });
+      if (!done?.notification) onLockChange(false);
+      if (done) setReserved(done);
       else onDone();
     });
+  };
 
-  if (reserved) return <Segments heading="補好的這段：" segments={reserved} today={today} list={list} onDone={onDone} />;
+  if (reserved) {
+    return <Segments heading="補好的這段：" segments={reserved.segments} notification={reserved.notification} today={today} list={list} onDone={onDone} />;
+  }
 
   return (
     <Form<ReserveValues>
@@ -278,6 +300,11 @@ export function ReserveForm({
       <Form.Item name="note" label="備註">
         <Input.TextArea rows={2} maxLength={RESERVATION_NOTE_MAX_LENGTH} showCount placeholder="選填，例如到場時間" />
       </Form.Item>
+      {notice && (
+        <Typography.Text type="secondary" style={{ display: "block", marginBottom: 16 }}>
+          {notice}
+        </Typography.Text>
+      )}
       <Flex justify="flex-end" gap={8}>
         <Button onClick={onCancel}>取消</Button>
         <Button type="primary" htmlType="submit" loading={pending}>
@@ -294,7 +321,7 @@ export type ListContext = { filter: ReservationFilterValues; onReveal: (filter: 
 /**
  * 處理之後這段預約拆成的各段。有段不在目前列表的篩選結果裡時提示，
  * 「顯示這段」把列表的篩選條件改成看得到全部的段（onReveal）。
- * 取消、改派之後固定顯示這次 LINE 通知的結果，沒有剩下有效的日子時也一樣。
+ * 有發送 LINE 通知時固定顯示這次的結果，沒有剩下有效的日子時也一樣。
  */
 export function Segments({
   heading,
@@ -306,22 +333,27 @@ export function Segments({
 }: {
   /** 列出各段前的說明；沒給時是「處理後這段預約是以下 N 段：」 */
   heading?: string;
-  segments: ReservationRow[];
+  /** 補登成立但讀不到補好的那段時是 null */
+  segments: ReservationRow[] | null;
   /** 台灣時間的今天：不是今年的日期加上年份 */
   today: string;
-  /** 這次 LINE 通知的結果；沒有通知（補登）時不給 */
+  /** 這次 LINE 通知的結果；沒有發送（補登）時不給 */
   notification?: NotificationResultView;
   list?: ListContext;
   onDone: () => void;
 }) {
-  const reveal = list ? revealFilter(list.filter, segments) : null;
+  const reveal = list && segments ? revealFilter(list.filter, segments) : null;
   return (
     <Flex vertical gap={16} style={{ marginTop: 20 }}>
       {notification && <Alert type={notification.type} showIcon title={notification.text} />}
       <Typography.Text>
-        {segments.length === 0 ? "這段預約已經沒有有效的日子。" : (heading ?? `處理後這段預約是以下 ${segments.length} 段：`)}
+        {segments === null
+          ? "預約已補登，但讀不到補好的這段。"
+          : segments.length === 0
+            ? "這段預約已經沒有有效的日子。"
+            : (heading ?? `處理後這段預約是以下 ${segments.length} 段：`)}
       </Typography.Text>
-      {segments.length > 0 && (
+      {segments !== null && segments.length > 0 && (
         <Flex vertical style={{ border: "1px solid #e5e7eb", borderRadius: 8 }}>
           {segments.map((s, i) => (
             <Flex
@@ -365,7 +397,7 @@ export function Segments({
 }
 
 /**
- * 管理預約、設定自走車狀態和換廠區的對話框，外層 Modal 的關閉方式：處理中和完成畫面（locked）時，右上角的叉叉、Esc 和點旁邊都不能關，
+ * 補登、管理預約、設定自走車狀態和換廠區的對話框，外層 Modal 的關閉方式：處理中和完成畫面（locked）時，右上角的叉叉、Esc 和點旁邊都不能關，
  * 只能按「完成」（或「顯示這段」），才不會漏看 LINE 通知的結果
  */
 export function manageModalProps(locked: boolean): Pick<ModalProps, "closable" | "keyboard" | "mask"> {

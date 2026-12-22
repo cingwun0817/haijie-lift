@@ -348,7 +348,7 @@ export function BoardView({
   const router = useRouter();
   const [dialog, setDialog] = useState<CellDialog | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
-  // 取消、改派處理中和完成畫面時鎖住，見 manageModalProps
+  // 補登、取消、改派處理中和有通知結果的完成畫面時鎖住，見 manageModalProps
   const [dialogLocked, setDialogLocked] = useState(false);
   const [openCount, setOpenCount] = useState(0);
   const open = (next: CellDialog) => {
@@ -531,6 +531,8 @@ export function BoardView({
             today={today}
             users={users}
             sites={sites}
+            viewerUserId={viewerUserId}
+            onLockChange={setDialogLocked}
             onCancel={() => setDialogOpen(false)}
             onDone={done}
           />

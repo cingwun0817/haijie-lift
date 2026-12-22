@@ -175,7 +175,7 @@ export function ReservationsTable({
   const filtered = isReservationFiltered(filter);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
-  // 取消、改派處理中和完成畫面時鎖住，見 manageModalProps
+  // 補登、取消、改派處理中和有通知結果的完成畫面時鎖住，見 manageModalProps
   const [dialogLocked, setDialogLocked] = useState(false);
   const [openCount, setOpenCount] = useState(0);
   const open = (next: Dialog) => {
@@ -430,6 +430,8 @@ export function ReservationsTable({
             users={reserveUsers}
             sites={reserveSites}
             list={{ filter, onReveal: reveal }}
+            viewerUserId={viewerUserId}
+            onLockChange={setDialogLocked}
             onCancel={() => setDialogOpen(false)}
             onDone={done}
           />
