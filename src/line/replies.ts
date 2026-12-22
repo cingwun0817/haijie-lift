@@ -243,7 +243,7 @@ export const replies = {
   welcomeBackDisabled: (user: User) => text(`歡迎回來，${user.name}。\n你的帳號已停用，如有需要請聯絡管理者。`),
   notActivated: () => text("尚未啟用，請等管理者啟用後再使用。"),
   disabled: () => text("你的帳號已停用，如有需要請聯絡管理者。"),
-  useMenu: () => text("請使用下方選單操作：「預約自走車」、「我的預約」或「報修」；「開啟平台」可以查看車況。"),
+  useMenu: () => text("請使用下方選單操作：「預約自走車」、「我的預約」或「報修」；「開啟平台」可以查看可預約的自走車。"),
   comingSoon: () => text("這個功能即將開放，敬請期待。"),
 
   /** 點「預約自走車」：快速回覆的日期選擇器；預約流程各步驟的 giveUp 是「算了」，放棄這次預約 */
@@ -752,7 +752,7 @@ export const replies = {
     );
   },
 
-  /** 啟用推播；有平台網址時附「開啟平台」按鈕，讓他用 LINE 登入平台看車況和自己的預約 */
+  /** 啟用推播；有平台網址時附「開啟平台」按鈕，讓他用 LINE 登入平台看可預約的自走車和自己的預約 */
   activated: (platformUrl: string | null): FlexMessage => {
     const body: FlexComponent[] = [
       { type: "text", text: "你現在可以預約了！", size: "md", weight: "bold", color: COLOR.text, wrap: true },
@@ -760,7 +760,7 @@ export const replies = {
     ];
     const buttons = [];
     if (platformUrl) {
-      body.push({ type: "text", text: "在平台上可以查看車況和你的預約（用 LINE 登入）。", size: "xs", color: COLOR.muted, wrap: true });
+      body.push({ type: "text", text: "在平台上可以查看可預約的自走車和你的預約（用 LINE 登入）。", size: "xs", color: COLOR.muted, wrap: true });
       const open: UriAction = { type: "uri", label: "開啟平台", uri: platformUrl };
       buttons.push(button(open, { style: "primary", color: COLOR.primary }));
     }

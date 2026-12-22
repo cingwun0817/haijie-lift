@@ -18,7 +18,7 @@ export type Operator = {
 
 /** 權限表裡平台上的功能 */
 export type Permission =
-  /** 平台：某天車況、我的預約（今天以後） */
+  /** 平台：可預約的自走車、我的預約（今天以後） */
   | "platform.view"
   /** 平台：車況表與補登／取消／改派、自走車、人員、報修、預約列表與操作紀錄 */
   | "platform.manage"
