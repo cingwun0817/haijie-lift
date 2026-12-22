@@ -6,6 +6,20 @@
   --board-lift-width: 150px;
 }
 
+/* 標題列：日期範圍完整顯示，放不下時日期選擇器和按鈕換到下一列 */
+.board.board .header :global(.ant-card-head-wrapper) {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.board.board .header .title {
+  flex: 1 1 auto;
+  overflow: visible;
+  white-space: normal;
+}
+.board.board .header .extra {
+  margin-inline-start: auto;
+}
+
 .siteRow {
   white-space: nowrap;
 }
@@ -35,21 +49,11 @@
     --board-lift-width: 104px;
   }
 
-  /* 標題列：日期範圍完整顯示，放不下時按鈕換到下一列 */
   .board.board .header {
     padding-inline: 16px;
   }
-  .board.board .header :global(.ant-card-head-wrapper) {
-    flex-wrap: wrap;
-    gap: 8px;
-  }
   .board.board .header .title {
-    flex: 1 0 auto;
-    overflow: visible;
     font-size: 14px;
-  }
-  .board.board .header .extra {
-    margin-inline-start: auto;
   }
 
   /* 翻頁按鈕只留圖示 */

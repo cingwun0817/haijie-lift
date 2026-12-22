@@ -29,10 +29,10 @@ import dayjs from "dayjs";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState, useTransition } from "react";
-import { formatDateLabel, formatMonthDay, formatShortRangeLabel, weekdayOf } from "@/lib/taipei-time";
-import { LIFT_DISPLAY_STATUS_LABEL, liftCodeLabel, liftLabel, type LiftDayState } from "@/reservation/types";
+import { addDaysToDate, formatDateLabel, formatMonthDay, formatShortRangeLabel, weekdayOf } from "@/lib/taipei-time";
+import { LIFT_DISPLAY_STATUS_LABEL, liftCodeLabel, liftLabel, type BoardCellState } from "@/reservation/types";
 import { SingleDatePicker } from "../date-pickers";
-import { blockedCellLabel, isBlocked, type BlockedState } from "./board-rows";
+import { blockedCellLabel, boardTitle, isBlocked, type BlockedState } from "./board-rows";
 import { manageModalProps, ManageReservation, ReserveForm, type UserOption } from "./reservations/reservation-dialogs";
 import type { LineNotificationLabel, ReassignmentLabel } from "./reservations/reservation-rows";
 import styles from "./board.module.css";
@@ -51,7 +51,10 @@ type LiftSummary = { id: number; code: string | null; serialNumber: string; name
 type SiteSummary = { id: number; name: string };
 type Cell = {
   date: string;
-  state: LiftDayState;
+  state: BoardCellState;
+  /** 可以補登／可以取消、改派；由車況表查詢決定 */
+  canReserve: boolean;
+  canManage: boolean;
   /** 有預約時是預約的 id 和它的開始日、結束日 */
   reservationId: number | null;
   reservationStart: string | null;
@@ -75,8 +78,8 @@ type Cell = {
 /** openRepairs：這台車的待處理報修件數 */
 type Row = { lift: LiftSummary; openRepairs: number; cells: Cell[] };
 
-/** page：第幾段（今天起的第一段是 0）；lastPage：最遠可以翻到第幾段 */
-export type BoardData = { page: number; lastPage: number; dates: string[]; rows: Row[] };
+/** lastStart：開始日最晚可以選到哪一天；hasNext：還能不能往後翻 */
+export type BoardData = { dates: string[]; lastStart: string; hasNext: boolean; rows: Row[] };
 
 /** 表格的一列：廠區的分組標題，或一台自走車 */
 type TableRow = { kind: "site"; key: string; siteName: string; count: number } | ({ kind: "lift"; key: string } & Row);
@@ -96,13 +99,13 @@ function withSiteHeaders(rows: Row[]): TableRow[] {
   return result;
 }
 
-/** 改變網址上的篩選條件（日期、廠區、車況表第幾段）；值和預設值相同時從網址拿掉 */
+/** 改變網址上的篩選條件（date 是「可預約的自走車」的日期，boardFrom 是車況表的開始日，兩者互不影響）；值和預設值相同時從網址拿掉 */
 function useFilterNavigation() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [pending, startTransition] = useTransition();
-  const go = (key: "date" | "site" | "page", value: string | null) => {
+  const go = (key: "date" | "site" | "boardFrom", value: string | null) => {
     const params = new URLSearchParams(searchParams.toString());
     if (value === null) params.delete(key);
     else params.set(key, value);
@@ -115,7 +118,7 @@ function useFilterNavigation() {
 /** 點格子開啟的對話框：空格子補登，有預約的格子取消或改派 */
 type CellDialog = { kind: "reserve"; lift: LiftSummary; date: string } | { kind: "manage"; lift: LiftSummary; cell: Cell };
 
-/** 格子包成按鈕：可預約的格子補登，有預約的格子管理；維修中和進場檢查中的格子不能點，blockedLabel 是這一格要寫的字（不寫時是 null） */
+/** 能補登或能管理的格子包成按鈕，其餘的格子只顯示內容、不能點；blockedLabel 是這一格要寫的字（不寫時是 null） */
 function CellButton({
   cell,
   today,
@@ -130,6 +133,7 @@ function CellButton({
   onClick: () => void;
 }) {
   if (isBlocked(cell.state)) return <BlockedCell state={cell.state} label={blockedLabel} />;
+  if (!cell.canReserve && !cell.canManage) return <CellView cell={cell} today={today} />;
   return (
     <button
       type="button"
@@ -149,7 +153,12 @@ function BlockedCell({ state, label }: { state: BlockedState; label: string | nu
   return state === "pending_check" ? <Tooltip title="還沒有車號，進場檢查完填上車號後才能預約">{text}</Tooltip> : text;
 }
 
-/** today 是台灣時間的今天；「這段預約」不是今年的日期加上年份 */
+/** 某一天的日期；不是今年的加上年份，往前翻到去年時才分得出來。today 是台灣時間的今天 */
+function dayLabel(date: string, today: string): string {
+  return formatShortRangeLabel({ from: date, to: date }, today);
+}
+
+/** today 是台灣時間的今天；不是今年的日期加上年份 */
 function CellView({ cell, today }: { cell: Cell; today: string }) {
   if (cell.state === "reserved") {
     return (
@@ -157,7 +166,7 @@ function CellView({ cell, today }: { cell: Cell; today: string }) {
         title={
           <>
             <div>
-              {formatDateLabel(cell.date)} 由 {cell.userName} 預約
+              {dayLabel(cell.date, today)} 由 {cell.userName} 預約
             </div>
             {cell.activeFrom && cell.activeTo && cell.activeFrom !== cell.activeTo && (
               <div>這段預約：{formatShortRangeLabel({ from: cell.activeFrom, to: cell.activeTo }, today)}</div>
@@ -180,6 +189,7 @@ function CellView({ cell, today }: { cell: Cell; today: string }) {
       </Tooltip>
     );
   }
+  if (cell.state === "empty") return <span role="img" aria-label="沒有預約，不能補登" />;
   return <span aria-label="可預約" style={{ color: "#cbd5e1" }}>·</span>;
 }
 
@@ -244,20 +254,43 @@ function AvailableLifts({ date, today, lifts }: { date: string; today: string; l
   );
 }
 
-/** 車況表「上一段／下一段」：每次翻 14 天；第一段不能再往前，最後一段不能再往後。手機上只顯示圖示，所以要有 aria-label */
-function PageNav({ page, lastPage }: { page: number; lastPage: number }) {
+/** 車況表的日期選擇器和「上一段／今天／下一段」：從目前這一段前後移一段的天數，過去沒有限制。手機上只顯示圖示，所以要有 aria-label */
+function PageNav({
+  start,
+  days,
+  today,
+  lastStart,
+  hasNext,
+}: {
+  /** 目前這一段的開始日 */
+  start: string;
+  /** 一段有幾天 */
+  days: number;
+  today: string;
+  lastStart: string;
+  hasNext: boolean;
+}) {
   const { go, pending } = useFilterNavigation();
-  const to = (next: number) => go("page", next === 0 ? null : String(next));
+  const to = (next: string) => go("boardFrom", next === today ? null : next);
   return (
-    <Flex gap={8} className={styles.pageNav}>
-      <Button aria-label="上一段" icon={<LeftOutlined />} disabled={page <= 0 || pending} onClick={() => to(page - 1)}>
+    <Flex gap={8} wrap justify="flex-end" className={styles.pageNav}>
+      <SingleDatePicker
+        aria-label="車況表開始日"
+        allowClear={false}
+        value={dayjs(start)}
+        maxDate={dayjs(lastStart)}
+        format="YYYY/MM/DD"
+        onChange={(d) => d && to(d.format("YYYY-MM-DD"))}
+        style={{ width: 140 }}
+      />
+      <Button aria-label="上一段" icon={<LeftOutlined />} disabled={pending} onClick={() => to(addDaysToDate(start, -days))}>
         <span className={styles.navText}>上一段</span>
       </Button>
-      {/* 一直顯示（第一段時停用），翻頁時「下一段」才不會位移 */}
-      <Button disabled={page <= 0 || pending} onClick={() => to(0)}>
+      {/* 一直顯示（已經從今天起時停用），翻頁時其他按鈕才不會位移 */}
+      <Button disabled={start === today || pending} onClick={() => to(today)}>
         今天
       </Button>
-      <Button aria-label="下一段" disabled={page >= lastPage || pending} onClick={() => to(page + 1)}>
+      <Button aria-label="下一段" disabled={!hasNext || pending} onClick={() => to(addDaysToDate(start, days))}>
         <span className={styles.navText}>下一段 </span>
         <RightOutlined />
       </Button>
@@ -293,7 +326,8 @@ function Legend() {
           <Flex vertical gap={4} style={{ maxWidth: 260, fontSize: 13 }}>
             <div>點空格子（·）補登一段日期。</div>
             <div>點預約可以整段或其中幾天取消、改派。</div>
-            <div>整排有底色的車（{LIFT_DISPLAY_STATUS_LABEL.maintenance}、{LIFT_DISPLAY_STATUS_LABEL.pending_check}）不能預約。</div>
+            <div>空白的格子是過去沒有預約、車子現在也不能補登的日子。</div>
+            <div>有底色的日子（{LIFT_DISPLAY_STATUS_LABEL.maintenance}、{LIFT_DISPLAY_STATUS_LABEL.pending_check}）不能預約。</div>
             <div>「{REPAIR_REPORTED_LABEL}」是有待處理報修的車，仍可預約。</div>
           </Flex>
         }
@@ -442,9 +476,9 @@ export function BoardView({
               cell={cell}
               today={today}
               blockedLabel={blockedCellLabel(row.cells.map((c) => c.state), i)}
-              label={cell.state === "reserved" ? `管理 ${formatDateLabel(d)} ${label} 的預約` : `補登 ${formatDateLabel(d)} ${label}`}
+              label={cell.canManage ? `管理 ${dayLabel(d, today)} ${label} 的預約` : `補登 ${dayLabel(d, today)} ${label}`}
               onClick={() =>
-                open(cell.state === "reserved" ? { kind: "manage", lift: row.lift, cell } : { kind: "reserve", lift: row.lift, date: d })
+                open(cell.canManage ? { kind: "manage", lift: row.lift, cell } : { kind: "reserve", lift: row.lift, date: d })
               }
             />
           );
@@ -478,11 +512,11 @@ export function BoardView({
           <Flex align="center" gap={8}>
             <CalendarOutlined style={{ color: token.colorPrimary }} />
             <span>
-              {formatDateLabel(board.dates[0])} – {formatDateLabel(board.dates[board.dates.length - 1])}
+              {boardTitle(board.dates, today)}
             </span>
           </Flex>
         }
-        extra={<PageNav page={board.page} lastPage={board.lastPage} />}
+        extra={<PageNav start={board.dates[0]} days={board.dates.length} today={today} lastStart={board.lastStart} hasNext={board.hasNext} />}
         styles={{ header: { paddingBlock: 12 }, body: { padding: 0 } }}
       >
         {/* 圖例放在內容第一列：放在標題列右側時，窄螢幕會把標題擠掉 */}
@@ -514,8 +548,8 @@ export function BoardView({
         title={
           dialog &&
           (dialog.kind === "reserve"
-            ? `補登：${formatDateLabel(dialog.date)} ${liftLabel(dialog.lift.siteName, dialog.lift.code)}`
-            : `預約：${formatDateLabel(dialog.cell.date)} ${liftLabel(dialog.lift.siteName, dialog.lift.code)}`)
+            ? `補登：${dayLabel(dialog.date, today)} ${liftLabel(dialog.lift.siteName, dialog.lift.code)}`
+            : `預約：${dayLabel(dialog.cell.date, today)} ${liftLabel(dialog.lift.siteName, dialog.lift.code)}`)
         }
         open={dialogOpen}
         onCancel={() => setDialogOpen(false)}
