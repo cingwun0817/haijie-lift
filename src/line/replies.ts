@@ -704,7 +704,7 @@ export const replies = {
   /** 未充電違規成立後回覆回報的人 */
   unchargedRecorded: (target: UnchargedCard) =>
     text(`已記錄。\n${formatDateLabel(target.usageDate)}使用的 ${liftLabel(target.site.name, target.lift.code)} 未充電，已記給 ${target.user.name}。`),
-  /** 不能回報或沒有成立，例如「已有人回報」「資料已變動，請重新回報」 */
+  /** 不能回報或沒有成立，例如「這台車今天已經有人回報未充電」「已有人回報」「資料已變動，請重新回報」 */
   unchargedFailed: (reason: string) => text(reason),
   unchargedCancelled: () => text("好的，不回報了。"),
 
