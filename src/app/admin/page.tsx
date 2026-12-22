@@ -42,6 +42,7 @@ export default async function BoardPage({
     rows: board.rows.map(({ lift, site, code, current, cells }) => ({
       lift: { id: lift.id, code, serialNumber: lift.serialNumber, name: lift.name, siteId: site.id, siteName: site.name },
       current,
+      retired: lift.status === "retired",
       // 報修是車子現在的狀況，只標示在現在廠區的那一列
       openRepairs: current ? (openRepairs[lift.id] ?? 0) : 0,
       cells: cells.map((c) => ({

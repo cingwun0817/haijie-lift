@@ -24,6 +24,11 @@
   white-space: nowrap;
 }
 
+/* 車號和「已除役」的標示 */
+.liftHeading {
+  min-width: 0;
+}
+
 .legend {
   display: flex;
   align-items: center;
@@ -73,6 +78,9 @@
     overflow: visible;
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+  .liftHeading {
+    flex-wrap: wrap;
   }
   .liftSerial {
     display: none;
