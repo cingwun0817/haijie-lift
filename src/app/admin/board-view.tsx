@@ -29,7 +29,7 @@ import dayjs from "dayjs";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState, useTransition } from "react";
-import { formatDateLabel, formatMonthDay, formatRangeLabel, weekdayOf } from "@/lib/taipei-time";
+import { formatDateLabel, formatMonthDay, formatShortRangeLabel, weekdayOf } from "@/lib/taipei-time";
 import { LIFT_DISPLAY_STATUS_LABEL, liftCodeLabel, liftLabel, type LiftDayState } from "@/reservation/types";
 import { SingleDatePicker } from "../date-pickers";
 import { blockedCellLabel, isBlocked, type BlockedState } from "./board-rows";
@@ -118,11 +118,13 @@ type CellDialog = { kind: "reserve"; lift: LiftSummary; date: string } | { kind:
 /** 格子包成按鈕：可預約的格子補登，有預約的格子管理；維修中和進場檢查中的格子不能點，blockedLabel 是這一格要寫的字（不寫時是 null） */
 function CellButton({
   cell,
+  today,
   blockedLabel,
   label,
   onClick,
 }: {
   cell: Cell;
+  today: string;
   blockedLabel: string | null;
   label: string;
   onClick: () => void;
@@ -135,7 +137,7 @@ function CellButton({
       aria-label={label}
       style={{ all: "unset", cursor: "pointer", display: "inline-block", minWidth: 32, minHeight: 22, textAlign: "center" }}
     >
-      <CellView cell={cell} />
+      <CellView cell={cell} today={today} />
     </button>
   );
 }
@@ -147,7 +149,8 @@ function BlockedCell({ state, label }: { state: BlockedState; label: string | nu
   return state === "pending_check" ? <Tooltip title="還沒有車號，進場檢查完填上車號後才能預約">{text}</Tooltip> : text;
 }
 
-function CellView({ cell }: { cell: Cell }) {
+/** today 是台灣時間的今天；「這段預約」不是今年的日期加上年份 */
+function CellView({ cell, today }: { cell: Cell; today: string }) {
   if (cell.state === "reserved") {
     return (
       <Tooltip
@@ -157,7 +160,7 @@ function CellView({ cell }: { cell: Cell }) {
               {formatDateLabel(cell.date)} 由 {cell.userName} 預約
             </div>
             {cell.activeFrom && cell.activeTo && cell.activeFrom !== cell.activeTo && (
-              <div>這段預約：{formatRangeLabel({ from: cell.activeFrom, to: cell.activeTo })}</div>
+              <div>這段預約：{formatShortRangeLabel({ from: cell.activeFrom, to: cell.activeTo }, today)}</div>
             )}
             <div>電話：{cell.userPhone ?? "未填"}</div>
             <div>工種：{cell.userTrade ?? "未填"}</div>
@@ -437,6 +440,7 @@ export function BoardView({
           return (
             <CellButton
               cell={cell}
+              today={today}
               blockedLabel={blockedCellLabel(row.cells.map((c) => c.state), i)}
               label={cell.state === "reserved" ? `管理 ${formatDateLabel(d)} ${label} 的預約` : `補登 ${formatDateLabel(d)} ${label}`}
               onClick={() =>
