@@ -32,7 +32,7 @@ import { useState, useTransition } from "react";
 import { addDaysToDate, formatDateLabel, formatMonthDay, formatShortRangeLabel, weekdayOf } from "@/lib/taipei-time";
 import { LIFT_DISPLAY_STATUS_LABEL, liftCodeLabel, liftLabel, type BoardCellState } from "@/reservation/types";
 import { SingleDatePicker } from "../date-pickers";
-import { blockedCellLabel, boardTitle, isBlocked, type BlockedState } from "./board-rows";
+import { blockedCellLabel, boardTitle, isBlocked, reservedElsewhereLabel, reservedTodayCount, type BlockedState } from "./board-rows";
 import { manageModalProps, ManageReservation, ReserveForm, type UserOption } from "./reservations/reservation-dialogs";
 import type { LineNotificationLabel, ReassignmentLabel } from "./reservations/reservation-rows";
 import styles from "./board.module.css";
@@ -46,7 +46,7 @@ const BLOCKED_STYLE: Record<BlockedState, { background: string; color: string }>
   pending_check: { background: "#e2e8f0", color: "#475569" },
 };
 
-/** code 是車號，沒有車號（進場檢查中）時是 null */
+/** code 是車號，沒有車號（進場檢查中）時是 null；車況表上舊廠區的列，車號和廠區是預約當時的 */
 type LiftSummary = { id: number; code: string | null; serialNumber: string; name: string; siteId: number; siteName: string };
 type SiteSummary = { id: number; name: string };
 type Cell = {
@@ -55,6 +55,8 @@ type Cell = {
   /** 可以補登／可以取消、改派；由車況表查詢決定 */
   canReserve: boolean;
   canManage: boolean;
+  /** 當天的預約記在別的廠區時，是那個廠區的名稱 */
+  elsewhereSiteName: string | null;
   /** 有預約時是預約的 id 和它的開始日、結束日 */
   reservationId: number | null;
   reservationStart: string | null;
@@ -75,8 +77,8 @@ type Cell = {
   /** 預約的改派狀況和經過，只在管理對話框顯示，格子上不標示；沒有改派過時是 null */
   reassignment: ReassignmentLabel | null;
 };
-/** openRepairs：這台車的待處理報修件數 */
-type Row = { lift: LiftSummary; openRepairs: number; cells: Cell[] };
+/** 一台車在一個廠區；current：是不是車子現在的廠區。openRepairs：這台車的待處理報修件數，舊廠區的列是 0 */
+type Row = { lift: LiftSummary; current: boolean; openRepairs: number; cells: Cell[] };
 
 /** lastStart：開始日最晚可以選到哪一天；hasNext：還能不能往後翻 */
 export type BoardData = { dates: string[]; lastStart: string; hasNext: boolean; rows: Row[] };
@@ -94,7 +96,7 @@ function withSiteHeaders(rows: Row[]): TableRow[] {
       result.push(header);
     }
     header.count++;
-    result.push({ kind: "lift", key: `lift-${row.lift.id}`, ...row });
+    result.push({ kind: "lift", key: `lift-${row.lift.siteId}-${row.lift.id}`, ...row });
   }
   return result;
 }
@@ -189,7 +191,17 @@ function CellView({ cell, today }: { cell: Cell; today: string }) {
       </Tooltip>
     );
   }
-  if (cell.state === "empty") return <span role="img" aria-label="沒有預約，不能補登" />;
+  if (cell.state === "reserved_elsewhere") {
+    const text = reservedElsewhereLabel(cell.elsewhereSiteName ?? "");
+    return (
+      <Tooltip title={text}>
+        <Typography.Text type="secondary" ellipsis style={{ fontSize: 12, maxWidth: 84, verticalAlign: "middle" }}>
+          {text}
+        </Typography.Text>
+      </Tooltip>
+    );
+  }
+  if (cell.state === "empty") return <span role="img" aria-label="不能補登" />;
   return <span aria-label="可預約" style={{ color: "#cbd5e1" }}>·</span>;
 }
 
@@ -326,7 +338,8 @@ function Legend() {
           <Flex vertical gap={4} style={{ maxWidth: 260, fontSize: 13 }}>
             <div>點空格子（·）補登一段日期。</div>
             <div>點預約可以整段或其中幾天取消、改派。</div>
-            <div>空白的格子是過去沒有預約、車子現在也不能補登的日子。</div>
+            <div>空白的格子不能補登：車子現在不能預約，或這一列是車子以前的廠區。</div>
+            <div>換過廠區的車，過去的預約列在當時的廠區；現在的廠區那一列寫「在某廠已預約」。</div>
             <div>有底色的日子（{LIFT_DISPLAY_STATUS_LABEL.maintenance}、{LIFT_DISPLAY_STATUS_LABEL.pending_check}）不能預約。</div>
             <div>「{REPAIR_REPORTED_LABEL}」是有待處理報修的車，仍可預約。</div>
           </Flex>
@@ -396,7 +409,7 @@ export function BoardView({
     router.refresh();
   };
   const todayIndex = board.dates.indexOf(today);
-  const reservedToday = todayIndex < 0 ? null : board.rows.filter((r) => r.cells[todayIndex]?.state === "reserved").length;
+  const reservedToday = reservedTodayCount(board.rows, todayIndex);
   const rows = withSiteHeaders(board.rows);
   const groupStyle = { background: token.colorFillQuaternary, paddingBlock: 6 };
 
@@ -496,7 +509,7 @@ export function BoardView({
           </Typography.Title>
           {/* 這一段不含今天時放空白字元，保留一行的高度，翻頁時下面的「下一段」按鈕才不會位移 */}
           <Typography.Text type="secondary">
-            {reservedToday === null ? "\u00a0" : `今天已預約 ${reservedToday} / ${board.rows.length} 台`}
+            {reservedToday === null ? "\u00a0" : `今天已預約 ${reservedToday.reserved} / ${reservedToday.total} 台`}
           </Typography.Text>
         </div>
         <SiteFilter site={site} sites={sites} />

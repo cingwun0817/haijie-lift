@@ -92,6 +92,12 @@ export function liftCodeLabel(code: string | null): string {
   return code ?? LIFT_PENDING_CHECK_LABEL;
 }
 
+/** 依車號排序；沒有車號（進場檢查中）的排在最後 */
+export function compareLiftCode(a: string | null, b: string | null): number {
+  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /** 畫面上一律以「廠區＋車號」稱呼一台自走車，例如「北廠 A-01」；沒有車號時是「北廠 進場檢查中」 */
 export function liftLabel(siteName: string, code: string | null): string {
   const shown = liftCodeLabel(code);
@@ -389,8 +395,12 @@ export type RangeAvailableLift = { lift: Lift; site: Site; openRepairs: number }
 /** 某台自走車在某一天的車況；site 是車子目前所在的廠區 */
 export type LiftDay = { lift: Lift; site: Site; state: LiftDayState; reservation: ReservationView | null };
 
-/** 車況表一格的狀態：某一天的車況，另外加上 empty（過去的日子沒有預約，而且車子現在不能補登） */
-export type BoardCellState = LiftDayState | "empty";
+/**
+ * 車況表一格的狀態：某一天的車況，另外加上
+ * - empty：不能補登的空格（過去的日子沒有預約，而且車子現在不能補登；或舊廠區那一列沒有預約的日子）
+ * - reserved_elsewhere：現在廠區那一列上，過去那一天的預約記在別的廠區
+ */
+export type BoardCellState = LiftDayState | "empty" | "reserved_elsewhere";
 
 /** 車況表的一格；canReserve：可以補登，canManage：可以取消、改派當天的預約。畫面照著顯示，不自己判斷 */
 export type BoardCell = {
@@ -398,17 +408,35 @@ export type BoardCell = {
   state: BoardCellState;
   canReserve: boolean;
   canManage: boolean;
+  /** 列在這一格的預約；reserved_elsewhere 時是 null，預約在當時廠區的那一列 */
   reservation: BoardReservation | null;
+  /** reserved_elsewhere 時是預約當時的廠區名稱，其他狀態是 null */
+  elsewhereSiteName: string | null;
 };
 
-/** 車況表：自走車 × 連續的日期；依廠區名稱、再依編號排序 */
+/**
+ * 車況表的一列：一台車在一個廠區。
+ * - current 是 true：未除役的車在現在的廠區，每台車都有一列。
+ * - current 是 false：車子換過廠區，過去的日子有預約記在舊廠區；site 是那個舊廠區，只列出記在那裡的預約。
+ */
+export type BoardRow = {
+  /** 車子目前的資料；這一列的廠區和車號看 site 和 code */
+  lift: Lift;
+  site: Site;
+  /** 這一列要顯示的車號：現在的車號，舊廠區的列是預約當時的車號 */
+  code: string | null;
+  current: boolean;
+  cells: BoardCell[];
+};
+
+/** 車況表：一台車在一個廠區 × 連續的日期；依廠區名稱、再依車號排序 */
 export type Board = {
   dates: string[];
   /** 開始日最晚可以選到哪一天 */
   lastStart: string;
   /** 還能不能往後翻：這一段已經包含 lastStart 時不能 */
   hasNext: boolean;
-  rows: { lift: Lift; site: Site; cells: BoardCell[] }[];
+  rows: BoardRow[];
 };
 
 /** 報修狀態：待處理、已處理。 */

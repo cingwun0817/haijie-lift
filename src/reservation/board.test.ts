@@ -1,4 +1,4 @@
-// 車況表的日期：開始日、往後的上限，以及過去的日子怎麼顯示、能不能補登和管理（#236）。
+// 車況表的日期：開始日、往後的上限，以及過去的日子怎麼顯示、能不能補登和管理（#236）；換過廠區的車列在當時的廠區（#237）。
 import { beforeEach, describe, expect, it } from "vitest";
 import { createMemoryStore } from "./memory-store";
 import { createReservationRules, type ReservationRules } from "./rules";
@@ -17,8 +17,8 @@ function ok<T>(result: CommandResult<T>): T {
   return result.value;
 }
 
-async function lift(serialNumber: string, code = ""): Promise<Lift> {
-  return ok(await rules.commands.createLift(admin, { siteId: north.id, serialNumber, code, name: "車", note: "" }));
+async function lift(serialNumber: string, code = "", site = north): Promise<Lift> {
+  return ok(await rules.commands.createLift(admin, { siteId: site.id, serialNumber, code, name: "車", note: "" }));
 }
 
 async function reserve(target: Lift, startDate: string, endDate = startDate): Promise<Reservation> {
@@ -34,9 +34,9 @@ beforeEach(async () => {
 
 const span = (board: Board) => [board.dates[0], board.dates.at(-1), board.dates.length];
 
-/** 某台車在某一天的格子：狀態、預約人、能不能補登、能不能管理 */
+/** 某台車在某一天的格子（現在廠區那一列）：狀態、預約人、能不能補登、能不能管理 */
 function cellOf(board: Board, target: Lift, date: string) {
-  const { state, reservation, canReserve, canManage } = board.rows.find((r) => r.lift.id === target.id)!.cells[board.dates.indexOf(date)];
+  const { state, reservation, canReserve, canManage } = board.rows.find((r) => r.current && r.lift.id === target.id)!.cells[board.dates.indexOf(date)];
   return { state, userName: reservation?.userName ?? null, canReserve, canManage };
 }
 
@@ -95,6 +95,8 @@ describe("車況表的開始日", () => {
   });
 });
 
+const ELSEWHERE = { state: "reserved_elsewhere", userName: null, canReserve: false, canManage: false };
+
 describe("車況表過去的日子", () => {
   it("可使用的車：過去的空格可以補登，預約可以管理", async () => {
     const a01 = await lift("SN-1", "A-01");
@@ -119,7 +121,7 @@ describe("車況表過去的日子", () => {
     ]);
   });
 
-  it("現在進場檢查中的車：過去顯示預約人或不能補登的空格，今天起是進場檢查中", async () => {
+  it("現在進場檢查中的車：過去的日子不顯示進場檢查中，今天起是進場檢查中", async () => {
     const a01 = await lift("SN-1", "A-01");
     await reserve(a01, "2026-12-12");
     // 換廠區時沒有給新車號，就是進場檢查中
@@ -128,7 +130,7 @@ describe("車況表過去的日子", () => {
     const board = await rules.queries.board(now, { startDate: "2026-12-11" });
     expect(["2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14"].map((d) => cellOf(board, a01, d))).toEqual([
       EMPTY,
-      RESERVED,
+      ELSEWHERE,
       blocked("pending_check"),
       blocked("pending_check"),
     ]);
@@ -189,5 +191,191 @@ describe("車況表過去日子的規則不影響其他查詢", () => {
     expect((await rules.queries.dayStatus("2026-12-10")).map((d) => d.state)).toEqual(["maintenance", "available", "pending_check"]);
     expect((await rules.queries.availableLifts("2026-12-11")).map((l) => l.id)).toEqual([b01.id]);
     expect((await rules.queries.availableLiftsForRange({ from: "2026-12-11", to: "2026-12-14" })).map((l) => l.lift.id)).toEqual([b01.id]);
+  });
+});
+
+describe("車況表上換過廠區的車（#237）", () => {
+  let south: Site;
+
+  beforeEach(async () => {
+    south = ok(await rules.commands.createSite(admin, { name: "南廠" }));
+  });
+
+  const move = async (target: Lift, site: Site, code: string, at = now) =>
+    ok(await rules.commands.moveLift({ ...admin, now: at }, target.id, { siteId: site.id, code, confirmed: true }));
+
+  /** 每一列：廠區、車號、是不是現在的廠區 */
+  const rowsOf = (board: Board) => board.rows.map((r) => [r.site.name, r.code, r.current]);
+
+  /** 某個廠區那一列的格子 */
+  function siteCells(board: Board, site: Site, from: string, to = from) {
+    return board.rows
+      .find((r) => r.site.id === site.id)!
+      .cells.filter((c) => c.date >= from && c.date <= to)
+      .map(({ state, reservation, canReserve, canManage, elsewhereSiteName }) => ({
+        state,
+        userName: reservation?.userName ?? null,
+        canReserve,
+        canManage,
+        elsewhereSiteName,
+      }));
+  }
+
+  it("過去的預約列在當時的廠區和車號，一段跨兩個廠區時各列一排", async () => {
+    const a05 = await lift("SN-5", "A-05");
+    await reserve(a05, "2026-12-09");
+    await move(a05, south, "S-01");
+    await reserve(a05, "2026-12-11");
+
+    const board = await rules.queries.board(now, { startDate: "2026-12-08" });
+
+    expect(rowsOf(board)).toEqual([
+      ["北廠", "A-05", false],
+      ["南廠", "S-01", true],
+    ]);
+    expect(siteCells(board, north, "2026-12-09")).toEqual([{ ...RESERVED, elsewhereSiteName: null }]);
+    expect(siteCells(board, north, "2026-12-11")).toEqual([{ ...EMPTY, elsewhereSiteName: null }]);
+    expect(siteCells(board, south, "2026-12-11")).toEqual([{ ...RESERVED, elsewhereSiteName: null }]);
+  });
+
+  it("換過好幾個廠區時，每個當時的廠區各列一排", async () => {
+    const east = ok(await rules.commands.createSite(admin, { name: "東廠" }));
+    const a05 = await lift("SN-5", "A-05");
+    await reserve(a05, "2026-12-09");
+    await move(a05, south, "S-01");
+    await reserve(a05, "2026-12-10");
+    await move(a05, east, "E-01");
+
+    const board = await rules.queries.board(now, { startDate: "2026-12-08" });
+    expect(new Set(rowsOf(board).map((r) => r.join()))).toEqual(new Set(["北廠,A-05,false", "南廠,S-01,false", "東廠,E-01,true"]));
+    expect(siteCells(board, east, "2026-12-09", "2026-12-10").map((c) => c.elsewhereSiteName)).toEqual(["北廠", "南廠"]);
+  });
+
+  it("換回原本的廠區時，那裡只有現在的一排", async () => {
+    const a05 = await lift("SN-5", "A-05");
+    await reserve(a05, "2026-12-09");
+    await move(a05, south, "S-01");
+    await move(a05, north, "A-06");
+
+    const board = await rules.queries.board(now, { startDate: "2026-12-08" });
+    expect(rowsOf(board)).toEqual([["北廠", "A-06", true]]);
+    expect(cellOf(board, a05, "2026-12-09")).toEqual(RESERVED);
+  });
+
+  it("同一個舊廠區有不同車號時，用這一段裡最近一筆預約的車號", async () => {
+    const a05 = await lift("SN-5", "A-05");
+    // 最後補登的是 12/9，但日期最近的是 12/10，用 12/10 那一筆的車號
+    await reserve(a05, "2026-12-08");
+    ok(await rules.commands.updateLift(admin, a05.id, { name: "車", note: "", code: "A-06" }));
+    await reserve(a05, "2026-12-10");
+    ok(await rules.commands.updateLift(admin, a05.id, { name: "車", note: "", code: "A-07" }));
+    await reserve(a05, "2026-12-09");
+    await move(a05, south, "S-01");
+
+    expect(rowsOf(await rules.queries.board(now, { startDate: "2026-12-08" }))[0]).toEqual(["北廠", "A-06", false]);
+    // 這一段只看得到 12/8 那一筆
+    expect(rowsOf(await rules.queries.board(now, { startDate: "2026-11-25" }))[0]).toEqual(["北廠", "A-05", false]);
+  });
+
+  it("那一段的過去日子在舊廠區沒有有效預約時，不列出舊廠區那一排", async () => {
+    const a05 = await lift("SN-5", "A-05");
+    const cancelled = await reserve(a05, "2026-12-10");
+    await reserve(a05, "2026-11-20");
+    await move(a05, south, "S-01");
+    ok(await rules.commands.adminCancelReservation(admin, cancelled.id));
+
+    expect(rowsOf(await rules.queries.board(now, { startDate: "2026-12-08" }))).toEqual([["南廠", "S-01", true]]);
+    expect(rowsOf(await rules.queries.board(now))).toEqual([["南廠", "S-01", true]]);
+    expect(rowsOf(await rules.queries.board(now, { startDate: "2026-11-15" }))).toHaveLength(2);
+  });
+
+  it("現在廠區那一排標示當天在哪個廠區已預約，不能點", async () => {
+    const a05 = await lift("SN-5", "A-05");
+    await reserve(a05, "2026-12-09");
+    await move(a05, south, "S-01");
+    const board = await rules.queries.board(now, { startDate: "2026-12-08" });
+    expect(siteCells(board, south, "2026-12-08", "2026-12-09")).toEqual([
+      { ...AVAILABLE, elsewhereSiteName: null },
+      { ...ELSEWHERE, elsewhereSiteName: "北廠" },
+    ]);
+  });
+
+  it("舊廠區那一排的空格不能補登，今天和之後也一樣", async () => {
+    const a05 = await lift("SN-5", "A-05");
+    // 跨到今天之後的預約，換廠區時今天起的日子取消、過去的保留
+    await reserve(a05, "2026-12-11", "2026-12-14");
+    await move(a05, south, "S-01");
+    await reserve(a05, "2026-12-15");
+    const board = await rules.queries.board(now, { startDate: "2026-12-10" });
+    const empty = { ...EMPTY, elsewhereSiteName: null };
+    const reserved = { ...RESERVED, elsewhereSiteName: null };
+    expect(siteCells(board, north, "2026-12-10", "2026-12-15")).toEqual([empty, reserved, reserved, empty, empty, empty]);
+    expect(siteCells(board, south, "2026-12-13", "2026-12-15").map((c) => c.state)).toEqual(["available", "available", "reserved"]);
+  });
+
+  it("舊廠區那一排的預約可以取消、改派", async () => {
+    const a05 = await lift("SN-5", "A-05");
+    const b01 = await lift("SN-6", "B-01");
+    const cancelled = await reserve(a05, "2026-12-09");
+    const reassigned = await reserve(a05, "2026-12-10");
+    await move(a05, south, "S-01");
+
+    ok(await rules.commands.adminCancelReservation(admin, cancelled.id));
+    ok(await rules.commands.reassignReservation(admin, reassigned.id, b01.id));
+
+    const board = await rules.queries.board(now, { startDate: "2026-12-08" });
+    expect(new Set(rowsOf(board).map((r) => r.join()))).toEqual(new Set(["北廠,B-01,true", "南廠,S-01,true"]));
+    expect(cellOf(board, b01, "2026-12-10")).toEqual(RESERVED);
+    expect(cellOf(board, a05, "2026-12-09")).toEqual(AVAILABLE);
+  });
+
+  it("廠區篩選依當時的廠區", async () => {
+    const a05 = await lift("SN-5", "A-05");
+    await reserve(a05, "2026-12-09");
+    await move(a05, south, "S-01");
+    const filtered = async (site: Site) => rowsOf(await rules.queries.board(now, { startDate: "2026-12-08", siteId: site.id }));
+    expect(await filtered(north)).toEqual([["北廠", "A-05", false]]);
+    expect(await filtered(south)).toEqual([["南廠", "S-01", true]]);
+  });
+
+  it("舊廠區已停用時，在全部廠區仍然列出", async () => {
+    const a05 = await lift("SN-5", "A-05");
+    await reserve(a05, "2026-12-09");
+    await move(a05, south, "S-01");
+    ok(await rules.commands.disableSite(admin, north.id));
+    expect(rowsOf(await rules.queries.board(now, { startDate: "2026-12-08" }))).toEqual([
+      ["北廠", "A-05", false],
+      ["南廠", "S-01", true],
+    ]);
+  });
+
+  it("舊廠區的車依當時的車號，和那個廠區現在的車一起排序，進場檢查中的排最後", async () => {
+    const moved = await lift("SN-1", "A-02");
+    await reserve(moved, "2026-12-09");
+    await move(moved, south, "S-01");
+    await lift("SN-2", "A-03");
+    await lift("SN-3");
+    await lift("SN-4", "A-01");
+    await lift("SN-5", "S-00", south);
+    const board = await rules.queries.board(now, { startDate: "2026-12-08" });
+    expect(rowsOf(board)).toEqual([
+      ["北廠", "A-01", true],
+      ["北廠", "A-02", false],
+      ["北廠", "A-03", true],
+      ["北廠", null, true],
+      ["南廠", "S-00", true],
+      ["南廠", "S-01", true],
+    ]);
+  });
+
+  it("可預約的自走車和某一天的車況仍照車子現在的廠區", async () => {
+    const a05 = await lift("SN-5", "A-05");
+    await reserve(a05, "2026-12-09");
+    await move(a05, south, "S-01");
+    const day = await rules.queries.dayStatus("2026-12-09");
+    expect(day.map((d) => [d.site.name, d.lift.code, d.state, d.reservation?.userName])).toEqual([["南廠", "S-01", "reserved", "王小明"]]);
+    expect(await rules.queries.dayStatus("2026-12-09", { siteId: north.id })).toEqual([]);
+    expect(await rules.queries.availableLifts("2026-12-09")).toEqual([]);
+    expect((await rules.queries.availableLiftsForRange({ from: "2026-12-10", to: "2026-12-11" })).map((l) => l.site.name)).toEqual(["南廠"]);
   });
 });

@@ -1,7 +1,7 @@
 // 車況表格子的顯示規則。純函式，不讀資料庫。
 
 import { formatShortRangeLabel } from "@/lib/taipei-time";
-import { LIFT_DISPLAY_STATUS_LABEL, type BoardCellState } from "@/reservation/types";
+import { LIFT_DISPLAY_STATUS_LABEL, type BoardCellState, type Site } from "@/reservation/types";
 
 /** 不能預約的狀態：維修中、進場檢查中 */
 export type BlockedState = Extract<BoardCellState, "maintenance" | "pending_check">;
@@ -15,6 +15,31 @@ export function blockedCellLabel(states: readonly BoardCellState[], index: numbe
   const state = states[index];
   if (!isBlocked(state) || states[index - 1] === state) return null;
   return LIFT_DISPLAY_STATUS_LABEL[state];
+}
+
+/** 現在廠區那一列上，當天的預約記在別的廠區時要寫的字，例如「在 A 廠已預約」；廠區名稱是英數字開頭或結尾時和中文字之間空一格 */
+export function reservedElsewhereLabel(siteName: string): string {
+  const before = /^[\x21-\x7e]/.test(siteName) ? " " : "";
+  const after = /[\x21-\x7e]$/.test(siteName) ? " " : "";
+  return `在${before}${siteName}${after}已預約`;
+}
+
+/**
+ * 「今天已預約 N / M 台」：只算列在現在廠區的列（current），舊廠區的列不算。
+ * todayIndex 是今天在這一段的第幾格；這一段不含今天（-1）時是 null。
+ */
+export function reservedTodayCount(
+  rows: readonly { current: boolean; cells: readonly { state: BoardCellState }[] }[],
+  todayIndex: number,
+): { reserved: number; total: number } | null {
+  if (todayIndex < 0) return null;
+  const current = rows.filter((r) => r.current);
+  return { reserved: current.filter((r) => r.cells[todayIndex]?.state === "reserved").length, total: current.length };
+}
+
+/** 廠區篩選的選項：只有使用中的廠區。已停用的廠區只在「全部廠區」看得到（換過廠區的車，過去的預約列在那裡） */
+export function siteFilterOptions(sites: readonly Site[]): { id: number; name: string }[] {
+  return sites.filter((s) => s.status === "active").map((s) => ({ id: s.id, name: s.name }));
 }
 
 /** 車況表的標題：這一段的日期範圍；不是今年的日期加上年份。today 是台灣時間的今天 */
