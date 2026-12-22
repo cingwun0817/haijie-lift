@@ -4,13 +4,13 @@ import { CarOutlined, EnvironmentOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Empty, Flex, Tag, Typography } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { formatShortRangeLabel } from "@/lib/taipei-time";
 import type { UserHeldReservation, UserPlatformView, UserSite } from "@/platform/user-view";
 import { dayCount } from "@/reservation/reservation-days";
 import { liftLabel, type DateRange } from "@/reservation/types";
 import { reserveOtherEnd } from "./admin/reservations/reservation-rows";
-import { isUserDateDisabled, siteCookie } from "./available-lifts-input";
+import { isUserDateDisabled } from "./available-lifts-input";
 import styles from "./available-lifts.module.css";
 import { DateRangePicker } from "./date-pickers";
 
@@ -57,9 +57,21 @@ function useRefreshOnReturn() {
   }, [router]);
 }
 
-function DatesField({ range, startWindow, onChange }: { range: DateRange; startWindow: DateRange; onChange: (range: DateRange) => void }) {
+function DatesField({
+  range: { from, to },
+  startWindow,
+  disabled,
+  onChange,
+}: {
+  range: DateRange;
+  startWindow: DateRange;
+  disabled: boolean;
+  onChange: (range: DateRange) => void;
+}) {
+  // 選到一半時這裡會重新 render；value 換成新的陣列，選擇器就會把剛選的開始日還原，所以日期沒變時要用同一個陣列
+  const value = useMemo<[Dayjs, Dayjs]>(() => [dayjs(from), dayjs(to)], [from, to]);
   const [picking, setPicking] = useState<"start" | "end">("start");
-  // 這次打開日曆後選的開始日；還沒動過時是 null
+  // 選擇器目前的開始日；還沒動過時是 null。取消選擇時選擇器會用 onCalendarChange 還原，不用自己清
   const [pickedStart, setPickedStart] = useState<string | null>(null);
   return (
     <div>
@@ -70,14 +82,14 @@ function DatesField({ range, startWindow, onChange }: { range: DateRange; startW
         // 點了不跳出手機鍵盤，直接用日曆選
         inputReadOnly
         className={styles.dates}
-        value={[dayjs(range.from), dayjs(range.to)]}
+        value={value}
+        disabled={disabled}
         onFocus={(_, info) => setPicking(info.range ?? "start")}
-        onOpenChange={() => setPickedStart(null)}
         onCalendarChange={(dates) => setPickedStart(dates?.[0] ? toDate(dates[0]) : null)}
         // 選擇器送出時也用這個函式驗整段，另一端怎麼決定見 reserveOtherEnd；月份、年份面板不限制
         disabledDate={(current, info) => {
           if (info.type !== "date") return false;
-          const other = reserveOtherEnd({ from: info.from ? toDate(info.from) : null, picking, pickedStart, formStart: range.from });
+          const other = reserveOtherEnd({ from: info.from ? toDate(info.from) : null, picking, pickedStart, formStart: from });
           return isUserDateDisabled(toDate(current), other, startWindow);
         }}
         onChange={(dates) => {
@@ -85,7 +97,7 @@ function DatesField({ range, startWindow, onChange }: { range: DateRange; startW
         }}
       />
       <Typography.Text type="secondary" style={{ display: "block", marginTop: 6 }}>
-        共 {dayCount(range)} 天
+        共 {dayCount({ from, to })} 天
       </Typography.Text>
     </div>
   );
@@ -151,7 +163,8 @@ export function AvailableLifts({ view }: { view: UserPlatformView }) {
   useRefreshOnReturn();
 
   const pick = (site: UserSite) => {
-    document.cookie = siteCookie(site.id);
+    // 記不住也不影響這次的選擇
+    void fetch(`/api/remember-site?site=${site.id}`, { method: "POST", keepalive: true }).catch(() => {});
     setChanging(false);
     go({ site: String(site.id) });
   };
@@ -172,7 +185,8 @@ export function AvailableLifts({ view }: { view: UserPlatformView }) {
       }
     >
       <Flex vertical gap={16}>
-        <DatesField range={view.range} startWindow={view.startWindow} onChange={changeDates} />
+        {/* 換廠區、換日期還沒完成時停用：網址還是舊的，這時再改會蓋掉剛選的 */}
+        <DatesField range={view.range} startWindow={view.startWindow} disabled={pending} onChange={changeDates} />
         <div style={{ opacity: pending ? 0.5 : 1, transition: "opacity .15s" }}>
           {view.sites.length === 0 ? (
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="沒有自走車" />

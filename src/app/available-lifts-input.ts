@@ -4,9 +4,10 @@ import type { DateRange } from "@/reservation/types";
 /** 記住這台裝置上次選的廠區的 cookie；伺服器讀得到，打開頁面就直接帶出那個廠區 */
 export const SITE_COOKIE = "haijie_site";
 
-/** 選廠區時寫進瀏覽器的 cookie，保留一年 */
+/** 選廠區時由伺服器寫入的 Set-Cookie，保留一年 */
 export function siteCookie(siteId: number): string {
-  return `${SITE_COOKIE}=${siteId}; path=/; max-age=${365 * 24 * 60 * 60}; samesite=lax`;
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  return `${SITE_COOKIE}=${siteId}; Path=/; Max-Age=${365 * 24 * 60 * 60}; HttpOnly; SameSite=Lax${secure}`;
 }
 
 /**
