@@ -337,7 +337,7 @@ describe("缺電話或工種的既有使用者", () => {
     );
 
     await send(menu("U1", "reserve"));
-    expect(quickReplies()[0]).toEqual(expect.objectContaining({ type: "datetimepicker" }));
+    expect(quickReplies()).toEqual([expect.objectContaining({ type: "datetimepicker" }), GIVE_UP]);
   });
 
   it("補填的電話格式不對時說明原因，請他重新回覆", async () => {
@@ -625,6 +625,9 @@ function skipNoteButton(): { data: string } {
   return button;
 }
 
+/** 預約流程各步驟的「算了」按鈕：放棄這次預約 */
+const GIVE_UP = { type: "postback", label: "算了", data: "action=reserve-give-up", displayText: "算了" };
+
 describe("預約自走車", () => {
   it("點「預約自走車」時，回覆一個日期選擇器，開始日只能選今天到 30 天後", async () => {
     await activeUser("U1", "王小明");
@@ -632,16 +635,18 @@ describe("預約自走車", () => {
     await send(menu("U1", "reserve"));
 
     expect(lastReply()).toHaveLength(1);
-    const [picker] = quickReplies();
-    expect(picker).toEqual({
-      type: "datetimepicker",
-      label: expect.any(String),
-      data: "action=reserve",
-      mode: "date",
-      initial: "2026-12-13",
-      min: "2026-12-13",
-      max: "2027-01-12",
-    });
+    expect(quickReplies()).toEqual([
+      {
+        type: "datetimepicker",
+        label: "選擇日期",
+        data: "action=reserve",
+        mode: "date",
+        initial: "2026-12-13",
+        min: "2026-12-13",
+        max: "2027-01-12",
+      },
+      GIVE_UP,
+    ]);
   });
 
   it("選好開始日後，回覆選結束日的日期選擇器：範圍是開始日到開始日 + 13 天", async () => {
@@ -663,6 +668,7 @@ describe("預約自走車", () => {
         min: "2027-01-12",
         max: "2027-01-25",
       },
+      GIVE_UP,
     ]);
   });
 
@@ -694,6 +700,7 @@ describe("預約自走車", () => {
     expect(quickReplies()).toEqual([
       expect.objectContaining({ type: "postback", label: "北廠（1 台可預約）", data: `action=site&site=${(await site("北廠")).id}&start=2026-12-14&end=2026-12-16` }),
       expect.objectContaining({ type: "postback", label: "南廠（1 台可預約）", data: `action=site&site=${(await site("南廠")).id}&start=2026-12-14&end=2026-12-16` }),
+      GIVE_UP,
     ]);
     expect(client.sent.some((s) => s.kind === "push")).toBe(false);
   });
@@ -705,7 +712,7 @@ describe("預約自走車", () => {
     await rules.commands.reserve({ actor: { type: "user", userId: u1.id }, now }, { liftId: a01.id, startDate: "2026-12-15", endDate: "2026-12-16" });
 
     await send(postback("U1", "action=reserve-end&start=2026-12-14", "2026-12-20"));
-    expect(quickReplies()).toEqual([expect.objectContaining({ type: "postback", label: "北廠（1 台可預約）" })]);
+    expect(quickReplies()).toEqual([expect.objectContaining({ type: "postback", label: "北廠（1 台可預約）" }), GIVE_UP]);
 
     await send(postback("U1", `action=site&site=${(await site()).id}&start=2026-12-14&end=2026-12-20`));
 
@@ -751,6 +758,7 @@ describe("預約自走車", () => {
     expect(lastReplyText()).toContain("一次最多預約 14 天，請重新選擇結束日");
     expect(quickReplies()).toEqual([
       expect.objectContaining({ type: "datetimepicker", data: "action=reserve-end&start=2026-12-14", min: "2026-12-14", max: "2026-12-27" }),
+      GIVE_UP,
     ]);
 
     await send(postback("U1", "action=reserve-end&start=2026-12-14", "2026-12-13"));
@@ -765,7 +773,7 @@ describe("預約自走車", () => {
 
     await send(postback("U1", "action=reserve-end&start=2026-12-14", "2026-12-14"));
 
-    expect(quickReplies()).toEqual([expect.objectContaining({ label: "北廠（已無空車）" })]);
+    expect(quickReplies()).toEqual([expect.objectContaining({ label: "北廠（已無空車）" }), GIVE_UP]);
   });
 
   it("選好廠區後，選車卡片只列這個廠區整段都可以預約的車；有待處理報修的車標示「已有人報修」、仍可預約", async () => {
@@ -825,7 +833,7 @@ describe("預約自走車", () => {
     await send(postback("U1", `action=site&site=${(await site()).id}&date=2026-12-12`));
 
     expect(lastReply()).toEqual([expect.objectContaining({ type: "text", text: expect.stringContaining("開始日只能選今天到 30 天後") })]);
-    expect(quickReplies()[0]).toEqual(expect.objectContaining({ type: "datetimepicker" }));
+    expect(quickReplies()).toEqual([expect.objectContaining({ type: "datetimepicker" }), GIVE_UP]);
   });
 
   it("廠區已經沒有自走車（例如車被換走），或按鈕的內容被竄改時，請他重新選擇", async () => {
@@ -867,7 +875,7 @@ describe("預約自走車", () => {
     await send(postback("U1", "action=reserve", "2027-01-13"));
 
     expect(lastReply()).toEqual([expect.objectContaining({ type: "text", text: expect.stringContaining("請重新選擇日期") })]);
-    expect(quickReplies()[0]).toEqual(expect.objectContaining({ type: "datetimepicker" }));
+    expect(quickReplies()).toEqual([expect.objectContaining({ type: "datetimepicker" }), GIVE_UP]);
   });
 
   it("按「預約」後先問「要加備註嗎？」，還不建立預約", async () => {
@@ -883,7 +891,9 @@ describe("預約自走車", () => {
     expect(lastReplyText()).toContain("要加備註嗎？");
     expect(quickReplies()).toEqual([
       expect.objectContaining({ type: "postback", label: "不用備註，直接預約", displayText: "不用備註" }),
+      GIVE_UP,
     ]);
+    expect(lastReplyText()).toContain("按下方的「不用備註」直接預約；不預約了的話，按「算了」");
     expect((await rules.queries.dayStatus("2026-12-14"))[0].state).toBe("available");
   });
 
@@ -1010,15 +1020,63 @@ describe("預約自走車", () => {
 
     await send(sticker("U1"));
     expect(lastReplyText()).toContain("請用文字回覆備註");
-    expect(skipNoteButton()).toBeDefined();
+    expect(lastReplyText()).toContain("按下方的「不用備註」直接預約；不預約了的話，按「算了」");
+    expect(quickReplies()).toEqual([expect.objectContaining({ label: "不用備註，直接預約" }), GIVE_UP]);
 
     await send(text("U1", "字".repeat(201)));
     expect(lastReplyText()).toContain("備註最多 200 個字，請重新輸入備註");
+    expect(lastReplyText()).toContain("按下方的「不用備註」直接預約；不預約了的話，按「算了」");
+    expect(quickReplies()).toEqual([expect.objectContaining({ label: "不用備註，直接預約" }), GIVE_UP]);
     expect((await rules.queries.dayStatus("2026-12-14"))[0].state).toBe("available");
 
     await send(text("U1", "下午才用"));
     expect(lastReplyText()).toContain("預約成功");
     expect(bubbles(lastReply())[0].texts).toEqual(expect.arrayContaining(["備註", "下午才用"]));
+  });
+
+  it("按「算了」只回覆這次不預約了，不建立預約、不寫操作紀錄，已經成立的預約不受影響", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    await createLift("A-02", "二號車");
+    const u1 = await activeUser("U1", "王小明");
+    await rules.commands.reserve({ actor: { type: "user", userId: u1.id }, now }, { liftId: a01.id, startDate: "2026-12-20", endDate: "2026-12-20" });
+    const audits = (await rules.queries.listAuditLog()).length;
+    await send(menu("U1", "reserve", "2026-12-14"));
+
+    await send(postback("U1", quickReplies().at(-1)!.data));
+
+    expect(lastReply()).toEqual([{ type: "text", text: "好的，這次不預約了，已經成立的預約不受影響。要預約時，請重新點「預約自走車」。" }]);
+    expect((await rules.queries.myReservations(u1.id, now)).map((m) => m.reservation.startDate)).toEqual(["2026-12-20"]);
+    expect(await rules.queries.listAuditLog()).toHaveLength(audits);
+  });
+
+  it("問備註時按「算了」，就放棄這次預約，之後的文字不會被當成備註", async () => {
+    await createLift("A-01", "一號車");
+    const u1 = await activeUser("U1", "王小明");
+    await pickSite("U1", "2026-12-14");
+    const [book] = rows(lastReply())[0].buttons;
+    await send(postback("U1", (book as { data: string }).data));
+
+    await send(postback("U1", quickReplies().at(-1)!.data));
+    expect(lastReplyText()).toBe("好的，這次不預約了，已經成立的預約不受影響。要預約時，請重新點「預約自走車」。");
+    await send(text("U1", "早上 7 點到場"));
+
+    expect(lastReplyText()).toContain("請使用下方選單");
+    expect(await rules.queries.myReservations(u1.id, now)).toEqual([]);
+  });
+
+  it("問備註時直接打字回覆「算了」，和按按鈕一樣放棄這次預約，不會變成備註", async () => {
+    await createLift("A-01", "一號車");
+    const u1 = await activeUser("U1", "王小明");
+    await pickSite("U1", "2026-12-14");
+    const [book] = rows(lastReply())[0].buttons;
+    await send(postback("U1", (book as { data: string }).data));
+
+    await send(text("U1", " 算了 "));
+    expect(lastReplyText()).toBe("好的，這次不預約了，已經成立的預約不受影響。要預約時，請重新點「預約自走車」。");
+    await send(text("U1", "早上 7 點到場"));
+
+    expect(lastReplyText()).toContain("請使用下方選單");
+    expect(await rules.queries.myReservations(u1.id, now)).toEqual([]);
   });
 
   it("問備註時改點其他功能，就放棄這次預約，之後的文字不會被當成備註", async () => {
