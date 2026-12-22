@@ -84,6 +84,27 @@ describe("廠區管理", () => {
     });
   });
 
+  it.each([
+    { title: "相同的名稱", name: "北廠" },
+    { title: "只多了頭尾空白", name: " 北廠 " },
+  ])("名稱沒有改變時儲存成功、回傳目前的資料，不寫操作紀錄：$title", async ({ name }) => {
+    const north = await site("北廠");
+    const logged = await rules.queries.listAuditLog();
+
+    expect(await rules.commands.updateSite(admin, north.id, { name })).toEqual({ ok: true, value: north, notifications: [] });
+    expect(await rules.queries.listAuditLog()).toEqual(logged);
+  });
+
+  it("沒有權限的人用相同的廠區名稱儲存，仍然被拒絕", async () => {
+    const north = await site("北廠");
+    const ming = await user("王小明");
+
+    expect(await rules.commands.updateSite(as(ming), north.id, { name: "北廠" })).toEqual({
+      ok: false,
+      error: { code: "forbidden", message: "只有最高管理者可以維護廠區" },
+    });
+  });
+
   it("沒有未除役的自走車時可以停用，停用後可以再啟用", async () => {
     const north = await site("北廠");
 

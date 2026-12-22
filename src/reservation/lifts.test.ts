@@ -319,3 +319,104 @@ describe("出廠序號與車號", () => {
     expect((await rules.commands.correctLiftSerialNumber(admin, created.id, "SN-0001")).ok).toBe(true);
   });
 });
+
+describe("編輯自走車時沒有改變的欄位", () => {
+  const input = { name: "一號車", note: "停在 B1", code: "A-01" };
+
+  async function saved() {
+    const created = await rules.commands.createLift(admin, { siteId, serialNumber: "SN-0001", ...input });
+    if (!created.ok) throw new Error(created.error.message);
+    return created.value;
+  }
+
+  it("只改出廠序號時，操作紀錄只多一筆，寫出廠序號的變更", async () => {
+    const car = await saved();
+    const logged = await rules.queries.listAuditLog();
+
+    // 編輯表單先修正出廠序號，再送出其他欄位
+    expect((await rules.commands.correctLiftSerialNumber(admin, car.id, "SN-0002")).ok).toBe(true);
+    const result = await rules.commands.updateLift(admin, car.id, input);
+
+    expect(result).toEqual({ ok: true, value: { ...car, serialNumber: "SN-0002" }, notifications: [] });
+    const [latest, ...rest] = await rules.queries.listAuditLog();
+    expect(rest).toEqual(logged);
+    expect(latest).toMatchObject({ action: "lift.updated", target: { type: "lift", id: car.id } });
+    expect(latest.summary).toEqual({
+      siteId,
+      code: "A-01",
+      serialNumber: "SN-0002",
+      before: { serialNumber: "SN-0001" },
+      after: { serialNumber: "SN-0002" },
+    });
+  });
+
+  it("同時改出廠序號和備註時，多兩筆，各自寫出自己的變更", async () => {
+    const car = await saved();
+    const logged = await rules.queries.listAuditLog();
+
+    await rules.commands.correctLiftSerialNumber(admin, car.id, "SN-0002");
+    await rules.commands.updateLift(admin, car.id, { ...input, note: "換過電池" });
+
+    const [second, first, ...rest] = await rules.queries.listAuditLog();
+    expect(rest).toEqual(logged);
+    expect(first.summary).toMatchObject({ before: { serialNumber: "SN-0001" }, after: { serialNumber: "SN-0002" } });
+    expect(second.summary).toEqual({
+      siteId,
+      code: "A-01",
+      serialNumber: "SN-0002",
+      before: { name: "一號車", note: "停在 B1" },
+      after: { name: "一號車", note: "換過電池" },
+    });
+  });
+
+  it.each([
+    { title: "給相同的車號", raw: input },
+    { title: "沒有給車號", raw: { name: input.name, note: input.note } },
+    { title: "只多了頭尾空白", raw: { name: " 一號車 ", note: " 停在 B1 ", code: " A-01 " } },
+  ])("全部相同時儲存成功、回傳目前的資料，不寫操作紀錄：$title", async ({ raw }) => {
+    const car = await saved();
+    const logged = await rules.queries.listAuditLog();
+
+    expect(await rules.commands.updateLift(admin, car.id, raw)).toEqual({ ok: true, value: car, notifications: [] });
+    expect(await rules.queries.listAuditLog()).toEqual(logged);
+  });
+
+  it.each([
+    {
+      title: "名稱",
+      change: { name: "新名稱" },
+      before: { name: "一號車", note: "停在 B1" },
+      after: { name: "新名稱", note: "停在 B1" },
+    },
+    {
+      title: "備註",
+      change: { note: "" },
+      before: { name: "一號車", note: "停在 B1" },
+      after: { name: "一號車", note: "" },
+    },
+    {
+      title: "車號",
+      change: { code: "A-02" },
+      before: { name: "一號車", note: "停在 B1", code: "A-01" },
+      after: { name: "一號車", note: "停在 B1", code: "A-02" },
+    },
+  ])("只有一個欄位改變時照樣寫一筆，摘要格式不變：$title", async ({ change, before, after }) => {
+    const car = await saved();
+    const logged = await rules.queries.listAuditLog();
+
+    expect((await rules.commands.updateLift(admin, car.id, { ...input, ...change })).ok).toBe(true);
+
+    const [latest, ...rest] = await rules.queries.listAuditLog();
+    expect(rest).toEqual(logged);
+    expect(latest.summary).toEqual({ siteId, code: after.code ?? "A-01", serialNumber: "SN-0001", before, after });
+  });
+
+  it("沒有權限的人用相同的值儲存，仍然被拒絕", async () => {
+    const car = await saved();
+    const user = await store.users.insert({ lineUserId: "U-ming", name: "王小明", status: "active", role: "user", note: "", createdAt: admin.now });
+
+    expect(
+      await rules.commands.updateLift({ actor: { type: "user", userId: user.id }, now: admin.now }, car.id, input),
+    ).toEqual({ ok: false, error: { code: "forbidden", message: "只有管理者可以執行這個動作" } });
+  });
+});

@@ -806,7 +806,7 @@ export function createReservationRules(store: Store) {
       }
     },
 
-    /** 最高管理者修改廠區名稱；預約記的是廠區本身，所以舊的預約也會顯示新名稱 */
+    /** 最高管理者修改廠區名稱；預約記的是廠區本身，所以舊的預約也會顯示新名稱。名稱沒有改變時不寫操作紀錄 */
     async updateSite(ctx: CommandContext, siteId: number, raw: SiteInput): Promise<CommandResult<Site>> {
       const op = await authorize(ctx, "sites.manage");
       if ("code" in op) return fail(op);
@@ -819,6 +819,7 @@ export function createReservationRules(store: Store) {
           // 先鎖住廠區再做其他讀取：和停用、啟用同一個廠區不會交錯
           const before = await tx.sites.lock(siteId);
           if (!before) return siteNotFound();
+          if (name.name === before.name) return before;
           const after = await tx.sites.update(siteId, { name: name.name });
           if (!after) return siteNotFound();
           await tx.auditLog.append({
@@ -1033,6 +1034,7 @@ export function createReservationRules(store: Store) {
      * 已經有車號的車不能清空車號（換廠區時才會清空）；今天起還有有效預約的車不能改車號。
      * 已除役的車只能改備註：送出的名稱和車號要跟目前相同（或沒有給車號）。
      * 之前的預約和操作紀錄仍然是當時的車號。
+     * 名稱、備註、車號都沒有改變時不寫操作紀錄。
      */
     async updateLift(ctx: CommandContext, liftId: number, raw: UpdateLiftInput): Promise<CommandResult<Lift>> {
       const op = await authorize(ctx, "platform.manage");
@@ -1064,6 +1066,7 @@ export function createReservationRules(store: Store) {
             const taken = await tx.lifts.findByCode(before.siteId, nextCode);
             if (taken && taken.id !== liftId) return liftCodeTaken(site ?? { id: before.siteId, name: "", status: "active" }, nextCode, taken);
           }
+          if (name === before.name && note === before.note && nextCode === before.code) return before;
           const after = await tx.lifts.update(liftId, { name, note, code: nextCode });
           if (!after) return liftNotFound();
           const changedCode = after.code !== before.code;
@@ -1403,6 +1406,7 @@ export function createReservationRules(store: Store) {
       return { ok: true, value: outcome, notifications: [] };
     },
 
+    /** 管理者修改使用者的名字、備註、電話和工種。都沒有改變時不寫操作紀錄。 */
     async updateUser(ctx: CommandContext, userId: number, raw: UpdateUserInput): Promise<CommandResult<User>> {
       const op = await authorize(ctx, "platform.manage");
       if ("code" in op) return fail(op);
@@ -1435,6 +1439,13 @@ export function createReservationRules(store: Store) {
         if (!before) return userNotFound();
         const denied = cannotManage(op, before);
         if (denied) return denied;
+        // 沒有給的電話和工種維持原樣，視為沒有改變；null 是清除
+        const unchanged =
+          name.name === before.name &&
+          note === before.note &&
+          (phone === undefined || phone === before.phone) &&
+          (trade === undefined || trade === before.trade);
+        if (unchanged) return before;
         const after = await tx.users.update(userId, { name: name.name, note, phone, trade });
         if (!after) return userNotFound();
         await tx.auditLog.append({
