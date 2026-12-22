@@ -292,6 +292,8 @@ export function AuditLogTable({
             }
             table={
               <Table<AuditRow>
+                // 改篩選條件後分頁回到第 1 頁；篩選來自網址，瀏覽器的上一頁、下一頁也算
+                key={filterKey}
                 rowKey="id"
                 columns={columns}
                 dataSource={rows}
