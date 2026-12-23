@@ -2,15 +2,35 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { FieldHint } from "./field-hint";
-import { LIFT_CODE_RETIRED_HINT, liftCodeHint, RESERVE_DATES_HINT, REASSIGN_LIFT_HINT, MANAGE_DAYS_HINT, serialNumberHint } from "./field-hints";
+import { LIFT_CODE_RETIRED_HINT, liftCodeHint, RESERVE_DATES_HINT, REASSIGN_LIFT_HINT, MANAGE_DAYS_HINT, sameSerialPrompt, serialNumberHint } from "./field-hints";
+
+describe("出廠序號重複的提示", () => {
+  it("一台：寫出廠區和車號，問要不要儲存", () => {
+    expect(sameSerialPrompt([{ siteName: "B 廠", code: "5" }])).toBe("B 廠 5 也是這個出廠序號，確定要儲存嗎？");
+  });
+
+  it("沒有車號的車顯示進場檢查中", () => {
+    expect(sameSerialPrompt([{ siteName: "B 廠", code: null }])).toBe("B 廠 進場檢查中 也是這個出廠序號，確定要儲存嗎？");
+  });
+
+  it("好幾台時全部列出", () => {
+    expect(
+      sameSerialPrompt([
+        { siteName: "A 廠", code: "3" },
+        { siteName: "B 廠", code: "5" },
+        { siteName: "B 廠", code: null },
+      ]),
+    ).toBe("A 廠 3、B 廠 5、B 廠 進場檢查中 也是這個出廠序號，確定要儲存嗎？");
+  });
+});
 
 describe("欄位旁的 ⓘ 提示說明", () => {
-  it("新增自走車的出廠序號：出廠就有、不能和未除役的車重複", () => {
-    expect(serialNumberHint("create")).toBe("車子出廠就有的編號，不能和未除役的車重複");
+  it("新增自走車的出廠序號：出廠就有、和未除役的車重複時要先確認", () => {
+    expect(serialNumberHint("create")).toBe("車子出廠就有的編號；和未除役的車重複時，要先確認才能儲存");
   });
 
   it("編輯自走車的出廠序號：能修正的人看到只在填錯時修正，其他人看到請最高管理者修正", () => {
-    expect(serialNumberHint("correct")).toBe("車子出廠就有的編號，只在填錯時修正；不能和其他未除役的車重複");
+    expect(serialNumberHint("correct")).toBe("車子出廠就有的編號，只在填錯時修正；和其他未除役的車重複時，要先確認才能儲存");
     expect(serialNumberHint("readonly")).toBe("車子出廠就有的編號，不能修改；填錯時請最高管理者修正");
   });
 

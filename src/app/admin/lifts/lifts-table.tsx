@@ -43,7 +43,7 @@ import { CardList, ListCard, MoreMenu, ResponsiveList } from "../card-list/card-
 import cardStyles from "../card-list/card-list.module.css";
 import { LIST_PAGE_SIZE } from "../card-list/paging";
 import { formItemHint } from "../field-hint";
-import { LIFT_CODE_RETIRED_HINT, liftCodeHint, serialNumberHint } from "../field-hints";
+import { LIFT_CODE_RETIRED_HINT, liftCodeHint, sameSerialPrompt, serialNumberHint } from "../field-hints";
 import { manageModalProps } from "../reservations/reservation-dialogs";
 import type { CancelledReservationItem, NotifiedReservationItem } from "../reservations/reservation-rows";
 import {
@@ -252,7 +252,7 @@ function LiftForm({
   onCancel: () => void;
   onSaved: () => void;
 }) {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [form] = Form.useForm<LiftFormValues>();
   const [pending, startTransition] = useTransition();
   const isEdit = editing.mode === "edit";
@@ -278,7 +278,8 @@ function LiftForm({
         note: "",
       };
 
-  const submit = (values: LiftFormValues) =>
+  // duplicateSerialConfirmed：已經在提示裡確認過，出廠序號和其他未除役的車重複也要儲存
+  const submit = (values: LiftFormValues, duplicateSerialConfirmed: boolean) =>
     startTransition(async () => {
       const input = { name: values.name, note: values.note ?? "", code: values.code ?? "" };
       let result: LiftActionResult;
@@ -287,20 +288,33 @@ function LiftForm({
         const serialNumber = (values.serialNumber ?? "").trim();
         result =
           canCorrectSerial && serialNumber !== savedSerial
-            ? await correctLiftSerialNumberAction(editing.lift.id, serialNumber)
+            ? await correctLiftSerialNumberAction(editing.lift.id, serialNumber, { duplicateSerialConfirmed })
             : { ok: true };
         if (result.ok) {
           setSavedSerial(serialNumber);
           result = await updateLiftAction(editing.lift.id, input);
         }
       } else {
-        result = await createLiftAction({ ...input, siteId: values.siteId ?? 0, serialNumber: values.serialNumber });
+        result = await createLiftAction({
+          ...input,
+          siteId: values.siteId ?? 0,
+          serialNumber: values.serialNumber,
+          duplicateSerialConfirmed,
+        });
       }
 
       if (!result.ok) {
-        // 出廠序號、車號重複和廠區的問題顯示在欄位下方；其他錯誤用提示訊息
-        if (result.error.code === "lift_serial_taken") {
-          form.setFields([{ name: "serialNumber", errors: [result.error.message] }]);
+        // 出廠序號和其他未除役的車重複時先確認；取消就回到表單，已填的內容都還在。
+        // 車號重複和廠區的問題顯示在欄位下方；其他錯誤用提示訊息
+        if (result.error.code === "lift_serial_unconfirmed") {
+          modal.confirm({
+            centered: true,
+            title: "出廠序號重複",
+            content: sameSerialPrompt(result.error.sameSerialLifts ?? []),
+            okText: "確認儲存",
+            cancelText: "取消",
+            onOk: () => submit(values, true),
+          });
         } else if (result.error.code === "lift_code_taken") {
           form.setFields([{ name: "code", errors: [result.error.message] }]);
         } else if (result.error.code === "site_disabled" || result.error.code === "site_not_found" || result.error.code === "site_full") {
@@ -319,7 +333,7 @@ function LiftForm({
       form={form}
       layout="vertical"
       initialValues={initialValues}
-      onFinish={submit}
+      onFinish={(values) => submit(values, false)}
       disabled={pending}
       style={{ marginTop: 20 }}
     >
