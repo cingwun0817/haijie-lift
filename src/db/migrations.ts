@@ -409,6 +409,12 @@ export const migrations: { id: string; statements: string[] }[] = [
         MODIFY event ENUM('cancelled', 'reassigned', 'reserved') NOT NULL`,
     ],
   },
+  {
+    id: "0019_lift_serial_number_repeatable",
+    // 出廠序號可以重複（#248、#249，owner 2026-12-23 核准）：車子是租的，還車除役後可能再拿到同序號的車，當成新的一台。
+    // 只拿掉全系統唯一的索引，欄位和資料不變；同一廠區內車號的唯一索引照舊。
+    statements: ["ALTER TABLE lifts DROP INDEX IF EXISTS uq_lifts_serial_number"],
+  },
 ];
 
 /**

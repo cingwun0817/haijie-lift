@@ -243,11 +243,6 @@ function toReservationDay(r: ReservationDayRow): ReservationDay {
   };
 }
 
-/** 違反的是自走車的哪一個唯一索引：出廠序號，或同一廠區內的車號 */
-function liftUniqueField(message: string): UniqueField {
-  return message.includes("uq_lifts_serial_number") ? "serialNumber" : "code";
-}
-
 const REPAIR_COLUMNS =
   "id, lift_id, site_id, reporter_id, description, status, created_at, resolution, resolved_at, resolved_by_type, resolved_by_id";
 
@@ -321,15 +316,12 @@ function isDuplicateEntry(err: unknown): boolean {
   return typeof err === "object" && err !== null && (err as { code?: string }).code === "ER_DUP_ENTRY";
 }
 
-/** field 是固定的約束，或依違反的索引名稱（在錯誤訊息裡）決定約束的函式 */
-async function rethrowUnique<T>(field: UniqueField | ((message: string) => UniqueField), run: () => Promise<T>): Promise<T> {
+/** 資料庫回報唯一索引重複時，換成 field 的唯一性錯誤 */
+async function rethrowUnique<T>(field: UniqueField, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (err) {
-    if (isDuplicateEntry(err)) {
-      const message = String((err as { message?: string }).message ?? "");
-      throw new UniqueViolationError(typeof field === "string" ? field : field(message));
-    }
+    if (isDuplicateEntry(err)) throw new UniqueViolationError(field);
     throw err;
   }
 }
@@ -388,7 +380,7 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
 
   const lifts: Store["lifts"] = {
     async insert(input) {
-      const [res] = await rethrowUnique(liftUniqueField, () =>
+      const [res] = await rethrowUnique("code", () =>
         db.query<ResultSetHeader>("INSERT INTO lifts (site_id, serial_number, code, name, note, status) VALUES (?, ?, ?, ?, ?, ?)", [
           input.siteId,
           input.serialNumber,
@@ -407,7 +399,7 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
       if (entries.length > 0) {
         // 欄位名稱來自 LIFT_PATCH_COLUMNS 的固定對照，不是使用者輸入
         const sets = entries.map(([column]) => `${column} = ?`).join(", ");
-        await rethrowUnique(liftUniqueField, () =>
+        await rethrowUnique("code", () =>
           db.query(`UPDATE lifts SET ${sets} WHERE id = ?`, [...entries.map(([, v]) => v), id]),
         );
       }
@@ -429,9 +421,9 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
       ]);
       return rows[0] ? toLift(rows[0]) : null;
     },
-    async findBySerialNumber(serialNumber) {
-      const [rows] = await db.query<LiftRow[]>(`SELECT ${LIFT_COLUMNS} FROM lifts WHERE serial_number = ?`, [serialNumber]);
-      return rows[0] ? toLift(rows[0]) : null;
+    async listBySerialNumber(serialNumber) {
+      const [rows] = await db.query<LiftRow[]>(`SELECT ${LIFT_COLUMNS} FROM lifts WHERE serial_number = ? ORDER BY id`, [serialNumber]);
+      return rows.map(toLift);
     },
     async list() {
       // 沒有車號（進場檢查中）的排在最後

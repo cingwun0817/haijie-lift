@@ -119,6 +119,13 @@ describe("自走車列表的篩選", () => {
     expect(ids(filterLifts(withPending, sites, { siteId: "all", statuses: ["maintenance"], keyword: "" }))).toEqual([3, 5]);
   });
 
+  it("用出廠序號搜尋時，同序號的車全部列出，已除役的顯示狀態是已除役", () => {
+    const rentedAgain: Lift = { ...pending, id: 7, serialNumber: retired.serialNumber };
+    const elsewhere: Lift = { ...south, id: 8, code: "S-02", serialNumber: retired.serialNumber };
+    const found = filterLifts([...all, rentedAgain, elsewhere], sites, { siteId: "all", statuses: [], keyword: retired.serialNumber });
+    expect(found.map((l) => [l.id, liftDisplayStatus(l)])).toEqual([[8, "maintenance"], [4, "retired"], [7, "pending_check"]]);
+  });
+
   it("廠區、狀態、關鍵字三者同時套用", () => {
     expect(ids(filterLifts(all, sites, { siteId: 1, statuses: ["pending_check"], keyword: "進場檢查中" }))).toEqual([2]);
     expect(ids(filterLifts(all, sites, { siteId: 1, statuses: [], keyword: "進場檢查中" }))).toEqual([2]);

@@ -5,12 +5,12 @@ import { FieldHint } from "./field-hint";
 import { LIFT_CODE_RETIRED_HINT, liftCodeHint, RESERVE_DATES_HINT, REASSIGN_LIFT_HINT, MANAGE_DAYS_HINT, serialNumberHint } from "./field-hints";
 
 describe("欄位旁的 ⓘ 提示說明", () => {
-  it("新增自走車的出廠序號：出廠就有、全系統不能重複，已除役的車也算", () => {
-    expect(serialNumberHint("create")).toBe("車子出廠就有的編號，全系統不能重複（已除役的車也算）");
+  it("新增自走車的出廠序號：出廠就有、不能和未除役的車重複", () => {
+    expect(serialNumberHint("create")).toBe("車子出廠就有的編號，不能和未除役的車重複");
   });
 
   it("編輯自走車的出廠序號：能修正的人看到只在填錯時修正，其他人看到請最高管理者修正", () => {
-    expect(serialNumberHint("correct")).toBe("車子出廠就有的編號，只在填錯時修正；全系統不能重複（已除役的車也算）");
+    expect(serialNumberHint("correct")).toBe("車子出廠就有的編號，只在填錯時修正；不能和其他未除役的車重複");
     expect(serialNumberHint("readonly")).toBe("車子出廠就有的編號，不能修改；填錯時請最高管理者修正");
   });
 
