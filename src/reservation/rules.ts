@@ -93,11 +93,6 @@ function liftCodeTaken(site: Site, code: string, holder: Lift | null): RuleError
   return { code: "lift_code_taken", message: `${site.name}已經有車號「${code}」的自走車${retired}` };
 }
 
-/** 出廠序號已經用在別台未除役的車 */
-function liftSerialTaken(serialNumber: string, holder: Lift, site: Site | null): RuleError {
-  return { code: "lift_serial_taken", message: `出廠序號「${serialNumber}」已經用在自走車 ${labelOf(holder, site)}` };
-}
-
 /** 出廠序號：去掉頭尾空白後必填，最長 LIFT_NUMBER_MAX_LENGTH 個字 */
 function validateSerialNumber(raw: string): { ok: true; serialNumber: string } | { ok: false; error: RuleError } {
   const serialNumber = raw.trim();
@@ -721,8 +716,11 @@ const UNCHARGED_LIFT_GONE: RuleError = { code: "lift_unavailable", message: "找
 
 export type SiteInput = { name: string };
 
+/** 新增或修正出廠序號時：有其他未除役的車用同一個序號，要 duplicateSerialConfirmed 才會儲存，否則回傳 lift_serial_unconfirmed 和那些車 */
+export type SerialNumberConfirmation = { duplicateSerialConfirmed?: boolean };
+
 /** 新增自走車：出廠序號必填；車號可以空著（進場檢查中） */
-export type CreateLiftInput = { siteId: number; serialNumber: string; code?: string; name: string; note: string };
+export type CreateLiftInput = { siteId: number; serialNumber: string; code?: string; name: string; note: string } & SerialNumberConfirmation;
 /**
  * 管理者修改名稱、備註和車號；code 沒有給（undefined）時車號不變。
  * 出廠序號只能由最高管理者修正（correctLiftSerialNumber），廠區只能用換廠區（moveLift）改
@@ -829,10 +827,19 @@ export function createReservationRules(store: Store) {
     return cancelled.sort((a, b) => compareReservations(a.reservation, b.reservation));
   }
 
-  /** 新增或修正成這個出廠序號時，有未除役的車用同一個序號就擋下；已除役的車（例如已經還給出租公司）不算 */
+  /**
+   * 新增或修正成這個出廠序號時，有未除役的車用同一個序號就要先確認，回傳是哪幾台；
+   * 已除役的車（例如已經還給出租公司）不算
+   */
   async function checkSerialNumber(tx: Store, serialNumber: string): Promise<RuleError | null> {
-    const holder = (await tx.lifts.listBySerialNumber(serialNumber)).find((l) => l.status !== "retired");
-    return holder ? liftSerialTaken(serialNumber, holder, await tx.sites.findById(holder.siteId)) : null;
+    const holders = (await tx.lifts.listBySerialNumber(serialNumber)).filter((l) => l.status !== "retired");
+    if (holders.length === 0) return null;
+    const siteNames = new Map((await tx.sites.list()).map((s) => [s.id, s.name]));
+    return {
+      code: "lift_serial_unconfirmed",
+      message: `已經有未除役的自走車用出廠序號「${serialNumber}」，確認後才能儲存`,
+      sameSerialLifts: holders.map((l) => ({ siteName: siteNames.get(l.siteId) ?? "", code: l.code })),
+    };
   }
 
   /** 儲存丟出車號重複的錯誤時（並發時才會發生），換成給人看的原因 */
@@ -979,7 +986,7 @@ export function createReservationRules(store: Store) {
 
   const commands = {
     /**
-     * 新增自走車到某個使用中的廠區：出廠序號必填，不能和未除役的車重複（已除役的車不算）；
+     * 新增自走車到某個使用中的廠區：出廠序號必填，和未除役的車重複時要先確認（見 SerialNumberConfirmation）；
      * 車號可以空著（進場檢查中），有填時在同一廠區內不能重複；廠區未除役的車（含進場檢查中）最多 SITE_LIFT_LIMIT 台
      */
     async createLift(ctx: CommandContext, raw: CreateLiftInput): Promise<CommandResult<Lift>> {
@@ -1000,11 +1007,12 @@ export function createReservationRules(store: Store) {
           if (site.status !== "active") return siteDisabled(site);
           const codeHolder = input.code === null ? null : await tx.lifts.findByCode(site.id, input.code);
           if (input.code !== null && codeHolder) return liftCodeTaken(site, input.code, codeHolder);
-          const serialTaken = await checkSerialNumber(tx, input.serialNumber);
-          if (serialTaken) return serialTaken;
           // 廠區鎖讓同一個廠區的新增、換入排隊，所以這裡數到的車包含先完成的那幾筆
           const full = checkSiteHasRoom(site, await tx.lifts.list());
           if (full) return full;
+          // 其他檢查都通過才要求確認，不會確認後又被擋下
+          const unconfirmed = raw.duplicateSerialConfirmed ? null : await checkSerialNumber(tx, input.serialNumber);
+          if (unconfirmed) return unconfirmed;
           const lift = await tx.lifts.insert({ ...input, siteId: site.id, status: "available" });
           await tx.auditLog.append({
             occurredAt: ctx.now,
@@ -1173,10 +1181,15 @@ export function createReservationRules(store: Store) {
     },
 
     /**
-     * 最高管理者（和系統管理員）修正填錯的出廠序號：不能和其他未除役的車重複（已除役的車不算），寫入操作紀錄。
+     * 最高管理者（和系統管理員）修正填錯的出廠序號，寫入操作紀錄；和其他未除役的車重複時要先確認（見 SerialNumberConfirmation）。
      * 已除役的車不能修正；和目前的出廠序號相同時不做任何修改，也不寫操作紀錄。之前的預約和操作紀錄仍然是當時的出廠序號。
      */
-    async correctLiftSerialNumber(ctx: CommandContext, liftId: number, raw: string): Promise<CommandResult<Lift>> {
+    async correctLiftSerialNumber(
+      ctx: CommandContext,
+      liftId: number,
+      raw: string,
+      { duplicateSerialConfirmed = false }: SerialNumberConfirmation = {},
+    ): Promise<CommandResult<Lift>> {
       const op = await authorize(ctx, "lifts.correct_serial");
       if ("code" in op) return fail(op);
       const serial = validateSerialNumber(raw);
@@ -1187,8 +1200,8 @@ export function createReservationRules(store: Store) {
         if (!before) return liftNotFound();
         if (before.status === "retired") return liftRetired(before, await tx.sites.findById(before.siteId), "不能修正出廠序號");
         if (before.serialNumber === serialNumber) return before;
-        const serialTaken = await checkSerialNumber(tx, serialNumber);
-        if (serialTaken) return serialTaken;
+        const unconfirmed = duplicateSerialConfirmed ? null : await checkSerialNumber(tx, serialNumber);
+        if (unconfirmed) return unconfirmed;
         const after = await tx.lifts.update(liftId, { serialNumber });
         if (!after) return liftNotFound();
         await tx.auditLog.append({

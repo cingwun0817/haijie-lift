@@ -755,7 +755,7 @@ export type RuleErrorCode =
   | "site_has_lifts"
   | "site_full"
   | "lift_code_taken"
-  | "lift_serial_taken"
+  | "lift_serial_unconfirmed"
   | "lift_not_found"
   | "user_not_found"
   | "line_user_taken"
@@ -787,12 +787,17 @@ export type RuleErrorCode =
   | "forbidden"
   | "invalid_input";
 
+/** 出廠序號重複時，提示裡的一台車：廠區名稱和車號（null 是進場檢查中） */
+export type SameSerialLift = { siteName: string; code: string | null };
+
 export type RuleError = {
   code: RuleErrorCode;
   /** 給人看的原因 */
   message: string;
   /** 預約一段日期時卡住的日期（依日期排序）；只有 lift_taken 會帶 */
   blockedDates?: string[];
+  /** 用同一個出廠序號的其他未除役的車（依新增順序）；只有 lift_serial_unconfirmed 會帶 */
+  sameSerialLifts?: SameSerialLift[];
 };
 
 export type CommandResult<T> =

@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import type { CreateLiftInput, UpdateLiftInput } from "@/reservation/rules";
+import type { CreateLiftInput, SerialNumberConfirmation, UpdateLiftInput } from "@/reservation/rules";
 import type { LiftStatus, RuleError } from "@/reservation/types";
 import { app } from "@/server/app";
 import { adminContext, asString } from "../admin-context";
@@ -17,6 +17,7 @@ export async function createLiftAction(input: CreateLiftInput): Promise<LiftActi
     code: asString(input?.code),
     name: asString(input?.name),
     note: asString(input?.note),
+    duplicateSerialConfirmed: input?.duplicateSerialConfirmed === true,
   });
   if (!result.ok) return result;
   revalidatePath("/admin", "layout");
@@ -37,9 +38,15 @@ export async function updateLiftAction(liftId: number, input: UpdateLiftInput): 
 }
 
 /** 最高管理者修正出廠序號 */
-export async function correctLiftSerialNumberAction(liftId: number, serialNumber: string): Promise<LiftActionResult> {
+export async function correctLiftSerialNumberAction(
+  liftId: number,
+  serialNumber: string,
+  confirmation: SerialNumberConfirmation,
+): Promise<LiftActionResult> {
   const ctx = await adminContext();
-  const result = await app().rules.commands.correctLiftSerialNumber(ctx, Number(liftId), asString(serialNumber));
+  const result = await app().rules.commands.correctLiftSerialNumber(ctx, Number(liftId), asString(serialNumber), {
+    duplicateSerialConfirmed: confirmation?.duplicateSerialConfirmed === true,
+  });
   if (!result.ok) return result;
   revalidatePath("/admin", "layout");
   return { ok: true };

@@ -214,6 +214,16 @@ describe("換廠區：今天起還有預約", () => {
     });
   });
 
+  it("換廠區不受出廠序號影響：新廠區已經有同序號的未除役車時照樣換過去", async () => {
+    const moving = await lift(north, "SN-1", "A-01");
+    await store.lifts.insert({ siteId: south.id, serialNumber: "SN-1", code: "S-01", name: "車", note: "", status: "available" });
+
+    expect(await rules.commands.moveLift(admin, moving.id, { siteId: south.id, code: "S-02" })).toMatchObject({
+      ok: true,
+      value: { status: "moved", lift: { id: moving.id, siteId: south.id, serialNumber: "SN-1", code: "S-02" } },
+    });
+  });
+
   it("換廠區後，過去的預約和操作紀錄仍然顯示當時的廠區和車號，另外附上出廠序號", async () => {
     const a01 = await lift(north, "SN-1", "A-01");
     const ming = await user("王小明");

@@ -1,4 +1,4 @@
-import { RESERVATION_MAX_DAYS } from "@/reservation/types";
+import { liftLabel, RESERVATION_MAX_DAYS, type SameSerialLift } from "@/reservation/types";
 
 /**
  * 規則比較多的欄位，標籤旁 ⓘ 的說明文字（#149）。簡單的欄位（名字、電話、備註等）不加。
@@ -8,14 +8,19 @@ import { RESERVATION_MAX_DAYS } from "@/reservation/types";
 export function serialNumberHint(mode: "create" | "correct" | "readonly" | "retired"): string {
   switch (mode) {
     case "create":
-      return "車子出廠就有的編號，不能和未除役的車重複";
+      return "車子出廠就有的編號；和未除役的車重複時，要先確認才能儲存";
     case "correct":
-      return "車子出廠就有的編號，只在填錯時修正；不能和其他未除役的車重複";
+      return "車子出廠就有的編號，只在填錯時修正；和其他未除役的車重複時，要先確認才能儲存";
     case "readonly":
       return "車子出廠就有的編號，不能修改；填錯時請最高管理者修正";
     case "retired":
       return "車子出廠就有的編號；已除役的車不能修改";
   }
+}
+
+/** 出廠序號和其他未除役的車重複時的提示：列出全部那些車的廠區和車號，沒有車號的顯示「進場檢查中」 */
+export function sameSerialPrompt(lifts: readonly SameSerialLift[]): string {
+  return `${lifts.map((l) => liftLabel(l.siteName, l.code)).join("、")} 也是這個出廠序號，確定要儲存嗎？`;
 }
 
 /** 車號：currentCode 是目前的車號，新增、進場檢查中和換廠區時是 null（可以先空著） */

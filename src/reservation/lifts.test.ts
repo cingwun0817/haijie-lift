@@ -225,24 +225,73 @@ describe("出廠序號與車號", () => {
     expect(latest).toMatchObject({ action: "lift.created", target: { type: "lift", id: again.id } });
   });
 
-  it("出廠序號和未除役的車重複時擋下，不同廠區也算，不寫操作紀錄；同序號裡有已除役的車時，說明寫的是未除役的那台", async () => {
+  it("新增時有未除役的車同序號：需要確認，列出全部那些車的廠區和車號，不新增、不寫操作紀錄；已除役的車不列", async () => {
     const old = await lift({ serialNumber: "SN-0001", code: "A-01" });
     await rules.commands.setLiftStatus(admin, old.id, "retired");
-    const pending = await lift({ serialNumber: "SN-0001" });
     const south = (await store.sites.insert({ name: "南廠", status: "active" })).id;
-    const logged = await rules.queries.listAuditLog();
-    const create = () => rules.commands.createLift(admin, { siteId: south, serialNumber: "SN-0001", code: "S-01", name: "新車", note: "" });
-
-    expect(await create()).toEqual({
-      ok: false,
-      error: { code: "lift_serial_taken", message: "出廠序號「SN-0001」已經用在自走車 北廠 進場檢查中" },
-    });
-    expect(await rules.queries.listLifts()).toHaveLength(2);
-    expect(await rules.queries.listAuditLog()).toEqual(logged);
-
+    await store.lifts.insert({ siteId, serialNumber: "SN-0001", code: null, name: "車", note: "", status: "available" });
     // 維修中的車也是未除役
-    await rules.commands.setLiftStatus(admin, pending.id, "maintenance");
-    expect(await create()).toMatchObject({ ok: false, error: { code: "lift_serial_taken" } });
+    await store.lifts.insert({ siteId: south, serialNumber: "SN-0001", code: "5", name: "車", note: "", status: "maintenance" });
+    const [lifts, logged] = [await rules.queries.listLifts(), await rules.queries.listAuditLog()];
+
+    expect(await rules.commands.createLift(admin, { siteId: south, serialNumber: " SN-0001 ", code: "S-01", name: "新車", note: "" })).toEqual({
+      ok: false,
+      error: {
+        code: "lift_serial_unconfirmed",
+        message: "已經有未除役的自走車用出廠序號「SN-0001」，確認後才能儲存",
+        sameSerialLifts: [
+          { siteName: "北廠", code: null },
+          { siteName: "南廠", code: "5" },
+        ],
+      },
+    });
+    expect(await rules.queries.listLifts()).toEqual(lifts);
+    expect(await rules.queries.listAuditLog()).toEqual(logged);
+  });
+
+  it("確認後可以新增和未除役的車同序號的車，不同廠區、同一廠區都可以，操作紀錄照常寫入", async () => {
+    await lift({ serialNumber: "SN-0001", code: "A-01" });
+    const south = (await store.sites.insert({ name: "南廠", status: "active" })).id;
+
+    for (const [site, code] of [[south, "S-01"], [siteId, "A-02"]] as const) {
+      const result = await rules.commands.createLift(admin, {
+        siteId: site,
+        serialNumber: "SN-0001",
+        code,
+        name: "新車",
+        note: "",
+        duplicateSerialConfirmed: true,
+      });
+
+      expect(result).toMatchObject({ ok: true, value: { siteId: site, serialNumber: "SN-0001", code } });
+      if (!result.ok) throw new Error(result.error.message);
+      const [latest] = await rules.queries.listAuditLog();
+      expect(latest).toMatchObject({
+        action: "lift.created",
+        target: { type: "lift", id: result.value.id },
+        summary: { siteId: site, serialNumber: "SN-0001", code },
+      });
+    }
+    expect((await rules.queries.listLifts()).map((l) => l.serialNumber)).toEqual(["SN-0001", "SN-0001", "SN-0001"]);
+    expect(await rules.queries.listAuditLog()).toHaveLength(3);
+  });
+
+  it("確認過重複序號，同一廠區車號重複仍然擋下", async () => {
+    await lift({ serialNumber: "SN-0001", code: "A-01" });
+
+    expect(
+      await rules.commands.createLift(admin, { siteId, serialNumber: "SN-0001", code: "A-01", name: "車", note: "", duplicateSerialConfirmed: true }),
+    ).toEqual({ ok: false, error: { code: "lift_code_taken", message: "北廠已經有車號「A-01」的自走車" } });
+    expect(await rules.queries.listLifts()).toHaveLength(1);
+  });
+
+  it("廠區已滿時直接擋下，不先要求確認重複序號", async () => {
+    for (let i = 0; i < 30; i++) await lift({ serialNumber: `SN-${i}` });
+
+    expect(await rules.commands.createLift(admin, { siteId, serialNumber: "SN-0", code: "", name: "車", note: "" })).toMatchObject({
+      ok: false,
+      error: { code: "site_full" },
+    });
   });
 
   it("車號可以空著（進場檢查中）；同一廠區兩台都沒有車號不衝突", async () => {
@@ -330,15 +379,10 @@ describe("出廠序號與車號", () => {
     expect((await rules.queries.findLift(created.id))?.serialNumber).toBe("SN-0001");
   });
 
-  it("最高管理者可以修正出廠序號，寫入操作紀錄；和別台車重複時擋下", async () => {
+  it("最高管理者可以修正出廠序號，寫入操作紀錄", async () => {
     const created = await lift({ serialNumber: "TEMP-1", code: "A-01" });
-    await lift({ serialNumber: "SN-0002", code: "A-02" });
     const superManager = await onPlatform("super_manager");
 
-    expect(await rules.commands.correctLiftSerialNumber(superManager, created.id, "SN-0002")).toEqual({
-      ok: false,
-      error: { code: "lift_serial_taken", message: "出廠序號「SN-0002」已經用在自走車 北廠 A-02" },
-    });
     const result = await rules.commands.correctLiftSerialNumber(superManager, created.id, " SN-0001 ");
 
     expect(result).toEqual({ ok: true, value: expect.objectContaining({ serialNumber: "SN-0001" }), notifications: [] });
@@ -350,6 +394,44 @@ describe("出廠序號與車號", () => {
       target: { type: "lift", id: created.id },
       summary: { siteId, code: "A-01", before: { serialNumber: "TEMP-1" }, after: { serialNumber: "SN-0001" } },
     });
+  });
+
+  it("修正成和其他未除役的車相同的出廠序號：需要確認，不修改、不寫操作紀錄；確認後儲存，操作紀錄記下修改前後的序號", async () => {
+    const created = await lift({ serialNumber: "TEMP-1", code: "A-01" });
+    await lift({ serialNumber: "SN-0002", code: "A-02" });
+    const superManager = await onPlatform("super_manager");
+    const logged = await rules.queries.listAuditLog();
+
+    expect(await rules.commands.correctLiftSerialNumber(superManager, created.id, "SN-0002")).toEqual({
+      ok: false,
+      error: {
+        code: "lift_serial_unconfirmed",
+        message: "已經有未除役的自走車用出廠序號「SN-0002」，確認後才能儲存",
+        sameSerialLifts: [{ siteName: "北廠", code: "A-02" }],
+      },
+    });
+    expect(await rules.queries.findLift(created.id)).toEqual(created);
+    expect(await rules.queries.listAuditLog()).toEqual(logged);
+
+    expect(
+      await rules.commands.correctLiftSerialNumber(superManager, created.id, "SN-0002", { duplicateSerialConfirmed: true }),
+    ).toMatchObject({ ok: true, value: { id: created.id, serialNumber: "SN-0002" } });
+    const [latest, ...rest] = await rules.queries.listAuditLog();
+    expect(rest).toEqual(logged);
+    expect(latest).toMatchObject({
+      action: "lift.updated",
+      target: { type: "lift", id: created.id },
+      summary: { before: { serialNumber: "TEMP-1" }, after: { serialNumber: "SN-0002" } },
+    });
+  });
+
+  it("有其他未除役的車同序號時，用這台車自己原本的序號儲存不需要確認，不多寫操作紀錄", async () => {
+    await lift({ serialNumber: "SN-0001", code: "A-01" });
+    const same = await store.lifts.insert({ siteId, serialNumber: "SN-0001", code: "A-02", name: "車", note: "", status: "available" });
+    const logged = await rules.queries.listAuditLog();
+
+    expect(await rules.commands.correctLiftSerialNumber(admin, same.id, "SN-0001")).toEqual({ ok: true, value: same, notifications: [] });
+    expect(await rules.queries.listAuditLog()).toEqual(logged);
   });
 
   it("修正成和已除役車相同的出廠序號時直接儲存；再用這台車自己的序號儲存也不會被擋下，不多寫操作紀錄", async () => {
