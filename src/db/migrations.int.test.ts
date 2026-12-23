@@ -409,7 +409,7 @@ describe("migration 0013_lift_serial_number", () => {
     ]);
   });
 
-  it("升級後車號可以空著；出廠序號全系統唯一（已除役的車也算）", async () => {
+  it("升級後車號可以空著", async () => {
     await seedBeforeSerialNumbers();
     await migrate(db.pool);
     const store = createMariaDbStore(db.pool);
@@ -417,9 +417,6 @@ describe("migration 0013_lift_serial_number", () => {
     const a = await store.lifts.insert({ siteId: 1, serialNumber: "SN-100", code: null, name: "新車", note: "", status: "available" });
     const b = await store.lifts.insert({ siteId: 1, serialNumber: "SN-101", code: null, name: "新車二", note: "", status: "available" });
     expect([a.code, b.code]).toEqual([null, null]);
-    await expect(
-      store.lifts.insert({ siteId: 2, serialNumber: "TEMP-3", code: "C-01", name: "重複", note: "", status: "available" }),
-    ).rejects.toMatchObject({ field: "serialNumber" });
   });
 
   it("升級後，換廠區取消的日子可以記下原因", async () => {
@@ -532,5 +529,86 @@ describe("migration 0018_reservation_notifications_reserved", () => {
     expect(await store.reservationNotifications.latest([first, second])).toEqual(before);
     await store.reservationNotifications.insert([{ reservationId: third, event: "reserved", result: "sent", occurredAt: at }]);
     expect(await store.reservationNotifications.latest([third])).toEqual([expect.objectContaining({ event: "reserved", result: "sent" })]);
+  });
+});
+
+describe("migration 0019_lift_serial_number_repeatable", () => {
+  beforeEach(async () => {
+    await migrateUntil("0018_reservation_notifications_reserved");
+  });
+
+  afterAll(async () => {
+    await migrate(db.pool);
+    await db.reset();
+  });
+
+  /** 0018 時的資料：北廠一台使用中、一台已除役的車，已除役的車有一筆過去的預約 */
+  async function seedLifts() {
+    await db.pool.query(`INSERT INTO sites (id, name) VALUES (1, '北廠')`);
+    await db.pool.query(
+      `INSERT INTO lifts (id, site_id, serial_number, code, name, note, status) VALUES
+       (1, 1, 'SN-1', 'A-01', '一號車', '停在 B1', 'available'), (2, 1, 'SN-2', 'A-02', '舊車', '', 'retired')`,
+    );
+    await db.pool.query(
+      `INSERT INTO users (id, line_user_id, name, status, note, created_at) VALUES (1, 'U1', '王小明', 'active', '', NOW(3))`,
+    );
+    await db.pool.query(
+      `INSERT INTO reservations (id, start_date, end_date, lift_id, site_id, lift_code, lift_serial_number, user_id, created_at, created_by_type, created_by_id, note)
+       VALUES (11, '2026-12-01', '2026-12-01', 2, 1, 'A-02', 'SN-2', 1, NOW(3), 'user', 1, '')`,
+    );
+    await db.pool.query(
+      `INSERT INTO reservation_days (reservation_id, date, lift_id, site_id, user_id, status) VALUES (11, '2026-12-01', 2, 1, 1, 'active')`,
+    );
+  }
+
+  /** 自走車和預約的整列內容 */
+  async function rows() {
+    const [lifts] = await db.pool.query("SELECT * FROM lifts ORDER BY id");
+    const [reservations] = await db.pool.query("SELECT * FROM reservations ORDER BY id");
+    const [days] = await db.pool.query("SELECT * FROM reservation_days ORDER BY reservation_id, date");
+    return { lifts, reservations, days };
+  }
+
+  async function liftIndexes(): Promise<string[]> {
+    const [found] = await db.pool.query<(RowDataPacket & { name: string })[]>(
+      `SELECT DISTINCT index_name AS name FROM information_schema.statistics
+       WHERE table_schema = DATABASE() AND table_name = 'lifts' ORDER BY index_name`,
+    );
+    return found.map((r) => r.name);
+  }
+
+  async function serialNumberColumn() {
+    const [found] = await db.pool.query<RowDataPacket[]>(
+      `SELECT column_type AS type, is_nullable AS nullable, collation_name AS collation FROM information_schema.columns
+       WHERE table_schema = DATABASE() AND table_name = 'lifts' AND column_name = 'serial_number'`,
+    );
+    return found[0];
+  }
+
+  it("只拿掉出廠序號的唯一索引，欄位和現有資料不變；已有資料時重跑也不出錯", async () => {
+    await seedLifts();
+    const [dataBefore, indexesBefore, columnBefore] = [await rows(), await liftIndexes(), await serialNumberColumn()];
+    expect(indexesBefore).toContain("uq_lifts_serial_number");
+
+    await migrate(db.pool);
+    const added = migrations.find((m) => m.id === "0019_lift_serial_number_repeatable")!;
+    for (const sql of added.statements) await db.pool.query(sql);
+
+    expect(await liftIndexes()).toEqual(indexesBefore.filter((name) => name !== "uq_lifts_serial_number"));
+    expect(await serialNumberColumn()).toEqual(columnBefore);
+    expect(await rows()).toEqual(dataBefore);
+  });
+
+  it("升級後可以存入和現有的車同序號的車；同一廠區內車號仍然不能重複", async () => {
+    await seedLifts();
+    await migrate(db.pool);
+    const store = createMariaDbStore(db.pool);
+
+    const again = await store.lifts.insert({ siteId: 1, serialNumber: "SN-2", code: null, name: "新車", note: "", status: "available" });
+
+    expect((await store.lifts.listBySerialNumber("SN-2")).map((l) => [l.id, l.status])).toEqual([[2, "retired"], [again.id, "available"]]);
+    await expect(
+      store.lifts.insert({ siteId: 1, serialNumber: "SN-3", code: "A-02", name: "重複", note: "", status: "available" }),
+    ).rejects.toMatchObject({ field: "code" });
   });
 });

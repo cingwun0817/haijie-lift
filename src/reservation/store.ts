@@ -85,11 +85,11 @@ export type NewAuditEntry = {
 export type Admin = { id: number; username: string; passwordHash: string };
 
 /**
- * 違反的唯一性約束：廠區名稱（siteName）、同一廠區內的車號（code）、出廠序號（serialNumber）、LINE user ID、管理者帳號，
+ * 違反的唯一性約束：廠區名稱（siteName）、同一廠區內的車號（code）、LINE user ID、管理者帳號，
  * 以及有效預約日的「同一台自走車同一天」（liftDate）。同一位使用者同一天可以有多台車的預約（ADR-0003）。
  * 未撤銷的未充電違規的「同一台自走車同一個使用日」（liftUsageDate）。
  */
-export type UniqueField = "siteName" | "code" | "serialNumber" | "lineUserId" | "username" | "liftDate" | "liftUsageDate" | "userMonth";
+export type UniqueField = "siteName" | "code" | "lineUserId" | "username" | "liftDate" | "liftUsageDate" | "userMonth";
 
 /** 違反唯一性約束（例如車號重複）時，儲存實作丟出這個錯誤。 */
 export class UniqueViolationError extends Error {
@@ -126,10 +126,10 @@ export interface Store {
   lifts: {
     /**
      * 同一廠區內車號重複時丟出 UniqueViolationError("code")（沒有車號的車不互相衝突）；
-     * 出廠序號和任何一台車（包括已除役的）重複時丟出 UniqueViolationError("serialNumber")
+     * 出廠序號可以重複
      */
     insert(lift: NewLift): Promise<Lift>;
-    /** 找不到時回傳 null；車號、出廠序號重複時同 insert */
+    /** 找不到時回傳 null；車號重複時同 insert */
     update(id: number, patch: LiftPatch): Promise<Lift | null>;
     findById(id: number): Promise<Lift | null>;
     /**
@@ -139,8 +139,8 @@ export interface Store {
     lock(id: number): Promise<Lift | null>;
     /** 某個廠區內車號相同的自走車 */
     findByCode(siteId: number, code: string): Promise<Lift | null>;
-    /** 出廠序號相同的自走車（包括已除役的；區分大小寫） */
-    findBySerialNumber(serialNumber: string): Promise<Lift | null>;
+    /** 出廠序號相同的所有自走車（包括已除役的；區分大小寫），依 id 排序 */
+    listBySerialNumber(serialNumber: string): Promise<Lift[]>;
     /** 依車號、再依 id 排序；沒有車號（進場檢查中）的排在最後 */
     list(): Promise<Lift[]>;
   };

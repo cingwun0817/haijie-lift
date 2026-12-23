@@ -52,13 +52,12 @@ function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** 自走車和其他車的車號（同一廠區內，沒有車號的不衝突）或出廠序號重複時丟出唯一性錯誤 */
+/** 自走車和其他車的車號（同一廠區內，沒有車號的不衝突）重複時丟出唯一性錯誤；出廠序號可以重複 */
 function checkLiftUnique(lifts: readonly Lift[], lift: Omit<Lift, "id">, exceptId: number | null): void {
   const others = lifts.filter((l) => l.id !== exceptId);
   if (lift.code !== null && others.some((l) => l.siteId === lift.siteId && l.code === lift.code)) {
     throw new UniqueViolationError("code");
   }
-  if (others.some((l) => l.serialNumber === lift.serialNumber)) throw new UniqueViolationError("serialNumber");
 }
 
 function cloneState(s: State): State {
@@ -184,9 +183,11 @@ export function createMemoryStore(): Store {
         const lift = state.lifts.find((l) => l.siteId === siteId && l.code === code);
         return lift ? { ...lift } : null;
       },
-      async findBySerialNumber(serialNumber) {
-        const lift = state.lifts.find((l) => l.serialNumber === serialNumber);
-        return lift ? { ...lift } : null;
+      async listBySerialNumber(serialNumber) {
+        return state.lifts
+          .filter((l) => l.serialNumber === serialNumber)
+          .map((l) => ({ ...l }))
+          .sort((a, b) => a.id - b.id);
       },
       async list() {
         return state.lifts.map((l) => ({ ...l })).sort((a, b) => compareLiftCode(a.code, b.code) || a.id - b.id);

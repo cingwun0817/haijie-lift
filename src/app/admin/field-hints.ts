@@ -8,9 +8,9 @@ import { RESERVATION_MAX_DAYS } from "@/reservation/types";
 export function serialNumberHint(mode: "create" | "correct" | "readonly" | "retired"): string {
   switch (mode) {
     case "create":
-      return "車子出廠就有的編號，全系統不能重複（已除役的車也算）";
+      return "車子出廠就有的編號，不能和未除役的車重複";
     case "correct":
-      return "車子出廠就有的編號，只在填錯時修正；全系統不能重複（已除役的車也算）";
+      return "車子出廠就有的編號，只在填錯時修正；不能和其他未除役的車重複";
     case "readonly":
       return "車子出廠就有的編號，不能修改；填錯時請最高管理者修正";
     case "retired":
