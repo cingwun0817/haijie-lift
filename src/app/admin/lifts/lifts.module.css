@@ -38,12 +38,18 @@
 
 .mobileFilterRow {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
 }
 
 .mobileFilterRow > * {
-  flex: 1;
+  flex: 1 1 88px;
   min-width: 0;
+}
+
+/* 狀態篩選比較寬，放得下「全部（不含已除役）」；螢幕太窄時換到下一行 */
+.mobileFilterRow > :last-child {
+  flex-basis: 200px;
 }
 
 .statDot {
@@ -51,6 +57,11 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
+}
+
+.statNote {
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 /* 手機的狀態統計：一行小字，放不下時橫向捲動，不換行 */
