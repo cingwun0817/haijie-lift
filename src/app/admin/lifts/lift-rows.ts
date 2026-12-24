@@ -30,15 +30,15 @@ const LIFT_DISPLAY_STATUS_TEXT: Record<LiftDisplayStatus, string> = {
 export const LIFT_DISPLAY_STATUS_HELP: readonly { status: LiftDisplayStatus; label: string; text: string }[] =
   LIFT_DISPLAY_STATUS_ORDER.map((status) => ({ status, label: LIFT_DISPLAY_STATUS_LABEL[status], text: LIFT_DISPLAY_STATUS_TEXT[status] }));
 
-/** 狀態統計的一項：全部，或某個顯示狀態的台數 */
-export type LiftStat = { key: "all" | LiftDisplayStatus; label: string; value: number };
+/** 狀態統計的一項：全部（未除役的車），或某個顯示狀態的台數；note 是標籤旁邊的小字 */
+export type LiftStat = { key: "all" | LiftDisplayStatus; label: string; value: number; note?: string };
 
-/** 自走車頁上方的狀態統計：全部加上四個顯示狀態的台數；電腦版的統計卡片和手機的一行統計共用 */
+/** 自走車頁上方的狀態統計：全部（不含已除役）加上四個顯示狀態的台數；電腦版的統計卡片和手機的一行統計共用 */
 export function liftStats(lifts: Pick<Lift, "status" | "code">[]): LiftStat[] {
   const counts: Record<LiftDisplayStatus, number> = { available: 0, pending_check: 0, maintenance: 0, retired: 0 };
   for (const lift of lifts) counts[liftDisplayStatus(lift)]++;
   return [
-    { key: "all", label: "全部", value: lifts.length },
+    { key: "all", label: "全部", value: lifts.length - counts.retired, note: "不含已除役" },
     ...LIFT_DISPLAY_STATUS_ORDER.map((status) => ({ key: status, label: LIFT_DISPLAY_STATUS_LABEL[status], value: counts[status] })),
   ];
 }
@@ -60,18 +60,46 @@ export function liftOptionLabel(lift: Pick<Lift, "code" | "serialNumber">, siteN
   return `${liftLabel(siteName, lift.code)}（${lift.serialNumber}）`;
 }
 
-/** 列表的篩選條件：廠區可以是「全部」；顯示狀態可以選好幾個，沒有選（空陣列）就是「全部」 */
+/** 列表的篩選條件：廠區可以是「全部」；顯示狀態可以選好幾個，沒有選（空陣列）時不列已除役的車，有關鍵字時才一起列出 */
 export type LiftFilter = { siteId: number | "all"; statuses: LiftDisplayStatus[]; keyword: string };
 
-/** 依廠區、顯示狀態、關鍵字篩出自走車，依廠區的順序排列；表格和手機的卡片清單共用 */
+/** 顯示狀態的篩選：有選時照選的列；沒選時不列已除役的車，除非有輸入關鍵字（同出廠序號的車要全部找得到） */
+function matchesLiftStatuses(lift: Lift, { statuses, keyword }: LiftFilter): boolean {
+  if (statuses.length > 0) return statuses.includes(liftDisplayStatus(lift));
+  return lift.status !== "retired" || keyword.trim() !== "";
+}
+
+/** 還在做進場檢查的車：沒有車號、未除役。維修中的也算（畫面上的狀態顯示維修中），一樣還要補車號 */
+function isPendingCheck(lift: Pick<Lift, "status" | "code">): boolean {
+  return lift.code === null && lift.status !== "retired";
+}
+
+/** 車號的自然排序：數字部分照數值比（2 在 10 前面，A2 在 A10 前面） */
+const CODE_ORDER = new Intl.Collator("zh-Hant", { numeric: true });
+
+/** 同廠區內車號的順序；沒有車號的（只剩已除役的車）排最後 */
+function compareLiftCodes(a: string | null, b: string | null): number {
+  if (a === null || b === null) return Number(a === null) - Number(b === null);
+  return CODE_ORDER.compare(a, b);
+}
+
+/**
+ * 依廠區、顯示狀態、關鍵字篩出自走車；表格和手機的卡片清單共用。
+ * 進場檢查中的車排最前面（不分廠區，越晚新增的越前面），其餘依廠區的順序、同廠區內依車號排
+ */
 export function filterLifts(lifts: Lift[], sites: Pick<Site, "id" | "name">[], filter: LiftFilter): Lift[] {
   const names = new Map(sites.map((s) => [s.id, s.name]));
   const order = new Map(sites.map((s, i) => [s.id, i]));
   return lifts
     .filter((l) => filter.siteId === "all" || l.siteId === filter.siteId)
-    .filter((l) => filter.statuses.length === 0 || filter.statuses.includes(liftDisplayStatus(l)))
+    .filter((l) => matchesLiftStatuses(l, filter))
     .filter((l) => matchesLiftKeyword(l, names.get(l.siteId) ?? "", filter.keyword))
-    .sort((a, b) => (order.get(a.siteId) ?? 0) - (order.get(b.siteId) ?? 0));
+    .sort((a, b) => {
+      const [aPending, bPending] = [isPendingCheck(a), isPendingCheck(b)];
+      if (aPending !== bPending) return aPending ? -1 : 1;
+      if (aPending) return b.id - a.id;
+      return (order.get(a.siteId) ?? 0) - (order.get(b.siteId) ?? 0) || compareLiftCodes(a.code, b.code);
+    });
 }
 
 /** 一台車可以做的操作：編輯、換廠區，再加上可以改成的狀態 */

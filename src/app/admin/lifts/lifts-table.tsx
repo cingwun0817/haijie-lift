@@ -204,13 +204,24 @@ function StatDot({ stat }: { stat: LiftStat }) {
   return <span className={styles.statDot} style={{ background: STATUS[stat.key].dot }} />;
 }
 
+/** 統計標籤旁邊的小字，例如「全部」的「不含已除役」 */
+function StatNote({ stat }: { stat: LiftStat }) {
+  if (!stat.note) return null;
+  return (
+    <Typography.Text type="secondary" className={styles.statNote}>
+      {stat.note}
+    </Typography.Text>
+  );
+}
+
 /** 電腦版的統計卡片 */
 function StatCard({ stat }: { stat: LiftStat }) {
   return (
     <Card variant="borderless" styles={{ body: { padding: "16px 20px" } }}>
-      <Flex align="center" gap={8}>
+      <Flex align="center" wrap gap="0 8px">
         <StatDot stat={stat} />
         <Typography.Text type="secondary">{stat.label}</Typography.Text>
+        <StatNote stat={stat} />
       </Flex>
       <Typography.Title level={3} style={{ margin: "6px 0 0" }}>
         {stat.value}
@@ -227,6 +238,7 @@ function StatLine({ stats }: { stats: LiftStat[] }) {
         <span key={stat.key} className={styles.statItem}>
           <StatDot stat={stat} />
           <Typography.Text type="secondary">{stat.label}</Typography.Text>
+          <StatNote stat={stat} />
           <Typography.Text strong>{stat.value}</Typography.Text>
         </span>
       ))}
@@ -640,7 +652,7 @@ export function LiftsTable({
 
   const stats = useMemo(() => liftStats(lifts), [lifts]);
 
-  // 依廠區排列；可以篩選廠區、狀態，用廠區、車號、出廠序號、名稱或備註搜尋
+  // 進場檢查中的排最前面，其餘依廠區和車號排列；可以篩選廠區、狀態，用廠區、車號、出廠序號、名稱或備註搜尋
   const visible = useMemo(() => filterLifts(lifts, sites, filter), [lifts, sites, filter]);
 
   const openDialog = (next: NonNullable<Editing>) => {
@@ -822,14 +834,14 @@ export function LiftsTable({
                     onChange={(siteId) => changeFilter({ siteId })}
                     options={[{ value: "all", label: "全部廠區" }, ...siteOptions(sites)]}
                   />
-                  {/* 跟桌面版表頭的狀態篩選共用 filter.statuses；沒有選就是全部狀態 */}
+                  {/* 跟桌面版表頭的狀態篩選共用 filter.statuses；沒有選就是全部（不含已除役） */}
                   <Flex align="center" gap={8}>
                     <Select<LiftDisplayStatus[]>
                       aria-label="篩選狀態"
                       mode="multiple"
                       allowClear
                       maxTagCount="responsive"
-                      placeholder="全部狀態"
+                      placeholder="全部（不含已除役）"
                       value={filter.statuses}
                       onChange={(statuses) => changeFilter({ statuses })}
                       options={LIFT_DISPLAY_STATUS_ORDER.map((s) => ({ value: s, label: STATUS[s].label }))}
