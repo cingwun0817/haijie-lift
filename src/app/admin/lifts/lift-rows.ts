@@ -69,15 +69,15 @@ function matchesLiftStatuses(lift: Lift, { statuses, keyword }: LiftFilter): boo
   return lift.status !== "retired" || keyword.trim() !== "";
 }
 
-/** 還在做進場檢查的車：沒有車號、未除役。維修中的也算（畫面上的狀態顯示維修中），一樣還要補車號 */
+/** 畫面上顯示進場檢查中的車；沒有車號的維修中車顯示維修中，不算 */
 function isPendingCheck(lift: Pick<Lift, "status" | "code">): boolean {
-  return lift.code === null && lift.status !== "retired";
+  return liftDisplayStatus(lift) === "pending_check";
 }
 
 /** 車號的自然排序：數字部分照數值比（2 在 10 前面，A2 在 A10 前面） */
 const CODE_ORDER = new Intl.Collator("zh-Hant", { numeric: true });
 
-/** 同廠區內車號的順序；沒有車號的（只剩已除役的車）排最後 */
+/** 同廠區內車號的順序；沒有車號的（維修中或已除役的車）排最後 */
 function compareLiftCodes(a: string | null, b: string | null): number {
   if (a === null || b === null) return Number(a === null) - Number(b === null);
   return CODE_ORDER.compare(a, b);
