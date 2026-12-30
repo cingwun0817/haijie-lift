@@ -53,9 +53,7 @@ describe("預約列表的一列", () => {
         activeTo: "2026-12-23",
         activeDays: 4,
         liftLabel: "北廠 SN-3",
-        liftCode: "3",
         liftDetail: "3　三號車",
-        liftName: "三號車",
         userId: 7,
         userName: "王小明",
         note: "早上到",
@@ -70,7 +68,7 @@ describe("預約列表的一列", () => {
     const moved: Lift = { ...lift3, siteId: south.id, code: null };
     const row = rowOf(item(reservation({ liftCode: "3" }), moved, north));
 
-    expect(row).toEqual(expect.objectContaining({ liftLabel: "北廠 SN-3", liftCode: "3", liftDetail: "3　三號車" }));
+    expect(row).toEqual(expect.objectContaining({ liftLabel: "北廠 SN-3", liftDetail: "3　三號車" }));
   });
 
   it("出廠序號是車子現在的：修正過序號的車，舊預約也顯示新的序號，不出現預約記下的 TEMP-（#266）", () => {

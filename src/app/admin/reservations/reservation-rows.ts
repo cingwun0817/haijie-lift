@@ -29,10 +29,7 @@ export type ReservationRow = {
   liftId: number;
   /** 「預約當時的廠區＋車子現在的出廠序號」 */
   liftLabel: string;
-  /** 預約記下的車號（當時的） */
-  liftCode: string;
-  liftName: string;
-  /** 稱呼旁邊的灰字：當時的車號和車名 */
+  /** 稱呼旁邊的灰字：預約記下的車號（當時的）和車名 */
   liftDetail: string;
   siteId: number;
   userId: number;
@@ -193,8 +190,6 @@ export function reservationRow(item: ReservationListItem, today: string): Reserv
     liftId: item.lift.id,
     // 廠區和車號是預約記下的，之後這台車換廠區、換車號都不影響；出廠序號用車子現在的，修正過序號的車在舊預約上也顯示新的（#266）
     liftLabel: liftSerialLabel(item.site.name, item.lift.serialNumber),
-    liftCode: r.liftCode,
-    liftName: item.lift.name,
     liftDetail: liftCodeAndName(r.liftCode, item.lift.name),
     siteId: item.site.id,
     userId: r.userId,

@@ -85,8 +85,6 @@ describe("完成畫面", () => {
     ...reservation,
     activeDays: 3,
     siteId: 1,
-    liftCode: "3",
-    liftName: "三號車",
     status: "active",
     statusLabel: "有效",
     statusColor: "blue",
