@@ -446,10 +446,14 @@ describe("取消、改派的 LINE 通知紀錄", () => {
 
       await reassign(admin, r.id, await lift("B-02"));
 
-      expect(await onBoard()).toEqual([
-        [r.id, ["reassigned", "sent"]],
-        [s.id, null],
-      ]);
+      // 列的順序依出廠序號，這裡只看每筆預約帶出的紀錄
+      expect(await onBoard()).toEqual(
+        expect.arrayContaining([
+          [r.id, ["reassigned", "sent"]],
+          [s.id, null],
+        ]),
+      );
+      expect(await onBoard()).toHaveLength(2);
       expect(await listed(r.id)).toEqual(["reassigned", "sent", deliveredAt]);
     });
 

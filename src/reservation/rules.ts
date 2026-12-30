@@ -26,7 +26,6 @@ import {
   SITE_NAME_MAX_LENGTH,
   USER_NAME_MAX_LENGTH,
   type Actor,
-  compareLiftCode,
   compareNatural,
   liftSerialLabel,
   type AuditEntry,
@@ -2656,7 +2655,10 @@ export function createReservationRules(store: Store) {
         .filter((row) => filter.siteId === undefined || row.site.id === filter.siteId)
         .sort(
           (a, b) =>
-            (siteOrder.get(a.site.id) ?? 0) - (siteOrder.get(b.site.id) ?? 0) || compareLiftCode(a.code, b.code) || a.lift.id - b.lift.id,
+            // 同廠區依車子現在的出廠序號自然排序；舊廠區和已除役的列也一樣
+            (siteOrder.get(a.site.id) ?? 0) - (siteOrder.get(b.site.id) ?? 0) ||
+            compareNatural(a.lift.serialNumber, b.lift.serialNumber) ||
+            a.lift.id - b.lift.id,
         );
       const reservations = new Map(rows.flatMap((row) => row.cells.flatMap((d) => (d.reservation ? [[d.reservation.id, d.reservation]] : []))));
       const [notificationById, reassignments] = await Promise.all([

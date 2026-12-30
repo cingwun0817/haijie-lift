@@ -41,7 +41,7 @@ const TODAY = "2026-12-20";
 const rowOf = (i: ReservationListItem) => reservationRow(i, TODAY);
 
 describe("預約列表的一列", () => {
-  it("一段預約一列：日期範圍、有效的日子和有效天數、當時的廠區和車號、備註", () => {
+  it("一段預約一列：日期範圍、有效的日子和有效天數、當時的廠區＋車子現在的出廠序號、當時的車號、備註", () => {
     const row = rowOf(item(reservation({ note: "早上到", activeRange: { from: "2026-12-20", to: "2026-12-23" }, activeDays: 4 })));
 
     expect(row).toEqual(
@@ -52,10 +52,8 @@ describe("預約列表的一列", () => {
         activeFrom: "2026-12-20",
         activeTo: "2026-12-23",
         activeDays: 4,
-        liftLabel: "北廠 3",
-        liftCode: "3",
-        liftSerialNumber: "SN-3",
-        liftName: "三號車",
+        liftLabel: "北廠 SN-3",
+        liftDetail: "3　三號車",
         userId: 7,
         userName: "王小明",
         note: "早上到",
@@ -66,11 +64,19 @@ describe("預約列表的一列", () => {
     );
   });
 
-  it("車號和出廠序號是預約記下的：之後這台車換廠區、清空或改了車號，列表仍然顯示當時的", () => {
+  it("廠區和車號是預約記下的：之後這台車換廠區、清空或改了車號，列表仍然顯示當時的", () => {
     const moved: Lift = { ...lift3, siteId: south.id, code: null };
-    const row = rowOf(item(reservation({ liftCode: "3", liftSerialNumber: "TEMP-3" }), moved, north));
+    const row = rowOf(item(reservation({ liftCode: "3" }), moved, north));
 
-    expect(row).toEqual(expect.objectContaining({ liftLabel: "北廠 3", liftCode: "3", liftSerialNumber: "TEMP-3" }));
+    expect(row).toEqual(expect.objectContaining({ liftLabel: "北廠 SN-3", liftDetail: "3　三號車" }));
+  });
+
+  it("出廠序號是車子現在的：修正過序號的車，舊預約也顯示新的序號，不出現預約記下的 TEMP-（#266）", () => {
+    const corrected: Lift = { ...lift3, serialNumber: "19827" };
+    const row = rowOf(item(reservation({ liftSerialNumber: "TEMP-3" }), corrected, north));
+
+    expect(row.liftLabel).toBe("北廠 19827");
+    expect(JSON.stringify(row)).not.toContain("TEMP-");
   });
 
   it("狀態：有效、提早結束、已取消；每一天都取消時算已取消，即使之前提早結束過", () => {
@@ -156,9 +162,9 @@ describe("處理後拆出來的各段", () => {
     const segments = segmentsOf([tail, other, middle, gone, head], [1, 9, 10, 11], TODAY);
 
     expect(segments.map((s) => [s.id, s.activeFrom, s.activeTo, s.liftLabel])).toEqual([
-      [1, "2026-12-20", "2026-12-21", "北廠 3"],
-      [9, "2026-12-22", "2026-12-23", "南廠 5"],
-      [10, "2026-12-24", "2026-12-25", "北廠 3"],
+      [1, "2026-12-20", "2026-12-21", "北廠 SN-3"],
+      [9, "2026-12-22", "2026-12-23", "南廠 SN-5"],
+      [10, "2026-12-24", "2026-12-25", "北廠 SN-3"],
     ]);
   });
 });
@@ -269,7 +275,7 @@ describe("處理後的段不在目前的列表範圍內", () => {
       const other = item(reservation({ id: 4, startDate: "2026-11-11", endDate: "2026-11-11", activeRange: { from: "2026-11-11", to: "2026-11-11" }, activeDays: 1 }));
 
       expect(segmentsOf([other, reserved], [21], TODAY).map((s) => [s.id, s.activeFrom, s.activeTo, s.liftId, s.siteId, s.liftLabel, s.userId])).toEqual([
-        [21, "2026-11-10", "2026-11-12", lift5.id, south.id, "南廠 5", 7],
+        [21, "2026-11-10", "2026-11-12", lift5.id, south.id, "南廠 SN-5", 7],
       ]);
     });
 
@@ -332,17 +338,24 @@ describe("補登失敗時的說明", () => {
 });
 
 describe("連帶取消的預約", () => {
-  const lookups = { sites: [north, south] };
+  const lookups = { sites: [north, south], lifts: [lift3, lift5] };
 
-  it("每筆列出預約人、預約當時的廠區和車號（換廠區清空車號以後也是），以及被取消的是哪幾天（不是整段的日期範圍）", () => {
+  it("每筆列出預約人、預約當時的廠區＋車子現在的出廠序號（換廠區以後也是預約當時的廠區），以及被取消的是哪幾天（不是整段的日期範圍）", () => {
     const r = { ...reservation({ startDate: "2026-12-10", endDate: "2026-12-20" }), userName: "王小明", userPhone: null, userTrade: null };
 
     expect(cancelledDaysItems([{ reservation: r, days: { from: "2026-12-15", to: "2026-12-20" } }], lookups)).toEqual([
-      { id: 1, date: "2026-12-15", endDate: "2026-12-20", userId: 7, userName: "王小明", liftLabel: "北廠 3" },
+      { id: 1, date: "2026-12-15", endDate: "2026-12-20", userId: 7, userName: "王小明", liftLabel: "北廠 SN-3" },
     ]);
   });
 
-  it("停用使用者：預約上沒有名字時用被停用的人的名字；他在不同車上的預約各自寫出車號", () => {
+  it("出廠序號用車子現在的，不用預約記下的 TEMP-（#266）", () => {
+    const r = reservation({ liftSerialNumber: "TEMP-3" });
+    const items = cancelledDaysItems([{ reservation: r, days: { from: "2026-12-20", to: "2026-12-20" } }], { sites: [north], lifts: [{ ...lift3, serialNumber: "19827" }] });
+
+    expect(items.map((i) => i.liftLabel)).toEqual(["北廠 19827"]);
+  });
+
+  it("停用使用者：預約上沒有名字時用被停用的人的名字；他在不同車上的預約各自寫出出廠序號", () => {
     const items = cancelledDaysItems(
       [
         { reservation: reservation({ id: 2 }), days: { from: "2026-12-15", to: "2026-12-15" } },
@@ -352,8 +365,8 @@ describe("連帶取消的預約", () => {
     );
 
     expect(items).toEqual([
-      { id: 2, date: "2026-12-15", endDate: "2026-12-15", userId: 7, userName: "李小華", liftLabel: "北廠 3" },
-      { id: 3, date: "2026-12-18", endDate: "2026-12-19", userId: 7, userName: "李小華", liftLabel: "南廠 5" },
+      { id: 2, date: "2026-12-15", endDate: "2026-12-15", userId: 7, userName: "李小華", liftLabel: "北廠 SN-3" },
+      { id: 3, date: "2026-12-18", endDate: "2026-12-19", userId: 7, userName: "李小華", liftLabel: "南廠 SN-5" },
     ]);
   });
 });
@@ -448,7 +461,7 @@ describe("手機的預約卡片（#141）", () => {
     expect(activeRangeNote(partly, "2027-01-05")).toBe("有效：2026/12/22（二）–2026/12/25（五）");
   });
 
-  it("「取消／改派」：還有有效日子的預約帶出有效的日子、車和預約人；車寫成「廠區＋車號（名稱）」", () => {
+  it("「取消／改派」：還有有效日子的預約帶出有效的日子、車和預約人；車寫成「廠區＋出廠序號」，灰字是車號和名稱", () => {
     const row = rowOf(item(reservation({ id: 9, activeRange: { from: "2026-12-22", to: "2026-12-25" }, note: "外牆" })));
     expect(manageTarget(row)).toEqual({
       id: 9,
@@ -457,7 +470,8 @@ describe("手機的預約卡片（#141）", () => {
       activeFrom: "2026-12-22",
       activeTo: "2026-12-25",
       liftId: lift3.id,
-      liftLabel: `${row.liftLabel}（三號車）`,
+      liftLabel: "北廠 SN-3",
+      liftDetail: "3　三號車",
       userId: 7,
       userName: "王小明",
       note: "外牆",

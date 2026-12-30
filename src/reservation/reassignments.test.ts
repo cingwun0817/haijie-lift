@@ -92,6 +92,15 @@ describe("整段改派", () => {
     await reassign(r.id, a);
     expect(await brief(r.id)).toEqual({ moved: ["北廠 SN-B → 北廠 SN-A 26-31", "北廠 SN-A → 北廠 SN-B 26-31"], movedOut: [] });
   });
+
+  it("改派前後的車都用「當時的廠區＋車子現在的出廠序號」稱呼，用指令修正過序號的車顯示新的序號（#266）", async () => {
+    const r = await reserve();
+    await reassign(r.id, c);
+    must(await rules.commands.correctLiftSerialNumber(systemAdmin, a.id, "19827"));
+    must(await rules.commands.correctLiftSerialNumber(systemAdmin, c.id, "20311"));
+
+    expect(await brief(r.id)).toEqual({ moved: ["北廠 19827 → 南廠 20311 26-31"], movedOut: [] });
+  });
 });
 
 describe("只改派其中幾天", () => {

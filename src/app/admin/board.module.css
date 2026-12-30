@@ -72,8 +72,8 @@
     display: none;
   }
 
-  /* 「自走車」欄：只顯示車號和名稱，不顯示出廠序號。
-     一般長度的車號放得下，不會斷行；整欄都放不下的長車號才換行，不截掉，才分得出是哪一台 */
+  /* 「自走車」欄：只顯示出廠序號和名稱，不顯示車號。
+     一般長度的出廠序號放得下，不會斷行；整欄都放不下的長序號才換行，不截掉，才分得出是哪一台 */
   .board.board .liftLabel {
     overflow: visible;
     white-space: normal;
@@ -82,7 +82,7 @@
   .liftHeading {
     flex-wrap: wrap;
   }
-  .liftSerial {
+  .liftCode {
     display: none;
   }
   .board.board .repairTag {

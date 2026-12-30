@@ -1,7 +1,7 @@
 // 車況表格子的顯示規則。純函式，不讀資料庫。
 
 import { formatShortRangeLabel } from "@/lib/taipei-time";
-import { LIFT_DISPLAY_STATUS_LABEL, type BoardCellState, type Site } from "@/reservation/types";
+import { LIFT_DISPLAY_STATUS_LABEL, liftSerialLabel, type BoardCellState, type Site } from "@/reservation/types";
 
 /** 不能預約的狀態：維修中、進場檢查中 */
 export type BlockedState = Extract<BoardCellState, "maintenance" | "pending_check">;
@@ -66,4 +66,14 @@ export function siteFilterOptions(sites: readonly Site[]): { id: number; name: s
 /** 車況表的標題：這一段的日期範圍；不是今年的日期加上年份。today 是台灣時間的今天 */
 export function boardTitle(dates: readonly string[], today: string): string {
   return formatShortRangeLabel({ from: dates[0], to: dates[dates.length - 1] }, today);
+}
+
+/** 點格子開的對話框標題，例如「補登：12/22（二） 北部廠區 19827」；出廠序號是車子現在的。today 是台灣時間的今天，不是今年的日期加上年份 */
+export function cellDialogTitle(
+  kind: "reserve" | "manage",
+  date: string,
+  lift: { siteName: string; serialNumber: string },
+  today: string,
+): string {
+  return `${kind === "reserve" ? "補登" : "預約"}：${formatShortRangeLabel({ from: date, to: date }, today)} ${liftSerialLabel(lift.siteName, lift.serialNumber)}`;
 }
