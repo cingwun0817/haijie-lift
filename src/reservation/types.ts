@@ -582,13 +582,13 @@ export type UnchargedMonthCount = { userId: number; userName: string; count: num
 export type UnchargedMonthReport = { month: string; violations: UnchargedViolationView[]; users: UnchargedMonthCount[] };
 
 /**
- * 某位使用者某月（YYYY-MM，依使用日歸屬）的違規：只有未撤銷的；siteName 是回報當時所在廠區的名字，count 是筆數。
+ * 某位使用者某月（YYYY-MM，依使用日歸屬）的違規：只有未撤銷的；siteName 是回報當時所在廠區的名字，serialNumber 是車子現在的出廠序號，count 是筆數。
  * fineReceived 是那個月有沒有有效的罰款收訖標記
  */
 export type UserUnchargedMonth = {
   month: string;
   count: number;
-  violations: (UnchargedViolation & { siteName: string })[];
+  violations: (UnchargedViolation & { siteName: string; serialNumber: string })[];
   fineReceived: boolean;
 };
 

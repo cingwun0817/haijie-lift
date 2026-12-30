@@ -10,8 +10,8 @@ import { formatReservationText } from "@/reservation/reservation-text";
 import type { DateRange } from "@/reservation/types";
 import styles from "./available-lifts.module.css";
 
-/** 按「預約」時選的車和日期；一定有車號 */
-export type ReserveTarget = { liftId: number; siteName: string; code: string; range: DateRange };
+/** 按「預約」時選的車和日期；以廠區＋出廠序號稱呼車子 */
+export type ReserveTarget = { liftId: number; siteName: string; serialNumber: string; range: DateRange };
 
 /** 不能直接開啟 LINE 時：顯示預約文字，讓使用者複製後自己貼到聊天室 */
 function CopyText({ text }: { text: string }) {
@@ -60,7 +60,7 @@ export function ReserveConfirm({
   const text = formatReservationText(lift, range);
   const rows = [
     ["廠區", lift.siteName],
-    ["車號", lift.code],
+    ["出廠序號", lift.serialNumber],
     ["日期", formatShortRangeLabel(range, today)],
     ["天數", `共 ${dayCount(range)} 天`],
   ];

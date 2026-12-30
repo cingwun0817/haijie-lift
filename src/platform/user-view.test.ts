@@ -24,8 +24,9 @@ async function site(name: string): Promise<Site> {
   return result.value;
 }
 
-async function lift(s: Site, code: string): Promise<Lift> {
-  const result = await rules.commands.createLift(admin, { siteId: s.id, serialNumber: testSerialNumber(), code, name: `${code} 號車`, note: "" });
+/** 出廠序號沒有指定時是「SN-車號」 */
+async function lift(s: Site, code: string, serialNumber = `SN-${code}`): Promise<Lift> {
+  const result = await rules.commands.createLift(admin, { siteId: s.id, serialNumber, code, name: `${code} 號車`, note: "" });
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
 }
@@ -113,9 +114,9 @@ describe("使用者的唯讀平台", () => {
 
     expect(blocked.range).toEqual({ from: "2026-12-15", to: "2026-12-17" });
     expect(blocked.site).toEqual({ id: north.id, name: "北廠", total: 4, available: 1 });
-    expect(blocked.lifts).toEqual([{ liftId: a03.id, code: "A-03", name: "A-03 號車", reported: false }]);
+    expect(blocked.lifts).toEqual([{ liftId: a03.id, serialNumber: "SN-A-03", name: "A-03 號車", reported: false }]);
     expect(free.site?.available).toBe(2);
-    expect(free.lifts.map((l) => l.code)).toEqual(["A-01", "A-03"]);
+    expect(free.lifts.map((l) => l.serialNumber)).toEqual(["SN-A-01", "SN-A-03"]);
   });
 
   it("還沒選廠區時不列車，列出每個有未除役自走車的廠區和這段日期的可預約台數", async () => {
@@ -152,7 +153,7 @@ describe("使用者的唯讀平台", () => {
     const picked = await loadUserPlatform(rules, ming, { site: String(south.id), rememberedSite }, now);
 
     expect(remembered.site?.name).toBe("北廠");
-    expect(remembered.lifts.map((l) => l.code)).toEqual(["A-01"]);
+    expect(remembered.lifts.map((l) => l.serialNumber)).toEqual(["SN-A-01"]);
     expect(picked.site?.name).toBe("南廠");
   });
 
@@ -183,7 +184,7 @@ describe("使用者的唯讀平台", () => {
 
     const view = await loadUserPlatform(rules, await viewerOf(ming), { start: "2026-12-16", end: "2026-12-18", site: String(north.id) }, now);
 
-    expect(view.held).toEqual([{ range: { from: "2026-12-16", to: "2026-12-16" }, code: "A-01", siteName: "北廠" }]);
+    expect(view.held).toEqual([{ range: { from: "2026-12-16", to: "2026-12-16" }, serialNumber: "SN-A-01", siteName: "北廠" }]);
   });
 
   it("不帶出別人的名字、電話、工種、備註和報修內容，可預約的車只標示有待處理報修", async () => {
@@ -201,7 +202,7 @@ describe("使用者的唯讀平台", () => {
 
     const view = await loadUserPlatform(rules, await viewerOf(ming), { site: String(north.id) }, now);
 
-    expect(view.lifts).toEqual([{ liftId: a01.id, code: "A-01", name: "A-01 號車", reported: true }]);
+    expect(view.lifts).toEqual([{ liftId: a01.id, serialNumber: "SN-A-01", name: "A-01 號車", reported: true }]);
     const sent = JSON.stringify(view);
     for (const secret of ["李小華", "0912345678", "public_works", "別人的備註", "煞車沒反應"]) expect(sent).not.toContain(secret);
   });
@@ -226,7 +227,7 @@ describe("使用者的唯讀平台", () => {
         date: "2026-12-13",
         endDate: "2026-12-13",
         activeDays: 1,
-        code: "A-01",
+        serialNumber: "SN-A-01",
         name: "A-01 號車",
         siteName: "北廠",
         note: "",
@@ -238,7 +239,7 @@ describe("使用者的唯讀平台", () => {
         date: "2026-12-20",
         endDate: "2026-12-20",
         activeDays: 1,
-        code: "A-01",
+        serialNumber: "SN-A-01",
         name: "A-01 號車",
         siteName: "北廠",
         note: "下午才用",
@@ -269,10 +270,10 @@ describe("使用者的唯讀平台", () => {
     expect((await rules.commands.adminCancelReservation({ ...admin, now }, later.value.id, { from: "2026-12-22", to: "2026-12-23" })).ok).toBe(true);
 
     const after = await loadUserPlatform(rules, await viewerOf(ming), {}, now);
-    expect(after.mine.map((r) => [r.date, r.endDate, r.activeDays, r.code])).toEqual([
-      ["2026-12-13", "2026-12-13", 1, "A-01"],
-      ["2026-12-20", "2026-12-21", 2, "A-02"],
-      ["2026-12-24", "2026-12-25", 2, "A-02"],
+    expect(after.mine.map((r) => [r.date, r.endDate, r.activeDays, r.serialNumber])).toEqual([
+      ["2026-12-13", "2026-12-13", 1, "SN-A-01"],
+      ["2026-12-20", "2026-12-21", 2, "SN-A-02"],
+      ["2026-12-24", "2026-12-25", 2, "SN-A-02"],
     ]);
   });
 
@@ -285,8 +286,39 @@ describe("使用者的唯讀平台", () => {
     const view = await loadUserPlatform(rules, await viewerOf(ming), { start: "2026-12-11", end: "2026-12-11", site: String(north.id) }, now);
 
     expect(view.range).toEqual({ from: "2026-12-13", to: "2026-12-13" });
-    expect(view.lifts.map((l) => l.code)).toEqual(["A-01"]);
+    expect(view.lifts.map((l) => l.serialNumber)).toEqual(["SN-A-01"]);
     expect(view.held).toEqual([]);
+  });
+
+  it("可預約的自走車依出廠序號自然排序（數字部分照數值比）", async () => {
+    const north = await site("北廠");
+    await lift(north, "1", "19827");
+    await lift(north, "2", "10");
+    await lift(north, "3", "2");
+    await lift(north, "4", "A10");
+    await lift(north, "5", "A2");
+    const ming = await user("王小明");
+
+    const view = await loadUserPlatform(rules, await viewerOf(ming), { site: String(north.id) }, now);
+
+    expect(view.lifts.map((l) => l.serialNumber)).toEqual(["2", "10", "19827", "A2", "A10"]);
+  });
+
+  it("我的預約、已有預約的提醒和本月違規用車子現在的出廠序號，修正序號後跟著變", async () => {
+    const north = await site("北廠");
+    const a = await lift(north, "3", "TEMP-1");
+    const ming = await user("王小明");
+    const worker = await user("陳工務", "public_works");
+    await uncharged(worker, ming, a, "2026-12-12");
+    await reserve(ming, a, "2026-12-20");
+    const corrected = await rules.commands.correctLiftSerialNumber(admin, a.id, "19827");
+    if (!corrected.ok) throw new Error(corrected.error.message);
+
+    const view = await loadUserPlatform(rules, await viewerOf(ming), { start: "2026-12-20", end: "2026-12-20", site: String(north.id) }, now);
+
+    expect(view.mine.map((r) => r.serialNumber)).toEqual(["19827"]);
+    expect(view.held.map((h) => h.serialNumber)).toEqual(["19827"]);
+    expect(view.uncharged.violations.map((v) => v.serialNumber)).toEqual(["19827"]);
   });
 
   it("系統管理員沒有自己的預約", async () => {
@@ -299,7 +331,7 @@ describe("使用者的唯讀平台", () => {
     expect(view.mine).toEqual([]);
   });
 
-  it("本月的未充電違規：只有自己的，依使用日、有車（回報當時的廠區和車號）和回報時間，還有次數", async () => {
+  it("本月的未充電違規：只有自己的，依使用日、有車（回報當時的廠區、車子現在的出廠序號）和回報時間，還有次數", async () => {
     const north = await site("北廠");
     const a = await lift(north, "3");
     const b = await lift(north, "5");
@@ -317,12 +349,12 @@ describe("使用者的唯讀平台", () => {
     expect(view.uncharged).toEqual({
       month: "2026-12",
       count: 1,
-      violations: [{ id: expect.any(Number), usageDate: "2026-12-12", siteName: "北廠", liftCode: "3", reportedAt: now }],
+      violations: [{ id: expect.any(Number), usageDate: "2026-12-12", siteName: "北廠", serialNumber: "SN-3", reportedAt: now }],
       fineReceived: false,
       // 上個月只帶年月和有沒有收訖，不帶違規明細和次數
       lastMonth: { month: "2026-11", fineReceived: false },
     });
-    expect(other.uncharged.violations.map((v) => v.liftCode)).toEqual(["5"]);
+    expect(other.uncharged.violations.map((v) => v.serialNumber)).toEqual(["SN-5"]);
   });
 
   it("本月沒有未充電違規時次數是 0；系統管理員沒有自己的違規，本月和上個月都沒有收訖標記", async () => {

@@ -747,7 +747,7 @@ export function createLineAdapter({
     const found = findLiftByLabel(
       lifts.flatMap((lift) => {
         const site = sitesById.get(lift.siteId);
-        return site ? [{ lift, site, siteName: site.name, code: lift.code }] : [];
+        return site ? [{ lift, site, siteName: site.name, serialNumber: lift.serialNumber, code: lift.code, status: lift.status }] : [];
       }),
       label,
     );
