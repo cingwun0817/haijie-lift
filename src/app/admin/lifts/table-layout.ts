@@ -4,8 +4,8 @@
  * 備註是彈性欄：表格不給它寬度，這裡是它的最小寬度；螢幕更寬時，多出來的寬度給它。
  */
 export const LIFT_COLUMN_WIDTH = {
-  label: 200,
-  serialNumber: 180,
+  // 「廠區＋出廠序號」和車號灰字（或「進場檢查中」）放在同一欄（#265）
+  label: 280,
   name: 180,
   status: 140,
   note: 150,

@@ -1,4 +1,4 @@
-// 自走車列表的顯示和搜尋：車號、出廠序號都列出，任一個都能搜尋；沒有車號的顯示「進場檢查中」（#75、#122）。
+// 自走車列表的顯示和搜尋：以出廠序號稱呼、車號放灰字，任一個都能搜尋；沒有車號的顯示「進場檢查中」（#75、#122、#265）。
 import { describe, expect, it } from "vitest";
 import type { Lift } from "@/reservation/types";
 import {
@@ -39,9 +39,10 @@ describe("自走車列表", () => {
     expect(matchesLiftKeyword(a01, "北廠", "  ")).toBe(true);
   });
 
-  it("下拉選單的選項同時寫出廠區、車號和出廠序號，選單的搜尋用車號或出廠序號都找得到", () => {
-    expect(liftOptionLabel(a01, "北廠")).toBe("北廠 A-01（SN-2026-0001）");
-    expect(liftOptionLabel(pending, "北廠")).toBe("北廠 進場檢查中（SN-2026-0002）");
+  it("下拉選單的選項是「廠區 出廠序號（車號）」，沒有車號時括號裡寫「進場檢查中」；選單的搜尋用出廠序號或車號都找得到（#265）", () => {
+    const lift: Lift = { ...a01, serialNumber: "19827", code: "3" };
+    expect(liftOptionLabel(lift, "北部廠區")).toBe("北部廠區 19827（3）");
+    expect(liftOptionLabel({ ...lift, code: null }, "北部廠區")).toBe("北部廠區 19827（進場檢查中）");
   });
 });
 
@@ -143,21 +144,29 @@ describe("自走車列表的篩選", () => {
     expect(ids(filterLifts(lifts, sites, { siteId: "all", statuses: [], keyword: "" }))).toEqual([9, 6, 2, 3, 1]);
   });
 
-  it("沒有車號的維修中車不排到最前面，排在自己廠區有車號的車後面", () => {
+  it("沒有車號的維修中車不排到最前面，在自己廠區內依出廠序號排", () => {
     const pendingInMaintenance: Lift = { ...pending, id: 9, siteId: 2, status: "maintenance" };
     const lifts = [pendingInMaintenance, a01, pending, south];
-    expect(ids(filterLifts(lifts, sites, { siteId: "all", statuses: [], keyword: "" }))).toEqual([2, 3, 9, 1]);
+    expect(ids(filterLifts(lifts, sites, { siteId: "all", statuses: [], keyword: "" }))).toEqual([2, 9, 3, 1]);
   });
 
-  it("同廠區內車號依自然順序排，數字部分照數值比", () => {
-    const lifts = ["1", "10", "2", "A10", "A2", "B-10", "B-9"].map((code, i): Lift => ({ ...a01, id: i + 1, code }));
-    expect(filterLifts(lifts, sites, { siteId: "all", statuses: [], keyword: "" }).map((l) => l.code)).toEqual(["1", "2", "10", "A2", "A10", "B-9", "B-10"]);
+  it("同廠區內依出廠序號自然排序，數字部分照數值比，不看車號（#265）", () => {
+    const serials = ["1", "10", "2", "A10", "A2", "B-10", "B-9"];
+    const lifts = serials.map((serialNumber, i): Lift => ({ ...a01, id: i + 1, serialNumber, code: `Z-${10 - i}` }));
+    expect(filterLifts(lifts, sites, { siteId: "all", statuses: [], keyword: "" }).map((l) => l.serialNumber)).toEqual(["1", "2", "10", "A2", "A10", "B-9", "B-10"]);
   });
 
-  it("已除役而且沒有車號的車不排到最前面，排在自己廠區的最後", () => {
-    const retiredWithoutCode: Lift = { ...pending, id: 9, siteId: 2, status: "retired" };
+  it("同廠區出廠序號相同時，依新增順序排（#265）", () => {
+    const later: Lift = { ...a01, id: 7, serialNumber: "19827", code: "1", status: "retired" };
+    const earlier: Lift = { ...a01, id: 3, serialNumber: "19827", code: "9" };
+    const lifts = [later, earlier];
+    expect(ids(filterLifts(lifts, sites, { siteId: "all", statuses: ["available", "retired"], keyword: "" }))).toEqual([3, 7]);
+  });
+
+  it("已除役而且沒有車號的車不排到最前面，在自己廠區內依出廠序號排", () => {
+    const retiredWithoutCode: Lift = { ...pending, id: 9, siteId: 2, serialNumber: "SN-2026-0000", status: "retired" };
     const lifts = [retiredWithoutCode, a01, pending, south];
-    expect(ids(filterLifts(lifts, sites, { siteId: "all", statuses: ["available", "pending_check", "maintenance", "retired"], keyword: "" }))).toEqual([2, 3, 9, 1]);
+    expect(ids(filterLifts(lifts, sites, { siteId: "all", statuses: ["available", "pending_check", "maintenance", "retired"], keyword: "" }))).toEqual([2, 9, 3, 1]);
   });
 
   it("廠區、狀態、關鍵字三者同時套用", () => {
