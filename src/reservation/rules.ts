@@ -28,6 +28,7 @@ import {
   type Actor,
   compareNatural,
   liftSerialLabel,
+  siteHasLiftsMessage,
   type AuditEntry,
   type AuditFilter,
   type Board,
@@ -952,11 +953,7 @@ export function createReservationRules(store: Store) {
         if (before.status === "disabled") return { code: "site_disabled", message: `廠區「${before.name}」已經停用` };
         const remaining = (await tx.lifts.list()).filter((l) => l.siteId === siteId && l.status !== "retired");
         if (remaining.length > 0) {
-          const serials = remaining.map((l) => l.serialNumber).join("、");
-          return {
-            code: "site_has_lifts",
-            message: `廠區「${before.name}」還有 ${remaining.length} 台未除役的自走車（${serials}），請先除役或換到別的廠區`,
-          };
+          return { code: "site_has_lifts", message: siteHasLiftsMessage(before.name, remaining.map((l) => l.serialNumber)) };
         }
         const after = await tx.sites.update(siteId, { status: "disabled" });
         if (!after) return siteNotFound();
@@ -1058,7 +1055,7 @@ export function createReservationRules(store: Store) {
      * 舊車號清空；新廠區的車號可以同時填（同一廠區內不能重複），也可以先空著（進場檢查中）。
      * 這台車今天（台灣時間）起還有有效預約時，沒有 confirmed 就只回傳會受影響的預約，什麼都不改；
      * 確認後，做法比照設成維修中：換廠區，今天起的日子取消（過去的日子保留），每筆取消寫入操作紀錄，
-     * 並對每位受影響的使用者產生一則通知（以原本的廠區和舊車號稱呼這台車）。
+     * 並對每位受影響的使用者產生一則通知（以原本的廠區和現在的出廠序號稱呼這台車）。
      */
     async moveLift(ctx: CommandContext, liftId: number, input: MoveLiftInput): Promise<CommandResult<LiftMoveOutcome>> {
       const op = await authorize(ctx, "platform.manage");

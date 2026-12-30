@@ -1,8 +1,8 @@
-// 廠區列表每個廠區的操作：使用中、已停用各有哪些操作和順序，以及停用前的確認內容（#107）；還有自走車時確認框只說明原因、不能停用（#139）。
+// 廠區列表每個廠區的操作：使用中、已停用各有哪些操作和順序，以及停用前的確認內容（#107）；還有自走車時確認框只說明原因、不能停用（#139），並列出那些車的出廠序號（#277）。
 import { describe, expect, it } from "vitest";
 import { siteActions } from "./site-actions";
 
-const active = { name: "北區廠房", status: "active", lifts: 0 } as const;
+const active = { name: "北區廠房", status: "active", activeSerialNumbers: [] as string[] } as const;
 
 describe("廠區的操作", () => {
   it("使用中的廠區依序是編輯、停用", () => {
@@ -27,10 +27,10 @@ describe("停用廠區前的確認內容", () => {
     });
   });
 
-  it("還有未除役的自走車時，只寫出台數和要先除役或換廠區，按鈕只有「知道了」、不能停用", () => {
-    expect(siteActions({ ...active, lifts: 3 }).disableConfirm).toEqual({
+  it("還有未除役的自走車時，寫出台數和依自然排序的出廠序號（和規則模組擋下時的訊息相同），按鈕只有「知道了」、不能停用", () => {
+    expect(siteActions({ ...active, activeSerialNumbers: ["20311", "19827", "2"] }).disableConfirm).toEqual({
       title: "還不能停用 北區廠房",
-      description: "這個廠區還有 3 台未除役的自走車，要先除役或換到別的廠區才能停用。",
+      description: "廠區「北區廠房」還有 3 台未除役的自走車（2、19827、20311），請先除役或換到別的廠區",
       blocked: true,
       okText: "知道了",
       danger: false,

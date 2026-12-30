@@ -17,7 +17,7 @@ export default async function SitesPage() {
     const inSite = lifts.filter((l) => l.siteId === site.id);
     return {
       ...site,
-      lifts: inSite.filter((l) => l.status !== "retired").length,
+      activeSerialNumbers: inSite.filter((l) => l.status !== "retired").map((l) => l.serialNumber),
       retired: inSite.filter((l) => l.status === "retired").length,
     };
   });

@@ -137,6 +137,22 @@ describe("廠區管理", () => {
     expect((await rules.queries.findSite(north.id))?.status).toBe("active");
   });
 
+  it("停用被擋下時，未除役的自走車依出廠序號自然排序列出（#277）", async () => {
+    const north = await site("北廠");
+    for (const serialNumber of ["20311", "19827", "2"]) {
+      const created = await rules.commands.createLift(admin, { siteId: north.id, serialNumber, code: serialNumber, name: "自走車", note: "" });
+      if (!created.ok) throw new Error(`setup failed: ${created.error.message}`);
+    }
+
+    expect(await rules.commands.disableSite(admin, north.id)).toEqual({
+      ok: false,
+      error: {
+        code: "site_has_lifts",
+        message: "廠區「北廠」還有 3 台未除役的自走車（2、19827、20311），請先除役或換到別的廠區",
+      },
+    });
+  });
+
   it("廠區只剩已除役的自走車時可以停用", async () => {
     const north = await site("北廠");
     const a01 = await lift(north, "A-01");
