@@ -17,7 +17,13 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("./session-actions", () => ({ logoutAction: async () => {} }));
 
-const home = (date: string, endDate: string, fines = { month: "2026-12", current: false, lastMonth: "2026-11", last: false }, available: Partial<UserPlatformView> = {}) => {
+const home = (
+  date: string,
+  endDate: string,
+  fines = { month: "2026-12", current: false, lastMonth: "2026-11", last: false },
+  available: Partial<UserPlatformView> = {},
+  uncharged: Partial<UserPlatformView["uncharged"]> = {},
+) => {
   const view: UserPlatformView = {
     today: "2026-12-22",
     startWindow: { from: "2026-12-22", to: "2027-01-21" },
@@ -26,13 +32,14 @@ const home = (date: string, endDate: string, fines = { month: "2026-12", current
     site: null,
     lifts: [],
     held: [],
-    mine: [{ id: 1, date, endDate, activeDays: 2, code: "3", name: "剪刀式", siteName: "北廠", note: "", cancellable: true, endableEarly: false }],
+    mine: [{ id: 1, date, endDate, activeDays: 2, serialNumber: "19827", siteName: "北廠", note: "", cancellable: true, endableEarly: false }],
     uncharged: {
       month: fines.month,
       count: 0,
       violations: [],
       fineReceived: fines.current,
       lastMonth: { month: fines.lastMonth, fineReceived: fines.last },
+      ...uncharged,
     },
     ...available,
   };
@@ -46,6 +53,21 @@ describe("使用者首頁的我的預約", () => {
     ["今年的預約不寫年份", "2026-12-24", "2026-12-25", "12/24（四）–12/25（五）"],
   ])("%s", (_, date, endDate, label) => {
     expect(home(date, endDate)).toContain(`>${label}<`);
+  });
+
+  it("用「廠區＋出廠序號」稱呼車子，不附車名", () => {
+    expect(home("2026-12-24", "2026-12-25").replace(/<!-- -->/g, "")).toContain(">北廠 19827<");
+  });
+});
+
+describe("使用者首頁的本月未充電違規", () => {
+  it("用「廠區＋出廠序號」稱呼車子", () => {
+    const html = home("2026-12-24", "2026-12-25", undefined, {}, {
+      count: 1,
+      violations: [{ id: 1, usageDate: "2026-12-12", siteName: "北部廠區", serialNumber: "19827", reportedAt: new Date("2026-12-13T09:00:00+08:00") }],
+    }).replace(/<!-- -->/g, "");
+
+    expect(html).toContain(">北部廠區 19827 · 回報時間 ");
   });
 });
 
@@ -102,20 +124,30 @@ describe("使用者首頁的可預約的自走車", () => {
     expect(text).not.toContain("更換");
   });
 
-  it("選好廠區後收成一列，可以更換；每台車顯示車號和名稱，有報修的標示已有人報修", () => {
+  it("選好廠區後收成一列，可以更換；每台車大字顯示出廠序號，下面是名稱，有報修的標示已有人報修", () => {
     const text = shown({
       sites: [north, south],
       site: north,
       lifts: [
-        { liftId: 1, code: "A-02", name: "二號自走車", reported: false },
-        { liftId: 2, code: "A-05", name: "五號自走車", reported: true },
+        { liftId: 1, serialNumber: "19827", name: "二號自走車", reported: false },
+        { liftId: 2, serialNumber: "20311", name: "五號自走車", reported: true },
       ],
     });
 
     // antd 預設在兩個字的按鈕中間加空格；實際畫面由 Providers 關掉
     expect(text).toContain("|北部廠區| · 8 台中有 2 台可預約|更 換|");
-    expect(text).toContain("|A-02|二號自走車|預 約|A-05|已有人報修|五號自走車|預 約|");
+    expect(text).toContain("|19827|二號自走車|預 約|20311|已有人報修|五號自走車|預 約|");
     expect(text).not.toContain("南部廠區");
+  });
+
+  it("預約按鈕的無障礙標籤寫出出廠序號", () => {
+    const html = home("2026-12-24", "2026-12-25", undefined, {
+      sites: [north],
+      site: north,
+      lifts: [{ liftId: 1, serialNumber: "19827", name: "二號自走車", reported: false }],
+    });
+
+    expect(html).toContain('aria-label="預約 19827"');
   });
 
   it("這個廠區沒有空車時，列出其他有空車的廠區", () => {
@@ -136,20 +168,20 @@ describe("使用者首頁的可預約的自走車", () => {
     const text = shown({
       sites: [north],
       site: north,
-      lifts: [{ liftId: 1, code: "A-02", name: "二號自走車", reported: false }],
-      held: [{ range: { from: "2026-12-30", to: "2027-01-01" }, code: "A-01", siteName: "北部廠區" }],
+      lifts: [{ liftId: 1, serialNumber: "19827", name: "二號自走車", reported: false }],
+      held: [{ range: { from: "2026-12-30", to: "2027-01-01" }, serialNumber: "20311", siteName: "北部廠區" }],
     });
 
-    expect(text).toMatch(/提醒：你在 12\/30（三）–2027\/1\/1（五）已經預約了 北部廠區 A-01。.*\|A-02\|/);
+    expect(text).toMatch(/提醒：你在 12\/30（三）–2027\/1\/1（五）已經預約了 北部廠區 20311。.*\|19827\|/);
   });
 });
 
 describe("按「預約」後的確認面板", () => {
-  const text = "預約自走車 北部廠區 A-02 2026/12/30–2027/01/01";
+  const text = "預約自走車 北部廠區 19827 2026/12/30–2027/01/01";
   const panel = (props: { accountId?: string | null; canOpenLine?: boolean } = {}) =>
     renderToStaticMarkup(
       createElement(ReserveConfirm, {
-        lift: { liftId: 1, siteName: "北部廠區", code: "A-02", range: { from: "2026-12-30", to: "2027-01-01" } },
+        lift: { liftId: 1, siteName: "北部廠區", serialNumber: "19827", range: { from: "2026-12-30", to: "2027-01-01" } },
         today: "2026-12-22",
         accountId: "@123abcde",
         canOpenLine: true,
@@ -157,10 +189,11 @@ describe("按「預約」後的確認面板", () => {
       }),
     );
 
-  it("列出廠區、車號、日期和天數，寫明還要到 LINE 完成", () => {
+  it("列出廠區、出廠序號、日期和天數，不列車號，寫明還要到 LINE 完成", () => {
     const shown = panel().replace(/(<[^>]+>)+/g, "|");
 
-    expect(shown).toContain("|廠區|北部廠區|車號|A-02|日期|12/30（三）–2027/1/1（五）|天數|共 3 天|");
+    expect(shown).toContain("|廠區|北部廠區|出廠序號|19827|日期|12/30（三）–2027/1/1（五）|天數|共 3 天|");
+    expect(shown).not.toContain("|車號|");
     expect(shown).toContain("到 LINE 按傳送後，再依指示完成預約");
   });
 
@@ -174,7 +207,7 @@ describe("按「預約」後的確認面板", () => {
     expect(decodeURIComponent(query)).toBe(text);
     expect(readReservationText(decodeURIComponent(query))).toEqual({
       endsWithDate: true,
-      label: "北部廠區 A-02",
+      label: "北部廠區 19827",
       range: { from: "2026-12-30", to: "2027-01-01" },
     });
   });
