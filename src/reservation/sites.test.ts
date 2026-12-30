@@ -122,7 +122,7 @@ describe("廠區管理", () => {
 
   it("廠區還有未除役的自走車（可預約或維修中）時，停用被擋下並說明原因", async () => {
     const north = await site("北廠");
-    await lift(north, "A-01");
+    const a01 = await lift(north, "A-01");
     const b01 = await lift(north, "B-01");
     // 設定維修中的指令還沒有實作，直接把狀態寫進儲存
     await store.lifts.update(b01.id, { status: "maintenance" });
@@ -131,7 +131,7 @@ describe("廠區管理", () => {
       ok: false,
       error: {
         code: "site_has_lifts",
-        message: "廠區「北廠」還有 2 台未除役的自走車（A-01、B-01），請先除役或換到別的廠區",
+        message: `廠區「北廠」還有 2 台未除役的自走車（${a01.serialNumber}、${b01.serialNumber}），請先除役或換到別的廠區`,
       },
     });
     expect((await rules.queries.findSite(north.id))?.status).toBe("active");
@@ -297,7 +297,7 @@ describe("自走車的廠區", () => {
     });
     expect(await rules.commands.moveLift(admin, a01.id, { siteId: north.id })).toEqual({
       ok: false,
-      error: { code: "invalid_input", message: "自走車 北廠 A-01 已經在北廠" },
+      error: { code: "invalid_input", message: `自走車 北廠 ${a01.serialNumber} 已經在北廠` },
     });
     expect(await rules.commands.moveLift(admin, a01.id, { siteId: 999 })).toEqual({
       ok: false,
@@ -441,7 +441,7 @@ describe("預約記下預約當時的廠區", () => {
     expect(next).toEqual(expect.objectContaining({ ok: true, value: expect.objectContaining({ siteId: south.id }) }));
   });
 
-  it("預約失敗的原因以「廠區＋車號」稱呼自走車", async () => {
+  it("預約失敗的原因以「廠區＋出廠序號」稱呼自走車", async () => {
     const north = await site("北廠");
     const a01 = await lift(north, "A-01");
     const ming = await user("王小明");
@@ -450,7 +450,7 @@ describe("預約記下預約當時的廠區", () => {
 
     expect(await rules.commands.reserve(as(hua), { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-14" })).toEqual({
       ok: false,
-      error: { code: "lift_taken", message: "自走車 北廠 A-01 在 12/14（一）已被王小明預約，請改選別台或換日期", blockedDates: ["2026-12-14"] },
+      error: { code: "lift_taken", message: `自走車 北廠 ${a01.serialNumber} 在 12/14（一）已被王小明預約，請改選別台或換日期`, blockedDates: ["2026-12-14"] },
     });
   });
 });
@@ -459,13 +459,14 @@ describe("車況依廠區分組", () => {
   async function setup() {
     const south = await site("南廠");
     const north = await site("北廠");
-    const southB01 = await lift(south, "B-01");
+    // 出廠序號依新增順序遞增：同廠區的車況依出廠序號、車況表依車號，兩者順序相同
     const southA01 = await lift(south, "A-01");
+    const southB01 = await lift(south, "B-01");
     const northA01 = await lift(north, "A-01");
     return { south, north, southA01, southB01, northA01 };
   }
 
-  it("某一天的車況和車況表依廠區名稱、再依編號排序，附上車子所在的廠區", async () => {
+  it("某一天的車況和車況表依廠區名稱排序，附上車子所在的廠區", async () => {
     const { north, south, southA01, southB01, northA01 } = await setup();
 
     const day = await rules.queries.dayStatus("2026-12-14");
@@ -480,6 +481,24 @@ describe("車況依廠區分組", () => {
       ["南廠", "A-01"],
       ["南廠", "B-01"],
     ]);
+  });
+
+  it("同廠區依出廠序號自然排序（2 在 10 前面），不看車號；選車卡片的可預約車也一樣", async () => {
+    const north = await site("北廠");
+    const add = async (serialNumber: string, code: string) => {
+      const result = await rules.commands.createLift(admin, { siteId: north.id, serialNumber, code, name: `${code} 號車`, note: "" });
+      if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
+      return result.value;
+    };
+    const s10 = await add("10", "A-01");
+    const s2 = await add("2", "A-02");
+    const s19827 = await add("19827", "A-03");
+    const s1 = await add("1", "A-04");
+
+    const expected = [s1.id, s2.id, s10.id, s19827.id];
+    expect((await rules.queries.dayStatus("2026-12-14")).map((d) => d.lift.id)).toEqual(expected);
+    expect((await rules.queries.availableLifts("2026-12-14")).map((l) => l.id)).toEqual(expected);
+    expect((await rules.queries.availableLiftsForRange({ from: "2026-12-14", to: "2026-12-15" })).map((l) => l.lift.id)).toEqual(expected);
   });
 
   it("可以只看某個廠區", async () => {

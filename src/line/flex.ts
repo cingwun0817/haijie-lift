@@ -1,4 +1,4 @@
-import { liftLabel } from "@/reservation/types";
+import { liftSerialLabel } from "@/reservation/types";
 import type {
   DatePickerAction,
   FlexBox,
@@ -55,7 +55,7 @@ export const COLOR = {
  * 一張泡泡列出很多台車時（車況卡片、報修選車），每一列顯示的字數上限。
  * 廠區最多 30 台車；這些上限讓最壞情況（全部欄位都是最長值、4 bytes 的字）也在 30 KB 內，見 replies.test.ts。
  */
-export const LIST_TEXT_MAX = { site: 10, code: 15, name: 20, user: 10 } as const;
+export const LIST_TEXT_MAX = { site: 10, serial: 15, name: 20, user: 10 } as const;
 
 /**
  * 列表列右邊按鈕的文字最多幾個字。mega 泡泡扣掉左右邊距約 260px，按鈕欄佔 3/11 約 71px，
@@ -70,11 +70,11 @@ export const LIST_BUTTON_LABEL_MAX = 2;
 export const FULL_WIDTH_BUTTON_LABEL_MAX = 15;
 
 /**
- * 列表裡和列表按鈕的 displayText 用的「廠區＋編號」；太長時從中間截斷，
- * 保留開頭和結尾（例如 JLG-1930ES-A-001 → JLG-193…S-A-001），前段相同的編號仍能區分。
+ * 列表裡和列表按鈕的 displayText 用的「廠區＋出廠序號」；太長時從中間截斷，
+ * 保留開頭和結尾（例如 JLG-1930ES-A-001 → JLG-193…S-A-001），前段相同的序號仍能區分。
  */
-export function listLiftLabel(siteName: string, code: string | null): string {
-  return liftLabel(truncateMiddle(siteName, LIST_TEXT_MAX.site), code === null ? null : truncateMiddle(code, LIST_TEXT_MAX.code));
+export function listLiftLabel(siteName: string, serialNumber: string): string {
+  return liftSerialLabel(truncateMiddle(siteName, LIST_TEXT_MAX.site), truncateMiddle(serialNumber, LIST_TEXT_MAX.serial));
 }
 
 /** 超過上限時從中間截斷：保留開頭和結尾，中間換成「…」；以字（code point）計算，結果剛好 max 個字 */

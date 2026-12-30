@@ -139,7 +139,7 @@ describe("管理者補登", () => {
 
     expect(result).toEqual({
       ok: false,
-      error: { code: "lift_taken", message: "王小明在 12/1（二）已經預約了自走車 北廠 A-01", blockedDates: ["2026-12-01"] },
+      error: { code: "lift_taken", message: `王小明在 12/1（二）已經預約了自走車 北廠 ${a01.serialNumber}`, blockedDates: ["2026-12-01"] },
     });
   });
 
@@ -153,7 +153,7 @@ describe("管理者補登", () => {
 
     expect(result).toEqual({
       ok: false,
-      error: { code: "lift_taken", message: "自走車 北廠 A-01 在 12/1（二）已被李小華預約，請改選別台或換日期", blockedDates: ["2026-12-01"] },
+      error: { code: "lift_taken", message: `自走車 北廠 ${a01.serialNumber} 在 12/1（二）已被李小華預約，請改選別台或換日期`, blockedDates: ["2026-12-01"] },
     });
   });
 
@@ -181,7 +181,7 @@ describe("管理者補登", () => {
 
     const result = await rules.commands.adminReserve(systemAdmin, { userId: ming.id, liftId: a01.id, startDate: "2026-12-16", endDate: "2026-12-16" });
 
-    expect(result).toEqual({ ok: false, error: { code: "lift_unavailable", message: "自走車 北廠 A-01 維修中，不能預約" } });
+    expect(result).toEqual({ ok: false, error: { code: "lift_unavailable", message: `自走車 北廠 ${a01.serialNumber} 維修中，不能預約` } });
   });
 
   it("日期格式不對時擋下", async () => {
@@ -374,7 +374,7 @@ describe("管理者改派預約", () => {
 
     expect(result).toEqual({
       ok: false,
-      error: { code: "lift_taken", message: "自走車 北廠 A-02 在 12/16（三）已被李小華預約，請改選別台或換日期", blockedDates: ["2026-12-16"] },
+      error: { code: "lift_taken", message: `自走車 北廠 ${a02.serialNumber} 在 12/16（三）已被李小華預約，請改選別台或換日期`, blockedDates: ["2026-12-16"] },
     });
     expect(await store.reservations.findById(r.id)).toEqual(r);
     expect((await rules.queries.listAuditLog({ action: "reservation.reassigned" }))).toEqual([]);
@@ -415,11 +415,11 @@ describe("管理者改派預約", () => {
 
     expect(await rules.commands.reassignReservation(systemAdmin, r.id, a02.id)).toEqual({
       ok: false,
-      error: { code: "lift_unavailable", message: "自走車 北廠 A-02 維修中，不能預約" },
+      error: { code: "lift_unavailable", message: `自走車 北廠 ${a02.serialNumber} 維修中，不能預約` },
     });
     expect(await rules.commands.reassignReservation(systemAdmin, r.id, a01.id)).toEqual({
       ok: false,
-      error: { code: "reassign_same_lift", message: "這筆預約已經是自走車 北廠 A-01，請選別台" },
+      error: { code: "reassign_same_lift", message: `這筆預約已經是自走車 北廠 ${a01.serialNumber}，請選別台` },
     });
   });
 
@@ -644,7 +644,7 @@ describe("管理者處理一段日期", () => {
 
     expect(result).toEqual({
       ok: false,
-      error: { code: "lift_taken", message: "自走車 北廠 A-02 在 12/23（三）已被李小華預約，請改選別台或換日期", blockedDates: ["2026-12-23"] },
+      error: { code: "lift_taken", message: `自走車 北廠 ${a02.serialNumber} 在 12/23（三）已被李小華預約，請改選別台或換日期`, blockedDates: ["2026-12-23"] },
     });
     expect(await segments(ming)).toEqual([["2026-12-20", "2026-12-25", "A-01", "北廠", { from: "2026-12-20", to: "2026-12-25" }]]);
     expect(await rules.queries.listAuditLog({ action: "reservation.reassigned" })).toEqual([]);
