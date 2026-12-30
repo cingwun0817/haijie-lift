@@ -35,6 +35,26 @@ describe("預約規則模組（MariaDB）", () => {
     expect(await rules.queries.listAuditLog()).toHaveLength(1);
   });
 
+  it("同廠區同時新增、修正、換入同一個出廠序號，只有一筆成功，其他回報出廠序號重複", async () => {
+    const south = await rules.commands.createSite(admin, { name: "南廠" });
+    if (!south.ok) throw new Error("setup failed");
+    const correcting = await rules.commands.createLift(admin, { siteId, serialNumber: "TEMP-1", code: "A-09", name: "修正", note: "" });
+    const moving = await rules.commands.createLift(admin, { siteId: south.value.id, serialNumber: "SN-9", code: "S-01", name: "換入", note: "" });
+    if (!correcting.ok || !moving.ok) throw new Error("setup failed");
+
+    const results = await Promise.all([
+      ...Array.from({ length: 3 }, (_, i) => rules.commands.createLift(admin, { siteId, serialNumber: "SN-9", code: `A-0${i + 1}`, name: `車 ${i}`, note: "" })),
+      rules.commands.correctLiftSerialNumber(admin, correcting.value.id, "SN-9"),
+      rules.commands.moveLift(admin, moving.value.id, { siteId }),
+    ]);
+
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.filter((r) => !r.ok)).toEqual(
+      Array(4).fill({ ok: false, error: { code: "lift_serial_taken", message: "北廠已經有出廠序號「SN-9」的自走車" } }),
+    );
+    expect((await rules.queries.listLifts()).filter((l) => l.siteId === siteId && l.serialNumber === "SN-9")).toHaveLength(1);
+  });
+
   it("新增與修改的操作紀錄寫入資料庫並可讀回", async () => {
     const created = await rules.commands.createLift(admin, { siteId, serialNumber: testSerialNumber(), code: "A-01", name: "一號車", note: "" });
     if (!created.ok) throw new Error("setup failed");

@@ -58,6 +58,11 @@ function checkLiftUnique(lifts: readonly Lift[], lift: Omit<Lift, "id">, exceptI
   if (lift.code !== null && others.some((l) => l.siteId === lift.siteId && l.code === lift.code)) {
     throw new UniqueViolationError("code");
   }
+  // 和 MariaDB 的 uq_lifts_site_serial 一致：同一廠區未除役的車出廠序號不能重複，已除役的不算
+  const active = (l: Pick<Lift, "status">) => l.status !== "retired";
+  if (active(lift) && others.some((l) => active(l) && l.siteId === lift.siteId && l.serialNumber === lift.serialNumber)) {
+    throw new UniqueViolationError("serialNumber");
+  }
 }
 
 function cloneState(s: State): State {

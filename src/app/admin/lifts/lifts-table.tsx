@@ -43,7 +43,7 @@ import { CardList, ListCard, MoreMenu, ResponsiveList } from "../card-list/card-
 import cardStyles from "../card-list/card-list.module.css";
 import { LIST_PAGE_SIZE } from "../card-list/paging";
 import { formItemHint } from "../field-hint";
-import { LIFT_CODE_RETIRED_HINT, liftCodeHint, sameSerialPrompt, serialNumberHint } from "../field-hints";
+import { LIFT_CODE_RETIRED_HINT, liftCodeHint, serialNumberHint } from "../field-hints";
 import { manageModalProps } from "../reservations/reservation-dialogs";
 import type { CancelledReservationItem, NotifiedReservationItem } from "../reservations/reservation-rows";
 import {
@@ -158,7 +158,7 @@ function StatusConfirm({
       {to === "retired" && (
         <Typography.Paragraph style={{ margin: 0 }}>
           除役後<Typography.Text strong>不能復原</Typography.Text>
-          。這台車不再出現在 LINE 車況卡片上；車況表只在過去有預約的日子列出，整排只能看。過去的預約和操作紀錄會保留。除役後只能改備註，車號仍然占用，出廠序號可以再用來新增自走車；要改請先改好再除役。
+          。這台車不再出現在 LINE 車況卡片上；車況表只在過去有預約的日子列出，整排只能看。過去的預約和操作紀錄會保留。除役後只能改備註，車號仍然占用；出廠序號不再占用，同廠區可以再用它新增自走車。要改請先改好再除役。
         </Typography.Paragraph>
       )}
       {to === "available" && (
@@ -264,7 +264,7 @@ function LiftForm({
   onCancel: () => void;
   onSaved: () => void;
 }) {
-  const { message, modal } = App.useApp();
+  const { message } = App.useApp();
   const [form] = Form.useForm<LiftFormValues>();
   const [pending, startTransition] = useTransition();
   const isEdit = editing.mode === "edit";
@@ -290,8 +290,7 @@ function LiftForm({
         note: "",
       };
 
-  // duplicateSerialConfirmed：已經在提示裡確認過，出廠序號和其他未除役的車重複也要儲存
-  const submit = (values: LiftFormValues, duplicateSerialConfirmed: boolean) =>
+  const submit = (values: LiftFormValues) =>
     startTransition(async () => {
       const input = { name: values.name, note: values.note ?? "", code: values.code ?? "" };
       let result: LiftActionResult;
@@ -300,7 +299,7 @@ function LiftForm({
         const serialNumber = (values.serialNumber ?? "").trim();
         result =
           canCorrectSerial && serialNumber !== savedSerial
-            ? await correctLiftSerialNumberAction(editing.lift.id, serialNumber, { duplicateSerialConfirmed })
+            ? await correctLiftSerialNumberAction(editing.lift.id, serialNumber)
             : { ok: true };
         if (result.ok) {
           setSavedSerial(serialNumber);
@@ -311,22 +310,13 @@ function LiftForm({
           ...input,
           siteId: values.siteId ?? 0,
           serialNumber: values.serialNumber,
-          duplicateSerialConfirmed,
         });
       }
 
       if (!result.ok) {
-        // 出廠序號和其他未除役的車重複時先確認；取消就回到表單，已填的內容都還在。
-        // 車號重複和廠區的問題顯示在欄位下方；其他錯誤用提示訊息
-        if (result.error.code === "lift_serial_unconfirmed") {
-          modal.confirm({
-            centered: true,
-            title: "出廠序號重複",
-            content: sameSerialPrompt(result.error.sameSerialLifts ?? []),
-            okText: "確認儲存",
-            cancelText: "取消",
-            onOk: () => submit(values, true),
-          });
+        // 出廠序號、車號重複和廠區的問題顯示在欄位下方；其他錯誤用提示訊息
+        if (result.error.code === "lift_serial_taken") {
+          form.setFields([{ name: "serialNumber", errors: [result.error.message] }]);
         } else if (result.error.code === "lift_code_taken") {
           form.setFields([{ name: "code", errors: [result.error.message] }]);
         } else if (result.error.code === "site_disabled" || result.error.code === "site_not_found" || result.error.code === "site_full") {
@@ -345,7 +335,7 @@ function LiftForm({
       form={form}
       layout="vertical"
       initialValues={initialValues}
-      onFinish={(values) => submit(values, false)}
+      onFinish={(values) => submit(values)}
       disabled={pending}
       style={{ marginTop: 20 }}
     >
@@ -449,7 +439,7 @@ function MoveForm({
       const result = await moveLiftAction(lift.id, { siteId, code: values.code ?? "", confirmed });
       onLockChange(liftDialogLockedAfter(result));
       if (!result.ok) {
-        // 換廠區被擋下的原因：車號重複顯示在車號下方，其他（廠區停用、已滿等）顯示在廠區下方；保留剛才填的內容
+        // 換廠區被擋下的原因：車號重複顯示在車號下方，其他（廠區停用、已滿、新廠區已有同出廠序號的車等）顯示在廠區下方；保留剛才填的內容
         setStep({
           kind: "form",
           values,
