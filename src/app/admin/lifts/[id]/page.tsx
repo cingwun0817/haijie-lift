@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { requireManager } from "@/auth/session";
 import { formatTaipeiDateTime } from "@/lib/taipei-time";
-import { liftLabel } from "@/reservation/types";
+import { liftSerialLabel } from "@/reservation/types";
 import { app } from "@/server/app";
 import { LiftDetail, type TimelineRow } from "./lift-detail";
 
@@ -46,7 +46,7 @@ export default async function LiftDetailPage({
   return (
     <LiftDetail
       lift={lift}
-      label={liftLabel(site?.name ?? "", lift.code)}
+      label={liftSerialLabel(site?.name ?? "", lift.serialNumber)}
       siteName={site?.name ?? ""}
       openRepairs={openRepairs[lift.id] ?? 0}
       rows={rows}

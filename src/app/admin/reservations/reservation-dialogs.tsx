@@ -5,8 +5,9 @@ import { Alert, App, Button, Descriptions, Divider, Flex, Form, Input, Popconfir
 import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useState, useTransition } from "react";
 import { formatShortRangeLabel } from "@/lib/taipei-time";
-import { liftLabel, RESERVATION_NOTE_MAX_LENGTH, type DateRange } from "@/reservation/types";
+import { RESERVATION_NOTE_MAX_LENGTH, type DateRange } from "@/reservation/types";
 import { DateRangePicker } from "../../date-pickers";
+import { liftOptionLabel } from "../lifts/lift-rows";
 import { FieldHint, formItemHint } from "../field-hint";
 import { MANAGE_DAYS_HINT, REASSIGN_LIFT_HINT, RESERVE_DATES_HINT } from "../field-hints";
 import {
@@ -192,7 +193,7 @@ export function ReserveForm({
   const { lifts, loading } = useAvailableLifts(fixed ? null : from, to);
   const liftOptions = lifts
     .filter((l) => l.siteId === siteId)
-    .map((l) => ({ value: l.id, label: `${liftLabel(l.siteName, l.code)}（${l.serialNumber}）　${l.name}` }));
+    .map((l) => ({ value: l.id, label: `${liftOptionLabel(l, l.siteName)}　${l.name}` }));
 
   const submit = (values: ReserveValues) => {
     // 打開表單之後被停用、名單裡找不到時照樣送出，由規則模組回傳原因
@@ -443,7 +444,7 @@ export function ManageReservation({
   const { lifts, loading } = useAvailableLifts(days.from, days.to);
   const options = lifts
     .filter((l) => l.id !== reservation.liftId)
-    .map((l) => ({ value: l.id, label: `${liftLabel(l.siteName, l.code)}（${l.serialNumber}）　${l.name}` }));
+    .map((l) => ({ value: l.id, label: `${liftOptionLabel(l, l.siteName)}　${l.name}` }));
   const past = pastDays(days, today);
   const daysLabel = whole ? "整段" : formatShortRangeLabel(days, today);
 

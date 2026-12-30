@@ -50,7 +50,7 @@ export function LiftDetail({
   earlier,
 }: {
   lift: Lift;
-  /** 廠區＋編號 */
+  /** 廠區＋出廠序號，當頁面標題 */
   label: string;
   siteName: string;
   /** 待處理報修件數 */
@@ -88,8 +88,8 @@ export function LiftDetail({
           column={{ xs: 1, sm: 2, lg: 3 }}
           items={[
             { key: "site", label: "所屬廠區", children: siteName || "—" },
-            { key: "code", label: "車號", children: liftCodeLabel(lift.code) },
             { key: "serialNumber", label: "出廠序號", children: lift.serialNumber },
+            { key: "code", label: "車號", children: liftCodeLabel(lift.code) },
             { key: "name", label: "名稱或描述", children: lift.name || "—" },
             { key: "status", label: "狀態", children: LIFT_DISPLAY_STATUS_LABEL[status] },
             { key: "repairs", label: "待處理報修", children: `${openRepairs} 件` },
