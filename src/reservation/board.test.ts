@@ -349,22 +349,38 @@ describe("車況表上換過廠區的車（#237）", () => {
     ]);
   });
 
-  it("舊廠區的車依當時的車號，和那個廠區現在的車一起排序，進場檢查中的排最後", async () => {
-    const moved = await lift("SN-1", "A-02");
+  it("同廠區依車子現在的出廠序號自然排序，不看車號（#266）", async () => {
+    await lift("19830", "1");
+    await lift("9999", "2");
+    await lift("19827");
+    await lift("19828", "A-01", south);
+    await lift("10", "S-01", south);
+    const board = await rules.queries.board(now);
+    expect(board.rows.map((r) => [r.site.name, r.lift.serialNumber])).toEqual([
+      ["北廠", "9999"],
+      ["北廠", "19827"],
+      ["北廠", "19830"],
+      ["南廠", "10"],
+      ["南廠", "19828"],
+    ]);
+  });
+
+  it("舊廠區的列依車子現在的出廠序號，和那個廠區現在的車一起排序，灰字的車號是當時的", async () => {
+    const moved = await lift("SN-2", "A-09");
     await reserve(moved, "2026-12-09");
     await move(moved, south, "S-01");
-    await lift("SN-2", "A-03");
-    await lift("SN-3");
-    await lift("SN-4", "A-01");
-    await lift("SN-5", "S-00", south);
+    await lift("SN-3", "A-01");
+    await lift("SN-10");
+    await lift("SN-1", "A-03");
+    await lift("SN-0", "S-00", south);
     const board = await rules.queries.board(now, { startDate: "2026-12-08" });
-    expect(rowsOf(board)).toEqual([
-      ["北廠", "A-01", true],
-      ["北廠", "A-02", false],
-      ["北廠", "A-03", true],
-      ["北廠", null, true],
-      ["南廠", "S-00", true],
-      ["南廠", "S-01", true],
+    expect(board.rows.map((r) => [r.site.name, r.lift.serialNumber, r.code, r.current])).toEqual([
+      ["北廠", "SN-1", "A-03", true],
+      ["北廠", "SN-2", "A-09", false],
+      ["北廠", "SN-3", "A-01", true],
+      ["北廠", "SN-10", null, true],
+      ["南廠", "SN-0", "S-00", true],
+      ["南廠", "SN-2", "S-01", true],
     ]);
   });
 
@@ -459,14 +475,18 @@ describe("車況表上已除役的車（#238）", () => {
     expect(row.cells[1].reservation).toMatchObject({ note: "搬料", activeRange: { from: "2026-12-11", to: "2026-12-12" } });
   });
 
-  it("和同一個廠區的其他車依車號一起排序", async () => {
-    const a02 = await lift("SN-2", "A-02");
-    await reserve(a02, "2026-12-09");
-    await retire(a02);
-    await lift("SN-3", "A-03");
-    await lift("SN-1", "A-01");
+  it("和同一個廠區的其他車依車子現在的出廠序號一起排序，灰字的車號是當時的", async () => {
+    const retired = await lift("SN-2", "A-09");
+    await reserve(retired, "2026-12-09");
+    await retire(retired);
+    await lift("SN-10", "A-01");
+    await lift("SN-1", "A-03");
     const board = await rules.queries.board(now, { startDate: "2026-12-08" });
-    expect(board.rows.map((r) => r.code)).toEqual(["A-01", "A-02", "A-03"]);
+    expect(board.rows.map((r) => [r.lift.serialNumber, r.code])).toEqual([
+      ["SN-1", "A-03"],
+      ["SN-2", "A-09"],
+      ["SN-10", "A-01"],
+    ]);
   });
 
   it("某一天的車況和可預約的自走車仍然不列出已除役的車", async () => {

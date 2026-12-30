@@ -12,6 +12,7 @@ import {
   isTrade,
   liftCodeLabel,
   liftLabel,
+  liftSerialLabel,
   ROLES,
   TRADE_LABEL,
   type AuditEntry,
@@ -185,7 +186,18 @@ function reassignedLifts(summary: Record<string, unknown>, lookups: AuditLookups
   return { fromLabel: label(record(summary.before)), toLabel: label(record(summary.after)) };
 }
 
-/** 一筆改派的操作紀錄轉成預約的改派經過；稱呼和操作紀錄頁一致。以天為單位的舊紀錄只有 date */
+/**
+ * 預約列表、車況表的改派經過裡原本和新的自走車：改派當時的廠區＋車子現在的出廠序號（#266）。
+ * 找不到這台車時用紀錄當時記下的出廠序號
+ */
+function reassignedLiftSerials(summary: Record<string, unknown>, lookups: AuditLookups): { fromLabel: string; toLabel: string } {
+  const { siteName, currentLift } = namesOf(lookups);
+  const label = (side: Record<string, unknown>) =>
+    liftSerialLabel(siteName(num(side.siteId), str(side.siteName)), currentLift(num(side.liftId))?.serialNumber ?? str(side.liftSerialNumber));
+  return { fromLabel: label(record(summary.before)), toLabel: label(record(summary.after)) };
+}
+
+/** 一筆改派的操作紀錄轉成預約的改派經過。以天為單位的舊紀錄只有 date */
 export function describeReassignment(entry: AuditEntry, lookups: AuditLookups): Reassignment {
   const s = entry.summary;
   const days = record(s.days);
@@ -195,7 +207,7 @@ export function describeReassignment(entry: AuditEntry, lookups: AuditLookups): 
     at: entry.occurredAt,
     actorName: actorNameOf(entry, lookups),
     days: { from, to: str(days.to) || str(s.endDate) || from },
-    ...reassignedLifts(s, lookups),
+    ...reassignedLiftSerials(s, lookups),
   };
 }
 

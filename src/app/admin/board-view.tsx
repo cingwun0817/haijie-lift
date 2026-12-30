@@ -30,11 +30,11 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState, useTransition } from "react";
 import { addDaysToDate, formatDateLabel, formatMonthDay, formatShortRangeLabel, weekdayOf } from "@/lib/taipei-time";
-import { LIFT_DISPLAY_STATUS_LABEL, liftCodeLabel, liftLabel, type BoardCellState } from "@/reservation/types";
+import { LIFT_DISPLAY_STATUS_LABEL, liftCodeLabel, liftSerialLabel, type BoardCellState } from "@/reservation/types";
 import { SingleDatePicker } from "../date-pickers";
-import { blockedCellLabel, boardTitle, isBlocked, reservedElsewhereLabel, reservedTodayCount, withSiteHeaders, type BlockedState, type BoardTableRow } from "./board-rows";
+import { blockedCellLabel, boardTitle, cellDialogTitle, isBlocked, reservedElsewhereLabel, reservedTodayCount, withSiteHeaders, type BlockedState, type BoardTableRow } from "./board-rows";
 import { manageModalProps, ManageReservation, ReserveForm, type UserOption } from "./reservations/reservation-dialogs";
-import type { LineNotificationLabel, ReassignmentLabel } from "./reservations/reservation-rows";
+import { liftCodeAndName, type LineNotificationLabel, type ReassignmentLabel } from "./reservations/reservation-rows";
 import styles from "./board.module.css";
 
 /** 有待處理報修的車，在車況表上的標示 */
@@ -46,7 +46,7 @@ const BLOCKED_STYLE: Record<BlockedState, { background: string; color: string }>
   pending_check: { background: "#e2e8f0", color: "#475569" },
 };
 
-/** code 是車號，沒有車號（進場檢查中）時是 null；車況表上舊廠區和已除役的列，車號和廠區是預約當時的 */
+/** code 是車號，沒有車號（進場檢查中）時是 null；車況表上舊廠區和已除役的列，車號和廠區是預約當時的，出廠序號一律是車子現在的 */
 type LiftSummary = { id: number; code: string | null; serialNumber: string; name: string; siteId: number; siteName: string };
 type SiteSummary = { id: number; name: string };
 type Cell = {
@@ -247,7 +247,7 @@ function AvailableLifts({ date, today, lifts }: { date: string; today: string; l
                   }}
                 >
                   <Typography.Text strong style={{ color: "inherit" }}>
-                    {liftLabel(l.siteName, l.code)}
+                    {liftSerialLabel(l.siteName, l.serialNumber)}
                   </Typography.Text>
                   <span style={{ marginLeft: 6, opacity: 0.8 }}>{l.name}</span>
                 </Tag>
@@ -428,10 +428,10 @@ export function BoardView({
           </Flex>
         ) : (
           <Flex vertical style={{ lineHeight: 1.3, minWidth: 0 }}>
-            {/* 手機上車號太長、放不下標示時，標示換到下一行 */}
+            {/* 標題是車子現在的出廠序號；手機上序號太長、放不下標示時，標示換到下一行 */}
             <Flex align="center" gap={4} className={styles.liftHeading}>
               <Typography.Text strong ellipsis className={styles.liftLabel}>
-                {liftCodeLabel(row.lift.code)}
+                {row.lift.serialNumber}
               </Typography.Text>
               {row.retired && (
                 <Tag variant="filled" style={{ marginInlineEnd: 0, flexShrink: 0, fontSize: 11 }}>
@@ -440,7 +440,8 @@ export function BoardView({
               )}
             </Flex>
             <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
-              <span className={styles.liftSerial}>{row.lift.serialNumber}　</span>
+              {/* 手機上隱藏車號，只留車名 */}
+              <span className={styles.liftCode}>{liftCodeLabel(row.lift.code)}　</span>
               {row.lift.name}
             </Typography.Text>
             {row.openRepairs > 0 && (
@@ -488,7 +489,7 @@ export function BoardView({
         render: (_: unknown, row: TableRow) => {
           if (row.kind !== "lift") return null;
           const cell = row.cells[i];
-          const label = liftLabel(row.lift.siteName, row.lift.code);
+          const label = liftSerialLabel(row.lift.siteName, row.lift.serialNumber);
           return (
             <CellButton
               cell={cell}
@@ -565,9 +566,7 @@ export function BoardView({
       <Modal
         title={
           dialog &&
-          (dialog.kind === "reserve"
-            ? `補登：${dayLabel(dialog.date, today)} ${liftLabel(dialog.lift.siteName, dialog.lift.code)}`
-            : `預約：${dayLabel(dialog.cell.date, today)} ${liftLabel(dialog.lift.siteName, dialog.lift.code)}`)
+          cellDialogTitle(dialog.kind, dialog.kind === "reserve" ? dialog.date : dialog.cell.date, dialog.lift, today)
         }
         open={dialogOpen}
         onCancel={() => setDialogOpen(false)}
@@ -579,7 +578,10 @@ export function BoardView({
           <ReserveForm
             key={openCount}
             initial={{ date: dialog.date, siteId: dialog.lift.siteId, liftId: dialog.lift.id }}
-            fixed={{ liftLabel: `${liftLabel(dialog.lift.siteName, dialog.lift.code)}（${dialog.lift.name}）` }}
+            fixed={{
+              liftLabel: liftSerialLabel(dialog.lift.siteName, dialog.lift.serialNumber),
+              liftDetail: liftCodeAndName(dialog.lift.code, dialog.lift.name),
+            }}
             today={today}
             users={users}
             sites={sites}
@@ -599,7 +601,8 @@ export function BoardView({
               activeFrom: dialog.cell.activeFrom ?? dialog.cell.date,
               activeTo: dialog.cell.activeTo ?? dialog.cell.date,
               liftId: dialog.lift.id,
-              liftLabel: `${liftLabel(dialog.lift.siteName, dialog.lift.code)}（${dialog.lift.name}）`,
+              liftLabel: liftSerialLabel(dialog.lift.siteName, dialog.lift.serialNumber),
+              liftDetail: liftCodeAndName(dialog.lift.code, dialog.lift.name),
               userId: dialog.cell.userId ?? 0,
               userName: dialog.cell.userName ?? "",
               note: dialog.cell.note,

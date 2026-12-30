@@ -15,7 +15,8 @@ const reservation: ManagedReservation = {
   activeFrom: "2026-12-24",
   activeTo: "2026-12-26",
   liftId: 3,
-  liftLabel: "北廠 3（三號車）",
+  liftLabel: "北廠 SN-3",
+  liftDetail: "3　三號車",
   userId: 7,
   userName: "王小明",
   note: "",
@@ -23,6 +24,9 @@ const reservation: ManagedReservation = {
   reassignment: null,
 };
 const noop = () => {};
+
+/** 去掉標籤後的文字 */
+const textOf = (html: string) => html.replace(/<[^>]*>/g, "");
 
 const dialog = (patch: Partial<ManagedReservation> = {}, viewerUserId: number | null = null) =>
   renderToStaticMarkup(
@@ -53,13 +57,13 @@ describe("管理對話框", () => {
     const lines = ["已改派 2 次，原為 北廠 1", "12/28（一）–12/29（二）已改派到 南廠 5"];
     const html = dialog({ reassignment: { lines, steps: [] } });
 
-    expect(html).toMatch(/北廠 3（三號車）.*<button[^>]*aria-expanded="false"[^>]*><span>已改派 2 次，原為 北廠 1<\/span><span>12\/28（一）–12\/29（二）已改派到 南廠 5<\/span><\/button>.*預約人/);
+    expect(html).toMatch(/北廠 SN-3.*　3　三號車.*<button[^>]*aria-expanded="false"[^>]*><span>已改派 2 次，原為 北廠 1<\/span><span>12\/28（一）–12\/29（二）已改派到 南廠 5<\/span><\/button>.*預約人/);
   });
 
   it("沒有改派過的預約，不顯示改派的文字或空的按鈕（#176）", () => {
     const html = dialog();
 
-    expect(html).toContain(">北廠 3（三號車）</span>");
+    expect(textOf(html)).toContain("北廠 SN-3　3　三號車");
     expect(html).not.toContain("已改派");
   });
 });
@@ -82,7 +86,6 @@ describe("完成畫面", () => {
     activeDays: 3,
     siteId: 1,
     liftCode: "3",
-    liftSerialNumber: "SN-3",
     liftName: "三號車",
     status: "active",
     statusLabel: "有效",
@@ -132,5 +135,13 @@ describe("完成畫面", () => {
 
     expect(html).toContain("補好的這段：");
     expect(html).not.toContain("LINE 通知");
+  });
+});
+
+describe("管理對話框的自走車（#266）", () => {
+  it("寫「預約當時的廠區＋出廠序號」，灰字是車號和車名", () => {
+    const html = dialog({ liftLabel: "北部廠區 19827", liftDetail: "3　三號車" });
+    expect(textOf(html)).toContain("北部廠區 19827　3　三號車");
+    expect(html).toMatch(/ant-typography-secondary[^>]*>　3　三號車</);
   });
 });

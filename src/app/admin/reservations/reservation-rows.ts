@@ -4,7 +4,7 @@ import { addDaysToDate, formatDatesLabel, formatShortRangeLabel, formatTaipeiSho
 import { endDateWindow } from "@/reservation/reservation-days";
 import { reserveNotificationDecision, type ReserveNotificationSkipReason } from "@/reservation/reserve-notification";
 import type { ManagedReservation, UserOption } from "./reservation-dialogs";
-import { liftLabel, RESERVATION_MAX_DAYS, type DateRange, type Reservation, type ReservationListItem, type ReservationNotification, type ReservationOrigin, type RuleError, type Site, type Reassignment, type ReassignmentHistory } from "@/reservation/types";
+import { liftCodeLabel, liftSerialLabel, RESERVATION_MAX_DAYS, type DateRange, type Lift, type Reservation, type ReservationListItem, type ReservationNotification, type ReservationOrigin, type RuleError, type Site, type Reassignment, type ReassignmentHistory } from "@/reservation/types";
 
 /** 列表上的狀態：有效、提早結束（使用者提早結束過，還有有效的日子）、已取消（每一天都取消了） */
 export type ReservationRowStatus = "active" | "ended_early" | "cancelled";
@@ -27,12 +27,13 @@ export type ReservationRow = {
   activeTo: string | null;
   activeDays: number;
   liftId: number;
-  /** 「預約當時的廠區＋車號」 */
+  /** 「預約當時的廠區＋車子現在的出廠序號」 */
   liftLabel: string;
-  /** 預約記下的車號和出廠序號 */
+  /** 預約記下的車號（當時的） */
   liftCode: string;
-  liftSerialNumber: string;
   liftName: string;
+  /** 稱呼旁邊的灰字：當時的車號和車名 */
+  liftDetail: string;
   siteId: number;
   userId: number;
   userName: string;
@@ -68,7 +69,7 @@ export type ReassignmentStep = {
   movedOut: boolean;
 };
 
-/** 例如「已改派 2 次，原為 北廠 3」、「12/28（一）–12/29（二）已改派到 南廠 5 等 2 次」；時間格式和建立時間相同 */
+/** 例如「已改派 2 次，原為 北部廠區 19827」、「12/28（一）–12/29（二）已改派到 南部廠區 20311 等 2 次」；時間格式和建立時間相同 */
 export function reassignmentLabel({ moved, movedOut }: ReassignmentHistory, today: string): ReassignmentLabel | null {
   if (moved.length === 0 && movedOut.length === 0) return null;
   const lines: string[] = [];
@@ -173,6 +174,11 @@ export function reserveDoneView(
   return filter && segments && revealFilter(filter, segments) ? { segments } : null;
 }
 
+/** 平台上稱呼旁邊的灰字：車號（沒有時是「進場檢查中」）和車名，例如「3　三號車」 */
+export function liftCodeAndName(code: string | null, name: string): string {
+  return `${liftCodeLabel(code)}　${name}`;
+}
+
 /** today 是台灣時間的今天（YYYY-MM-DD），判斷建立時間和 LINE 通知的時間要不要加年份 */
 export function reservationRow(item: ReservationListItem, today: string): ReservationRow {
   const r = item.reservation;
@@ -185,11 +191,11 @@ export function reservationRow(item: ReservationListItem, today: string): Reserv
     activeTo: r.activeRange?.to ?? null,
     activeDays: r.activeDays,
     liftId: item.lift.id,
-    // 車號是預約記下的，之後這台車換廠區、換車號都不影響
-    liftLabel: liftLabel(item.site.name, r.liftCode),
+    // 廠區和車號是預約記下的，之後這台車換廠區、換車號都不影響；出廠序號用車子現在的，修正過序號的車在舊預約上也顯示新的（#266）
+    liftLabel: liftSerialLabel(item.site.name, item.lift.serialNumber),
     liftCode: r.liftCode,
-    liftSerialNumber: r.liftSerialNumber,
     liftName: item.lift.name,
+    liftDetail: liftCodeAndName(r.liftCode, item.lift.name),
     siteId: item.site.id,
     userId: r.userId,
     userName: item.userName,
@@ -247,7 +253,8 @@ export function manageTarget(row: ReservationRow): ManagedReservation | null {
     activeFrom: row.activeFrom,
     activeTo: row.activeTo,
     liftId: row.liftId,
-    liftLabel: `${row.liftLabel}（${row.liftName}）`,
+    liftLabel: row.liftLabel,
+    liftDetail: row.liftDetail,
     userId: row.userId,
     userName: row.userName,
     note: row.note,
@@ -416,25 +423,29 @@ export function reserveErrorView(error: RuleError): { field: ReserveErrorField; 
   return { field, message: error.message, blockedDates };
 }
 
-/** 因為自走車維修中、除役、換廠區或使用者停用而被取消的一筆預約：被取消的日子從 date 到 endDate；liftLabel 是預約當時的廠區＋車號 */
+/** 因為自走車維修中、除役、換廠區或使用者停用而被取消的一筆預約：被取消的日子從 date 到 endDate；liftLabel 是預約當時的廠區＋車子現在的出廠序號 */
 export type CancelledReservationItem = { id: number; date: string; endDate: string; userId: number; userName: string; liftLabel: string };
 
 /**
- * 連帶取消的預約，給畫面列出受影響的預約：每筆寫出預約人、預約當時的廠區和車號、被取消的是哪幾天（今天起的日子，不是整段的範圍）。
- * lookups.userName 是預約上沒有名字時用的名字（停用使用者時就是被停用的人）。
+ * 連帶取消的預約，給畫面列出受影響的預約：每筆寫出預約人、預約當時的廠區＋車子現在的出廠序號、被取消的是哪幾天（今天起的日子，不是整段的範圍）。
+ * lookups.lifts 是車子現在的資料，找不到時用預約記下的出廠序號；lookups.userName 是預約上沒有名字時用的名字（停用使用者時就是被停用的人）。
  */
 export function cancelledDaysItems(
-  cancelled: readonly { reservation: Pick<Reservation, "id" | "siteId" | "liftCode" | "userId"> & { userName?: string }; days: DateRange }[],
-  lookups: { sites: readonly Pick<Site, "id" | "name">[]; userName?: string },
+  cancelled: readonly {
+    reservation: Pick<Reservation, "id" | "siteId" | "liftId" | "liftSerialNumber" | "userId"> & { userName?: string };
+    days: DateRange;
+  }[],
+  lookups: { sites: readonly Pick<Site, "id" | "name">[]; lifts: readonly Pick<Lift, "id" | "serialNumber">[]; userName?: string },
 ): CancelledReservationItem[] {
   const siteNames = new Map(lookups.sites.map((s) => [s.id, s.name]));
+  const serials = new Map(lookups.lifts.map((l) => [l.id, l.serialNumber]));
   return cancelled.map(({ reservation: r, days }) => ({
     id: r.id,
     date: days.from,
     endDate: days.to,
     userId: r.userId,
     userName: r.userName ?? lookups.userName ?? "",
-    liftLabel: liftLabel(siteNames.get(r.siteId) ?? "", r.liftCode),
+    liftLabel: liftSerialLabel(siteNames.get(r.siteId) ?? "", serials.get(r.liftId) ?? r.liftSerialNumber),
   }));
 }
 

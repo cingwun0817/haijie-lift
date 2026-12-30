@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createMemoryStore } from "@/reservation/memory-store";
 import { createReservationRules } from "@/reservation/rules";
 import type { CommandContext, CommandResult } from "@/reservation/types";
-import { blockedCellLabel, boardTitle, reservedElsewhereLabel, reservedTodayCount, siteFilterOptions, withSiteHeaders } from "./board-rows";
+import { blockedCellLabel, boardTitle, cellDialogTitle, reservedElsewhereLabel, reservedTodayCount, siteFilterOptions, withSiteHeaders } from "./board-rows";
 
 describe("車況表不能預約的格子", () => {
   it("整排維修中時，只有第一格寫「維修中」", () => {
@@ -44,6 +44,18 @@ describe("車況表的標題", () => {
   it("不是今年的日期加上年份", () => {
     expect(boardTitle(["2026-12-23", "2027-01-05"], "2026-12-23")).toBe("12/23（三）–2027/1/5（二）");
     expect(boardTitle(["2025-12-23", "2026-01-05"], "2026-12-23")).toBe("2025/12/23（二）–1/5（一）");
+  });
+});
+
+describe("車況表格子的對話框標題（#266）", () => {
+  const lift = { siteName: "北部廠區", serialNumber: "19827" };
+
+  it("補登空格子：「補登：日期 廠區＋出廠序號」", () => {
+    expect(cellDialogTitle("reserve", "2026-12-22", lift, "2026-12-20")).toBe("補登：12/22（二） 北部廠區 19827");
+  });
+
+  it("管理有預約的格子：「預約：日期 廠區＋出廠序號」；不是今年的日期加上年份", () => {
+    expect(cellDialogTitle("manage", "2027-01-05", lift, "2026-12-20")).toBe("預約：2027/1/5（二） 北部廠區 19827");
   });
 });
 

@@ -67,13 +67,13 @@ export async function moveLiftAction(
     confirmed: input?.confirmed === true,
   });
   if (!result.ok) return result;
-  const sites = await rules.queries.listSites();
+  const [sites, lifts] = await Promise.all([rules.queries.listSites(), rules.queries.listLifts()]);
   if (result.value.status === "needs_confirmation") {
-    return { ok: true, status: "needs_confirmation", affected: cancelledDaysItems(result.value.affected, { sites }) };
+    return { ok: true, status: "needs_confirmation", affected: cancelledDaysItems(result.value.affected, { sites, lifts }) };
   }
   const report = await line.deliverNotifications(result.notifications);
   revalidatePath("/admin", "layout");
-  return { ok: true, status: "moved", cancelled: withNotificationResults(cancelledDaysItems(result.value.cancelled, { sites }), report.results) };
+  return { ok: true, status: "moved", cancelled: withNotificationResults(cancelledDaysItems(result.value.cancelled, { sites, lifts }), report.results) };
 }
 
 export type SetLiftStatusResult =
@@ -91,8 +91,6 @@ export async function setLiftStatusAction(liftId: number, status: LiftStatus): P
   if (!result.ok) return result;
   const report = await line.deliverNotifications(result.notifications);
   revalidatePath("/admin", "layout");
-  return {
-    ok: true,
-    cancelled: withNotificationResults(cancelledDaysItems(result.value.cancelled, { sites: await rules.queries.listSites() }), report.results),
-  };
+  const [sites, lifts] = await Promise.all([rules.queries.listSites(), rules.queries.listLifts()]);
+  return { ok: true, cancelled: withNotificationResults(cancelledDaysItems(result.value.cancelled, { sites, lifts }), report.results) };
 }

@@ -96,7 +96,7 @@ function ReservationCard({ row, today, onManage }: { row: ReservationRow; today:
           <span>
             <Typography.Text strong>{row.liftLabel}</Typography.Text>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              　{row.liftSerialNumber}　{row.liftName}
+              　{row.liftDetail}
             </Typography.Text>
           </span>
         </CardField>
@@ -248,7 +248,7 @@ export function ReservationsTable({
             {r.liftLabel}
           </Typography.Text>
           <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
-            {r.liftSerialNumber}　{r.liftName}
+            {r.liftDetail}
           </Typography.Text>
           {r.reassignment && <ReassignmentText reassignment={r.reassignment} />}
         </Flex>

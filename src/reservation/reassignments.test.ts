@@ -1,6 +1,5 @@
 // 預約列表和車況表（#176）帶出的改派經過（#174）和來源（建立、改派、拆出，#175）：執行預約、改派、取消的指令，再從預約列表的查詢看結果。
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { testSerialNumber } from "@/reservation/test-serial";
 import { createMemoryStore } from "./memory-store";
 import { createReservationRules, type ReservationListQuery, type ReservationRules } from "./rules";
 import type { Store } from "./store";
@@ -20,8 +19,9 @@ function must<T>(result: CommandResult<T>): T {
   return result.value;
 }
 
-async function lift(site: Site, code: string): Promise<Lift> {
-  return must(await rules.commands.createLift(systemAdmin, { siteId: site.id, serialNumber: testSerialNumber(), code, name: code, note: "" }));
+/** 出廠序號是 serial（改派經過用它稱呼車子），車號故意和出廠序號不同 */
+async function lift(site: Site, serial: string): Promise<Lift> {
+  return must(await rules.commands.createLift(systemAdmin, { siteId: site.id, serialNumber: serial, code: `${serial}-9`, name: serial, note: "" }));
 }
 
 async function person(name: string): Promise<User> {
@@ -92,6 +92,15 @@ describe("整段改派", () => {
 
     await reassign(r.id, a);
     expect(await brief(r.id)).toEqual({ moved: ["北廠 B → 北廠 A 26-31", "北廠 A → 北廠 B 26-31"], movedOut: [] });
+  });
+
+  it("改派前後的車都用「當時的廠區＋車子現在的出廠序號」稱呼，修正過序號的車顯示新的序號（#266）", async () => {
+    const r = await reserve();
+    await reassign(r.id, c);
+    must(await rules.commands.correctLiftSerialNumber(systemAdmin, a.id, "19827"));
+    must(await rules.commands.correctLiftSerialNumber(systemAdmin, c.id, "20311"));
+
+    expect(await brief(r.id)).toEqual({ moved: ["北廠 19827 → 南廠 20311 26-31"], movedOut: [] });
   });
 });
 
@@ -193,7 +202,7 @@ describe("取消", () => {
 });
 
 describe("稱呼和查詢", () => {
-  it("車子之後換廠區、換車號，仍是改派當時的廠區和車號", async () => {
+  it("車子之後換廠區、換車號，仍是改派當時的廠區，出廠序號是車子現在的", async () => {
     const r = await reserve();
     await reassign(r.id, b);
     const east = await store.sites.insert({ name: "東廠", status: "active" });
@@ -227,7 +236,7 @@ describe("稱呼和查詢", () => {
     expect((await brief(reassigned.id, query)).moved).toEqual(["北廠 B → 南廠 C 28-29", "北廠 A → 北廠 B 26-31"]);
   });
 
-  it("以天為單位的舊紀錄只有 date、沒有車號時，日期用那一天，車號用這台車現在的", async () => {
+  it("以天為單位的舊紀錄只有 date 時，日期用那一天", async () => {
     const r = await reserve(days(26));
     await store.auditLog.append({
       occurredAt: now,

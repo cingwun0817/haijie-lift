@@ -333,7 +333,7 @@ export type ReservationNotification = {
 /** 一則通知要記在哪幾筆預約、是取消、改派還是補登；單純被拆出來、日子和車都沒變的那段不算受影響 */
 export type NotificationRecordTarget = { event: ReservationNotificationEvent; reservationIds: number[] };
 
-/** 一次改派：什麼時候、誰、改派哪幾天、從哪台車到哪台車（改派當時的廠區＋車號，稱呼和操作紀錄一致） */
+/** 一次改派：什麼時候、誰、改派哪幾天、從哪台車到哪台車（改派當時的廠區＋車子現在的出廠序號） */
 export type Reassignment = {
   /** 操作紀錄的 id，也是先後順序 */
   id: number;
@@ -441,7 +441,7 @@ export type BoardRow = {
   cells: BoardCell[];
 };
 
-/** 車況表：一台車在一個廠區 × 連續的日期；依廠區名稱、再依車號排序 */
+/** 車況表：一台車在一個廠區 × 連續的日期；依廠區、同廠區再依車子現在的出廠序號自然排序 */
 export type Board = {
   dates: string[];
   /** 開始日最晚可以選到哪一天 */

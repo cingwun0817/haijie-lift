@@ -41,6 +41,16 @@ import styles from "./reservations.module.css";
 export type UserOption = { id: number; name: string };
 export type SiteOption = { id: number; name: string };
 
+/** 對話框裡的自走車：「廠區＋出廠序號」，旁邊的灰字是車號和車名 */
+function LiftWithDetail({ label, detail }: { label: string; detail: string }) {
+  return (
+    <span>
+      {label}
+      <Typography.Text type="secondary">　{detail}</Typography.Text>
+    </span>
+  );
+}
+
 /** 管理對話框裡的一筆預約：只放畫面用得到的欄位 */
 export type ManagedReservation = {
   id: number;
@@ -51,8 +61,10 @@ export type ManagedReservation = {
   activeFrom: string;
   activeTo: string;
   liftId: number;
-  /** 「廠區＋編號」 */
+  /** 「預約當時的廠區＋車子現在的出廠序號」 */
   liftLabel: string;
+  /** 稱呼旁邊的灰字：預約記下的車號和車名 */
+  liftDetail: string;
   /** 預約人 */
   userId: number;
   userName: string;
@@ -161,7 +173,7 @@ export function ReserveForm({
   /** 台灣時間的今天 */
   today: string;
   /** 車況表點空格子：廠區和自走車已經選好，只顯示不能改 */
-  fixed?: { liftLabel: string };
+  fixed?: { liftLabel: string; liftDetail: string };
   /** 已啟用的使用者 */
   users: UserOption[];
   /** 使用中的廠區 */
@@ -238,7 +250,12 @@ export function ReserveForm({
       style={{ marginTop: 20 }}
     >
       {fixed && (
-        <Descriptions size="small" column={1} style={{ marginBottom: 16 }} items={[{ key: "lift", label: "自走車", children: fixed.liftLabel }]} />
+        <Descriptions
+          size="small"
+          column={1}
+          style={{ marginBottom: 16 }}
+          items={[{ key: "lift", label: "自走車", children: <LiftWithDetail label={fixed.liftLabel} detail={fixed.liftDetail} /> }]}
+        />
       )}
       <Form.Item
         name="dates"
@@ -482,11 +499,11 @@ export function ManageReservation({
             label: "自走車",
             children: reservation.reassignment ? (
               <Flex vertical>
-                {reservation.liftLabel}
+                <LiftWithDetail label={reservation.liftLabel} detail={reservation.liftDetail} />
                 <ReassignmentText reassignment={reservation.reassignment} />
               </Flex>
             ) : (
-              reservation.liftLabel
+              <LiftWithDetail label={reservation.liftLabel} detail={reservation.liftDetail} />
             ),
           },
           { key: "user", label: "預約人", children: reservation.userName },
