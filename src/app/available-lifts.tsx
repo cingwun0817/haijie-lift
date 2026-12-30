@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import { formatShortRangeLabel } from "@/lib/taipei-time";
 import type { UserAvailableLift, UserHeldReservation, UserPlatformView, UserSite } from "@/platform/user-view";
 import { dayCount } from "@/reservation/reservation-days";
-import { liftLabel, type DateRange } from "@/reservation/types";
+import { liftSerialLabel, type DateRange } from "@/reservation/types";
 import { reserveOtherEnd } from "./admin/reservations/reservation-rows";
 import { canStillReserve, isUserDateDisabled } from "./available-lifts-input";
 import styles from "./available-lifts.module.css";
@@ -122,12 +122,12 @@ function SiteButtons({ sites, disabled, onPick }: { sites: UserSite[]; disabled:
 function HeldReminder({ held, today }: { held: UserHeldReservation[]; today: string }) {
   const listed = held
     .slice(0, HELD_MAX)
-    .map((h) => `${formatShortRangeLabel(h.range, today)}已經預約了 ${liftLabel(h.siteName, h.code)}`)
+    .map((h) => `${formatShortRangeLabel(h.range, today)}已經預約了 ${liftSerialLabel(h.siteName, h.serialNumber)}`)
     .join("、");
   return <Alert type="info" showIcon title={`提醒：你在 ${listed}${held.length > HELD_MAX ? `，等 ${held.length} 筆預約` : ""}。`} />;
 }
 
-/** 可以預約的車都有車號；型別上可能沒有，這時產生不出預約文字，不顯示按鈕 */
+/** 一台車的「預約」按鈕；無障礙標籤寫出出廠序號 */
 function LiftReserveButton({
   lift,
   disabled,
@@ -135,17 +135,15 @@ function LiftReserveButton({
 }: {
   lift: UserAvailableLift;
   disabled: boolean;
-  onReserve: (lift: UserAvailableLift, code: string) => void;
+  onReserve: (lift: UserAvailableLift) => void;
 }) {
-  const { code } = lift;
-  if (code === null) return null;
   return (
     <Button
       type="primary"
       className={styles.reserveButton}
       disabled={disabled}
-      aria-label={`預約 ${code}`}
-      onClick={() => onReserve(lift, code)}
+      aria-label={`預約 ${lift.serialNumber}`}
+      onClick={() => onReserve(lift)}
     >
       預約
     </Button>
@@ -164,7 +162,7 @@ function LiftList({
   site: UserSite;
   disabled: boolean;
   onPick: (site: UserSite) => void;
-  onReserve: (lift: UserAvailableLift, code: string) => void;
+  onReserve: (lift: UserAvailableLift) => void;
 }) {
   if (view.lifts.length === 0) {
     const others = view.sites.filter((s) => s.available > 0);
@@ -184,7 +182,7 @@ function LiftList({
         <div key={l.liftId} className={styles.lift}>
           <div className={styles.liftInfo}>
             <Flex align="center" gap={8} wrap>
-              <span className={styles.code}>{l.code}</span>
+              <span className={styles.serialNumber}>{l.serialNumber}</span>
               {l.reported && <Tag color="gold">已有人報修</Tag>}
             </Flex>
             <Typography.Text type="secondary">{l.name}</Typography.Text>
@@ -254,8 +252,8 @@ export function AvailableLifts({ view, accountId }: { view: UserPlatformView; ac
                 site={site}
                 disabled={pending}
                 onPick={pick}
-                onReserve={(lift, code) => {
-                  setTarget({ liftId: lift.liftId, siteName: site.name, code, range: view.range });
+                onReserve={(lift) => {
+                  setTarget({ liftId: lift.liftId, siteName: site.name, serialNumber: lift.serialNumber, range: view.range });
                   setConfirming(true);
                 }}
               />

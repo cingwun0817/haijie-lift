@@ -437,13 +437,13 @@ describe("我的預約（Flex 輪播）與取消確認", () => {
 });
 
 describe("推播（Flex 通知卡）", () => {
-  const notified = { code: "A-01", name: "一號車", siteName: "北廠" };
+  const notified = { serialNumber: "19827", name: "一號車", siteName: "北廠" };
 
-  it("改派寫出「原車號 → 新車號」", () => {
-    const message = replies.reassigned({ from: DATE, to: DATE }, notified, { code: "B-02", name: "南廠二號", siteName: "南廠" });
+  it("改派寫出「原廠區 原序號 → 新廠區 新序號」，「新的車」寫車名", () => {
+    const message = replies.reassigned({ from: DATE, to: DATE }, notified, { serialNumber: "20311", name: "南廠二號", siteName: "南廠" });
 
-    expect(message.altText).toBe("管理者已改派你 12/14（一）的預約：北廠 A-01 → 南廠 B-02");
-    expect(texts(message.contents).map((t) => t.text)).toContain("北廠 A-01 → 南廠 B-02");
+    expect(message.altText).toBe("管理者已改派你 12/14（一）的預約：北廠 19827 → 南廠 20311");
+    expect(texts(message.contents).map((t) => t.text)).toEqual(expect.arrayContaining(["北廠 19827 → 南廠 20311", "新的車", "南廠二號"]));
   });
 
   it("帳號啟用有平台網址時附「開啟平台」按鈕，沒有時不附", () => {
@@ -456,12 +456,12 @@ describe("推播（Flex 通知卡）", () => {
 
 describe("補登的通知（Flex，#202）", () => {
   const my = action("我的預約", "action=my-reservations");
-  const a01 = { code: "A-01", name: "一號車", siteName: "北廠" };
+  const a01 = { serialNumber: "19827", name: "一號車", siteName: "北廠" };
 
-  it("寫明管理者已幫他預約，列出日期範圍和天數、廠區、自走車、備註，只附「我的預約」按鈕", () => {
+  it("寫明管理者已幫他預約，列出日期範圍和天數、廠區、出廠序號、備註，只附「我的預約」按鈕", () => {
     const message = replies.reservedByManager(RANGE, a01, "早上 7 點到場", my);
 
-    expect(message.altText).toBe("管理者已幫你預約 12/14（一）–12/16（三），共 3 天：北廠 A-01");
+    expect(message.altText).toBe("管理者已幫你預約 12/14（一）–12/16（三），共 3 天：北廠 19827");
     expect(texts(message.contents).map((t) => t.text)).toEqual([
       "預約成功",
       "管理者已幫你預約",
@@ -470,7 +470,7 @@ describe("補登的通知（Flex，#202）", () => {
       "廠區",
       "北廠",
       "自走車",
-      "A-01（一號車）",
+      "19827",
       "備註",
       "早上 7 點到場",
     ]);
@@ -480,7 +480,7 @@ describe("補登的通知（Flex，#202）", () => {
   it("只有一天時只寫那一天；沒有備註時不列備註", () => {
     const message = replies.reservedByManager({ from: DATE, to: DATE }, a01, "", my);
 
-    expect(message.altText).toBe("管理者已幫你預約 12/14（一）：北廠 A-01");
+    expect(message.altText).toBe("管理者已幫你預約 12/14（一）：北廠 19827");
     const shown = texts(message.contents).map((t) => t.text);
     expect(shown).toContain("12/14（一）");
     expect(shown).not.toContain("備註");
@@ -503,10 +503,10 @@ describe("替代文字（altText）", () => {
         () => action("取消"),
       ),
       replies.confirmCancel({ reservation: reservation(1, 1, 7, "王小明"), lift: l, site: site(), cancellable: true, endableEarly: false }, my, my),
-      replies.cancelledByLift({ code: "A-01", name: "一號車", siteName: "北廠" }, "maintenance", [DATE]),
-      replies.reservedByManager({ from: DATE, to: DATE }, { code: "A-01", name: "一號車", siteName: "北廠" }, "", my),
-      replies.cancelledByManager({ from: DATE, to: DATE }, { code: "A-01", name: "一號車", siteName: "北廠" }),
-      replies.reassigned({ from: DATE, to: DATE }, { code: "A-01", name: "一號車", siteName: "北廠" }, { code: "A-02", name: "二號車", siteName: "北廠" }),
+      replies.cancelledByLift({ serialNumber: "19827", name: "一號車", siteName: "北廠" }, "maintenance", [DATE]),
+      replies.reservedByManager({ from: DATE, to: DATE }, { serialNumber: "19827", name: "一號車", siteName: "北廠" }, "", my),
+      replies.cancelledByManager({ from: DATE, to: DATE }, { serialNumber: "19827", name: "一號車", siteName: "北廠" }),
+      replies.reassigned({ from: DATE, to: DATE }, { serialNumber: "19827", name: "一號車", siteName: "北廠" }, { serialNumber: "20311", name: "二號車", siteName: "北廠" }),
       replies.activated(null),
     ];
 

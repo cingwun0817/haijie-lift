@@ -229,7 +229,7 @@ describe("管理者取消預約", () => {
           userId: ming.id,
           kind: "reservation.cancelled_by_manager",
           range: { from: "2026-12-15", to: "2026-12-15" },
-          lift: { id: a01.id, code: "A-01", name: "一號車", siteName: "北廠" },
+          lift: { id: a01.id, serialNumber: a01.serialNumber, name: "一號車", siteName: "北廠" },
           record: { event: "cancelled", reservationIds: [r.id] },
         },
       ],
@@ -287,7 +287,7 @@ describe("管理者取消預約", () => {
 });
 
 describe("管理者改派預約", () => {
-  it("改派到同一天另一個廠區的空車：預約記下新的車和廠區，備註保留，推播含新的車號", async () => {
+  it("改派到同一天另一個廠區的空車：預約記下新的車和廠區，備註保留，推播含新的車", async () => {
     const boss = await person("陳經理", "manager");
     const ming = await person("王小明");
     const a01 = await lift(north, "A-01", "一號車");
@@ -304,8 +304,8 @@ describe("管理者改派預約", () => {
           userId: ming.id,
           kind: "reservation.reassigned",
           range: { from: "2026-12-16", to: "2026-12-16" },
-          from: { id: a01.id, code: "A-01", name: "一號車", siteName: "北廠" },
-          to: { id: b02.id, code: "B-02", name: "二號車", siteName: "南廠" },
+          from: { id: a01.id, serialNumber: a01.serialNumber, name: "一號車", siteName: "北廠" },
+          to: { id: b02.id, serialNumber: b02.serialNumber, name: "二號車", siteName: "南廠" },
           record: { event: "reassigned", reservationIds: [r.id] },
         },
       ],
@@ -499,7 +499,7 @@ describe("管理者處理一段日期", () => {
         userId: ming.id,
         kind: "reservation.cancelled_by_manager",
         range: { from: "2026-12-22", to: "2026-12-23" },
-        lift: { id: a01.id, code: "A-01", name: "一號車", siteName: "北廠" },
+        lift: { id: a01.id, serialNumber: a01.serialNumber, name: "一號車", siteName: "北廠" },
         record: { event: "cancelled", reservationIds: [r.id] },
       },
     ]);
@@ -530,7 +530,7 @@ describe("管理者處理一段日期", () => {
     });
   });
 
-  it("改派中間幾天到別的廠區的車：變成三段，中間那段在新車上記成新廠區，前後留在原本的車和廠區；推播含原廠區、原車號和新廠區、新車號", async () => {
+  it("改派中間幾天到別的廠區的車：變成三段，中間那段在新車上記成新廠區，前後留在原本的車和廠區；推播含原廠區、原本的車和新廠區、新的車", async () => {
     const boss = await person("陳經理", "manager");
     const ming = await person("王小明");
     const a03 = await lift(north, "3", "三號車");
@@ -552,8 +552,8 @@ describe("管理者處理一段日期", () => {
         userId: ming.id,
         kind: "reservation.reassigned",
         range: { from: "2026-12-22", to: "2026-12-23" },
-        from: { id: a03.id, code: "3", name: "三號車", siteName: "北廠" },
-        to: { id: b05.id, code: "5", name: "五號車", siteName: "南廠" },
+        from: { id: a03.id, serialNumber: a03.serialNumber, name: "三號車", siteName: "北廠" },
+        to: { id: b05.id, serialNumber: b05.serialNumber, name: "五號車", siteName: "南廠" },
         record: { event: "reassigned", reservationIds: [r.id, result.value.reassigned.id] },
       },
     ]);
@@ -688,8 +688,8 @@ describe("管理者處理一段日期", () => {
 });
 
 describe("推播清單", () => {
-  const a01 = { id: 1, code: "A-01", name: "一號車" };
-  const b02 = { id: 2, code: "B-02", name: "二號車" };
+  const a01 = { id: 1, serialNumber: "19827", name: "一號車" };
+  const b02 = { id: 2, serialNumber: "20311", name: "二號車" };
   const northSite: Site = { id: 10, name: "北廠", status: "active" };
   const southSite: Site = { id: 11, name: "南廠", status: "active" };
 
@@ -699,7 +699,7 @@ describe("推播清單", () => {
     ]);
   });
 
-  it("改派：通知預約的使用者本人一則，含原本和新的車號", () => {
+  it("改派：通知預約的使用者本人一則，含原本和新的車（出廠序號）", () => {
     expect(reassignNotifications({ id: 5, userId: 7 }, { id: 6 }, { from: "2026-12-16", to: "2026-12-16" }, { lift: a01, site: northSite }, { lift: b02, site: southSite })).toEqual([
       {
         userId: 7,

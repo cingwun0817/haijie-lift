@@ -11,7 +11,8 @@ import type { DateRange, Site } from "@/reservation/types";
 /** 整段日期都可以預約的一台自走車 */
 export type UserAvailableLift = {
   liftId: number;
-  code: string | null;
+  /** 車子現在的出廠序號；畫面以它稱呼車子 */
+  serialNumber: string;
   name: string;
   /** 有待處理的報修（只有標示，看不到報修內容）；仍然可以預約 */
   reported: boolean;
@@ -20,8 +21,8 @@ export type UserAvailableLift = {
 /** 可以選的廠區。total 是所有未除役的車（包含維修中、進場檢查中），available 是整段日期都可以預約的車 */
 export type UserSite = { id: number; name: string; total: number; available: number };
 
-/** 自己在選的日期裡已經有的預約；range 只算落在選的日期裡的日子 */
-export type UserHeldReservation = { range: DateRange; code: string; siteName: string };
+/** 自己在選的日期裡已經有的預約；range 只算落在選的日期裡的日子；serialNumber 是車子現在的出廠序號，siteName 是預約當時的廠區 */
+export type UserHeldReservation = { range: DateRange; serialNumber: string; siteName: string };
 
 /** 我的預約的一筆 */
 export type UserReservation = {
@@ -31,9 +32,8 @@ export type UserReservation = {
   endDate: string;
   /** 有效的天數 */
   activeDays: number;
-  /** 預約記下的車號 */
-  code: string;
-  name: string;
+  /** 車子現在的出廠序號（不用預約記下的） */
+  serialNumber: string;
   /** 預約當時的廠區 */
   siteName: string;
   /** 預約的備註；沒有時是空字串 */
@@ -44,8 +44,8 @@ export type UserReservation = {
   endableEarly: boolean;
 };
 
-/** 本月未充電違規的一筆：使用日、回報當時的廠區和車號、回報時間 */
-export type UserUnchargedViolation = { id: number; usageDate: string; siteName: string; liftCode: string; reportedAt: Date };
+/** 本月未充電違規的一筆：使用日、回報當時的廠區、車子現在的出廠序號、回報時間 */
+export type UserUnchargedViolation = { id: number; usageDate: string; siteName: string; serialNumber: string; reportedAt: Date };
 
 export type UserPlatformView = {
   /** 台灣時間的今天 */
@@ -58,7 +58,7 @@ export type UserPlatformView = {
   sites: UserSite[];
   /** 目前選的廠區；null 是還沒選 */
   site: UserSite | null;
-  /** 選的廠區裡整段日期都可以預約的車；還沒選廠區時是空的 */
+  /** 選的廠區裡整段日期都可以預約的車，依出廠序號自然排序；還沒選廠區時是空的 */
   lifts: UserAvailableLift[];
   held: UserHeldReservation[];
   mine: UserReservation[];
@@ -138,10 +138,10 @@ export async function loadUserPlatform(
     site,
     lifts: available
       .filter((a) => a.site.id === site?.id)
-      .map(({ lift, openRepairs }) => ({ liftId: lift.id, code: lift.code, name: lift.name, reported: openRepairs > 0 })),
-    held: reservations.flatMap(({ reservation, site: at }) => {
+      .map(({ lift, openRepairs }) => ({ liftId: lift.id, serialNumber: lift.serialNumber, name: lift.name, reported: openRepairs > 0 })),
+    held: reservations.flatMap(({ reservation, lift, site: at }) => {
       const overlap = reservation.activeRange && overlapOf(reservation.activeRange, range);
-      return overlap ? [{ range: overlap, code: reservation.liftCode, siteName: at.name }] : [];
+      return overlap ? [{ range: overlap, serialNumber: lift.serialNumber, siteName: at.name }] : [];
     }),
     mine: reservations.map(({ reservation, lift, site: at, cancellable, endableEarly }) => ({
       id: reservation.id,
@@ -149,8 +149,7 @@ export async function loadUserPlatform(
       date: reservation.activeRange?.from ?? reservation.startDate,
       endDate: reservation.activeRange?.to ?? reservation.endDate,
       activeDays: reservation.activeDays,
-      code: reservation.liftCode,
-      name: lift.name,
+      serialNumber: lift.serialNumber,
       siteName: at.name,
       note: reservation.note,
       cancellable,
@@ -163,7 +162,7 @@ export async function loadUserPlatform(
         id: v.id,
         usageDate: v.usageDate,
         siteName: v.siteName,
-        liftCode: v.liftCode,
+        serialNumber: v.serialNumber,
         reportedAt: v.reportedAt,
       })),
       fineReceived: uncharged.fineReceived,
