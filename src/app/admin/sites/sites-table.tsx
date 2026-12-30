@@ -33,8 +33,8 @@ import cardStyles from "../card-list/card-list.module.css";
 import { LIST_PAGE_SIZE } from "../card-list/paging";
 import { siteActions, type SiteAction } from "./site-actions";
 
-/** 列表的一列：廠區，加上未除役和已除役的自走車台數 */
-export type SiteRow = Site & { lifts: number; retired: number };
+/** 列表的一列：廠區，加上未除役的自走車的出廠序號（停用的確認框要列出）和已除役的自走車台數 */
+export type SiteRow = Site & { activeSerialNumbers: string[]; retired: number };
 
 type Editing = { mode: "create" } | { mode: "edit"; site: SiteRow } | null;
 
@@ -123,10 +123,11 @@ function SiteStatusTag({ site }: { site: SiteRow }) {
 
 /** 未除役的自走車台數，有已除役的車時一併寫出；都沒有時是「—」 */
 function LiftCount({ site }: { site: SiteRow }) {
-  if (site.lifts === 0 && site.retired === 0) return <Typography.Text type="secondary">—</Typography.Text>;
+  const active = site.activeSerialNumbers.length;
+  if (active === 0 && site.retired === 0) return <Typography.Text type="secondary">—</Typography.Text>;
   return (
     <span>
-      {site.lifts} 台
+      {active} 台
       {site.retired > 0 && <Typography.Text type="secondary">（另有 {site.retired} 台已除役）</Typography.Text>}
     </span>
   );

@@ -104,6 +104,15 @@ export function compareNatural(a: string, b: string): number {
   return NATURAL_ORDER.compare(a, b);
 }
 
+/**
+ * 廠區還有未除役的自走車、不能停用時的說明，出廠序號依自然排序列出。
+ * 規則模組擋下停用時和平台停用前的確認框共用，兩邊的文字才會一致
+ */
+export function siteHasLiftsMessage(siteName: string, serialNumbers: readonly string[]): string {
+  const serials = [...serialNumbers].sort(compareNatural).join("、");
+  return `廠區「${siteName}」還有 ${serialNumbers.length} 台未除役的自走車（${serials}），請先除役或換到別的廠區`;
+}
+
 /** 出廠序號、車號的長度上限（以字元計） */
 export const LIFT_NUMBER_MAX_LENGTH = 64;
 
