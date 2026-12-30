@@ -796,6 +796,21 @@ describe("某月的未充電違規列表與每人次數", () => {
     expect([v.siteName, v.liftCode]).toEqual(["北廠", "3"]);
   });
 
+  it("最高管理者修正過出廠序號：舊的違規也顯示車子現在的出廠序號", async () => {
+    const north = await site("北廠");
+    const a = await lift(north, "3");
+    const ming = await user("王小明");
+    const worker = await user("陳工務", "public_works");
+    await reserve(ming, a, "2026-12-18");
+    await reportFromCard(worker, a);
+    const fixed = await rules.commands.correctLiftSerialNumber(admin, a.id, "20311");
+    if (!fixed.ok) throw new Error(fixed.error.message);
+
+    const [v] = (await rules.queries.unchargedMonth("2026-12")).violations;
+
+    expect(v.serialNumber).toBe("20311");
+  });
+
   it("違規算在使用日所在的月份：11/30 使用、12/1 回報的算進 11 月，不在 12 月", async () => {
     const north = await site("北廠");
     const a = await lift(north, "3");

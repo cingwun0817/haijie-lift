@@ -7,7 +7,11 @@ const lookups: AuditLookups = {
     [3, { name: "王小明" }],
     [4, { name: "陳主任" }],
   ]),
-  lifts: new Map([[7, { code: "A-01", serialNumber: "SN-7", name: "一號車", siteId: 2 }]]),
+  lifts: new Map([
+    [7, { code: "A-01", serialNumber: "19827", name: "一號車", siteId: 2 }],
+    [8, { code: "5", serialNumber: "20311", name: "八號車", siteId: 2 }],
+    [9, { code: "C-01", serialNumber: "30001", name: "九號車", siteId: 1 }],
+  ]),
   sites: new Map([
     [1, { name: "北廠" }],
     [2, { name: "南區廠" }],
@@ -28,53 +32,65 @@ function entry(partial: Partial<AuditEntry> & Pick<AuditEntry, "action" | "targe
 const describe1 = (e: Parameters<typeof entry>[0]) => describeAuditEntry(entry(e), lookups);
 
 describe("操作紀錄的顯示", () => {
-  it("預約和報修的紀錄顯示當時的廠區和車號，附上當時的出廠序號；之後換廠區、換車號不影響", () => {
-    const summary = { startDate: "2026-12-01", endDate: "2026-12-02", liftId: 7, liftCode: "3", liftSerialNumber: "SN-OLD", siteId: 1, siteName: "北廠", userId: 3 };
+  it("預約和報修的紀錄以當時的廠區＋車子現在的出廠序號稱呼；車號欄是當時的，之後換廠區、換車號不影響", () => {
+    const summary = { startDate: "2026-12-01", endDate: "2026-12-02", liftId: 7, liftCode: "3", liftSerialNumber: "19827", siteId: 1, siteName: "北廠", userId: 3 };
     expect(describe1({ action: "reservation.created", target: { type: "reservation", id: 20 }, summary })).toMatchObject({
-      targetLabel: "預約 2026-12-01 – 2026-12-02 北廠 3（王小明）",
+      targetLabel: "預約 2026-12-01 – 2026-12-02 北廠 19827（王小明）",
       siteName: "北廠",
       liftCode: "3",
-      liftSerialNumber: "SN-OLD",
+      liftSerialNumber: "19827",
     });
     expect(
-      describe1({ action: "repair.reported", target: { type: "repair", id: 5 }, summary: { liftId: 7, liftCode: "3", liftSerialNumber: "SN-OLD", siteId: 1 } }),
-    ).toMatchObject({ targetLabel: "報修 北廠 3", liftCode: "3", liftSerialNumber: "SN-OLD" });
-    // 這次以前的紀錄沒有記出廠序號：用這台車現在的出廠序號
+      describe1({ action: "repair.reported", target: { type: "repair", id: 5 }, summary: { liftId: 7, liftCode: "3", liftSerialNumber: "19827", siteId: 1 } }),
+    ).toMatchObject({ targetLabel: "報修 北廠 19827", liftCode: "3", liftSerialNumber: "19827" });
+  });
+
+  it("修正過出廠序號的車：舊的紀錄（記下的是 TEMP- 或舊序號）也顯示車子現在的出廠序號", () => {
+    const summary = { startDate: "2026-12-01", endDate: "2026-12-02", liftId: 7, liftCode: "3", liftSerialNumber: "TEMP-7", siteId: 1, siteName: "北廠", userId: 3 };
+    expect(describe1({ action: "reservation.created", target: { type: "reservation", id: 20 }, summary })).toMatchObject({
+      targetLabel: "預約 2026-12-01 – 2026-12-02 北廠 19827（王小明）",
+      liftSerialNumber: "19827",
+    });
+    expect(
+      describe1({ action: "lift.created", target: { type: "lift", id: 7 }, summary: { siteId: 1, siteName: "北廠", serialNumber: "TEMP-7", code: null, name: "一號車" } }),
+    ).toMatchObject({ targetLabel: "自走車 北廠 19827", liftSerialNumber: "19827" });
+    // 沒有記出廠序號的舊紀錄一樣用現在的
     expect(describe1({ action: "reservation.created", target: { type: "reservation", id: 21 }, summary: { ...summary, liftSerialNumber: undefined } })).toMatchObject({
-      liftSerialNumber: "SN-7",
+      liftSerialNumber: "19827",
     });
   });
 
-  it("自走車的紀錄顯示當時的廠區和車號；沒有車號時顯示「進場檢查中」，車號欄空著", () => {
+  it("自走車的紀錄以當時的廠區＋出廠序號稱呼；車號欄是當時的，沒有車號時空著；改車號的內容仍寫車號", () => {
     expect(
-      describe1({ action: "lift.created", target: { type: "lift", id: 7 }, summary: { siteId: 1, siteName: "北廠", serialNumber: "SN-7", code: null, name: "一號車" } }),
-    ).toMatchObject({ targetLabel: "自走車 北廠 進場檢查中", siteName: "北廠", liftCode: "", liftSerialNumber: "SN-7" });
+      describe1({ action: "lift.created", target: { type: "lift", id: 7 }, summary: { siteId: 1, siteName: "北廠", serialNumber: "19827", code: null, name: "一號車" } }),
+    ).toMatchObject({ targetLabel: "自走車 北廠 19827", siteName: "北廠", liftCode: "", liftSerialNumber: "19827" });
     expect(
-      describe1({ action: "lift.updated", target: { type: "lift", id: 7 }, summary: { siteId: 1, code: "B-09", serialNumber: "SN-7", before: { code: null }, after: { code: "B-09" } } }),
-    ).toMatchObject({ targetLabel: "自走車 北廠 B-09", liftCode: "B-09", detail: "車號：進場檢查中 → B-09" });
+      describe1({ action: "lift.updated", target: { type: "lift", id: 7 }, summary: { siteId: 1, code: "B-09", serialNumber: "19827", before: { code: null }, after: { code: "B-09" } } }),
+    ).toMatchObject({ targetLabel: "自走車 北廠 19827", liftCode: "B-09", detail: "車號：進場檢查中 → B-09" });
     expect(
       describe1({
         action: "lift.updated",
         target: { type: "lift", id: 7 },
-        summary: { siteId: 2, code: "A-01", serialNumber: "SN-7", before: { serialNumber: "TEMP-7" }, after: { serialNumber: "SN-7" } },
+        summary: { siteId: 2, code: "A-01", serialNumber: "19827", before: { serialNumber: "TEMP-7" }, after: { serialNumber: "19827" } },
       }).detail,
-    ).toBe("出廠序號：TEMP-7 → SN-7");
+    ).toBe("出廠序號：TEMP-7 → 19827");
   });
 
-  it("換廠區：對象是換過去的廠區和新車號，內容寫出廠區和車號的變化、連帶取消的筆數", () => {
+  it("換廠區：對象是換過去的廠區＋出廠序號，內容仍寫出廠區和車號的變化、連帶取消的筆數", () => {
     const moved = describe1({
       action: "lift.moved",
       target: { type: "lift", id: 7 },
       summary: {
-        serialNumber: "SN-7",
+        serialNumber: "19827",
         before: { siteId: 1, siteName: "北廠", code: "A-01" },
         after: { siteId: 2, siteName: "南區廠", code: null },
         cancelledReservationIds: [4, 5],
       },
     });
     expect(moved).toMatchObject({
-      targetLabel: "自走車 南區廠 進場檢查中",
-      liftSerialNumber: "SN-7",
+      targetLabel: "自走車 南區廠 19827",
+      liftCode: "",
+      liftSerialNumber: "19827",
       detail: "廠區：北廠 → 南區廠；車號：A-01 → 進場檢查中；連帶取消 2 筆預約",
     });
     const cancelled = describe1({
@@ -102,31 +118,31 @@ describe("操作紀錄的顯示", () => {
     expect(unknown).toMatchObject({ actorName: "使用者 #99", actorRoleLabel: "使用者", channelLabel: "聊天室" });
   });
 
-  it("對象：自走車、廠區、使用者用目前的名字；預約和報修用當時的廠區", () => {
-    expect(describe1({ action: "lift.updated", target: { type: "lift", id: 7 }, summary: {} }).targetLabel).toBe("自走車 南區廠 A-01");
+  it("對象：自走車、廠區、使用者用目前的名字；預約、報修和未充電違規用當時的廠區＋車子現在的出廠序號", () => {
+    expect(describe1({ action: "lift.updated", target: { type: "lift", id: 7 }, summary: {} }).targetLabel).toBe("自走車 南區廠 19827");
     expect(describe1({ action: "site.updated", target: { type: "site", id: 2 }, summary: {} }).targetLabel).toBe("廠區 南區廠");
     expect(describe1({ action: "user.activated", target: { type: "user", id: 3 }, summary: {} }).targetLabel).toBe("使用者 王小明");
     const reservation = { date: "2026-12-14", liftId: 7, liftCode: "A-01", siteId: 1, siteName: "北廠", userId: 3, userName: "舊名字" };
     expect(describe1({ action: "reservation.created", target: { type: "reservation", id: 20 }, summary: reservation }).targetLabel).toBe(
-      "預約 2026-12-14 北廠 A-01（王小明）",
+      "預約 2026-12-14 北廠 19827（王小明）",
     );
     expect(
       describe1({ action: "repair.reported", target: { type: "repair", id: 5 }, summary: { liftId: 7, siteId: 1, description: "異音" } }),
-    ).toMatchObject({ targetLabel: "報修 北廠 A-01", detail: "故障描述：異音" });
+    ).toMatchObject({ targetLabel: "報修 北廠 19827", detail: "故障描述：異音" });
     expect(
       describe1({
         action: "uncharged.reported",
         target: { type: "uncharged_violation", id: 6 },
-        summary: { liftId: 7, liftCode: "A-01", liftSerialNumber: "SN-7", siteId: 1, siteName: "北廠", usageDate: "2026-12-19", userId: 3, userName: "舊名字" },
+        summary: { liftId: 7, liftCode: "A-01", liftSerialNumber: "19827", siteId: 1, siteName: "北廠", usageDate: "2026-12-19", userId: 3, userName: "舊名字" },
       }),
-    ).toMatchObject({ targetLabel: "未充電違規 2026-12-19 北廠 A-01（王小明）", detail: "使用日：2026-12-19", subjectName: "王小明", liftSerialNumber: "SN-7" });
+    ).toMatchObject({ targetLabel: "未充電違規 2026-12-19 北廠 19827（王小明）", detail: "使用日：2026-12-19", subjectName: "王小明", liftCode: "A-01", liftSerialNumber: "19827" });
     expect(
       describe1({
         action: "uncharged.revoked",
         target: { type: "uncharged_violation", id: 6 },
         summary: { liftId: 7, liftCode: "A-01", siteId: 1, siteName: "北廠", usageDate: "2026-12-19", userId: 3, userName: "舊名字", reason: "記錯車了" },
       }),
-    ).toMatchObject({ targetLabel: "未充電違規 2026-12-19 北廠 A-01（王小明）", detail: "使用日：2026-12-19；撤銷原因：記錯車了", subjectName: "王小明" });
+    ).toMatchObject({ targetLabel: "未充電違規 2026-12-19 北廠 19827（王小明）", detail: "使用日：2026-12-19；撤銷原因：記錯車了", subjectName: "王小明" });
     expect(
       describe1({
         action: "uncharged.fine_received",
@@ -142,8 +158,10 @@ describe("操作紀錄的顯示", () => {
       }),
     ).toMatchObject({ actionLabel: "取消罰款收訖", targetLabel: "罰款收訖 2026-12（王小明）", detail: "取消原因：按錯人了" });
     // 找不到目前的資料時，用紀錄當時的摘要
-    expect(describe1({ action: "lift.created", target: { type: "lift", id: 99 }, summary: { siteId: 5, siteName: "舊廠", code: "Z-9", name: "九號車" } })).toMatchObject({
-      targetLabel: "自走車 舊廠 Z-9",
+    expect(
+      describe1({ action: "lift.created", target: { type: "lift", id: 99 }, summary: { siteId: 5, siteName: "舊廠", serialNumber: "40001", code: "Z-9", name: "九號車" } }),
+    ).toMatchObject({
+      targetLabel: "自走車 舊廠 40001",
       detail: "名稱：九號車",
     });
   });
@@ -175,7 +193,7 @@ describe("操作紀錄的顯示", () => {
     expect(describe1({ action: "repair.resolved", target: { type: "repair", id: 5 }, summary: { siteId: 1, liftId: 7, resolution: "" } }).detail).toBe("");
   });
 
-  it("改派：對象是改派後的預約，內容寫出原本和新的自走車", () => {
+  it("改派：對象是改派後的預約，內容寫出原本和新的自走車（當時的廠區＋車子現在的出廠序號）", () => {
     const view = describe1({
       action: "reservation.reassigned",
       target: { type: "reservation", id: 20 },
@@ -187,15 +205,15 @@ describe("操作紀錄的顯示", () => {
         siteName: "北廠",
         userId: 3,
         userName: "王小明",
-        before: { liftId: 7, liftCode: "A-01", siteId: 2, siteName: "南廠" },
-        after: { liftId: 9, liftCode: "C-01", siteId: 1, siteName: "北廠" },
+        before: { liftId: 7, liftCode: "A-01", liftSerialNumber: "TEMP-7", siteId: 2, siteName: "南廠" },
+        after: { liftId: 9, liftCode: "C-01", liftSerialNumber: "30001", siteId: 1, siteName: "北廠" },
       },
     });
 
     expect(view).toMatchObject({
       actionLabel: "改派預約",
-      targetLabel: "預約 2026-12-14 北廠 C-01（王小明）",
-      detail: "自走車：南區廠 A-01 → 北廠 C-01",
+      targetLabel: "預約 2026-12-14 北廠 30001（王小明）",
+      detail: "自走車：南區廠 19827 → 北廠 30001",
     });
   });
 });
@@ -205,7 +223,7 @@ describe("一段日期的預約紀錄", () => {
 
   it("預約日期寫成日期範圍；只有一天時只寫那一天；舊的單日紀錄照樣顯示", () => {
     const created = describe1({ action: "reservation.created", target: { type: "reservation", id: 20 }, summary: { ...range, note: "" } });
-    expect(created).toMatchObject({ reservationDate: "2026-12-20 – 2026-12-25", targetLabel: "預約 2026-12-20 – 2026-12-25 北廠 A-01（王小明）" });
+    expect(created).toMatchObject({ reservationDate: "2026-12-20 – 2026-12-25", targetLabel: "預約 2026-12-20 – 2026-12-25 北廠 19827（王小明）" });
 
     const oneDay = describe1({ action: "reservation.created", target: { type: "reservation", id: 21 }, summary: { ...range, endDate: "2026-12-20" } });
     expect(oneDay.reservationDate).toBe("2026-12-20");
@@ -239,7 +257,7 @@ describe("一段日期的預約紀錄", () => {
     expect(ended).toMatchObject({ actionLabel: "提早結束", detail: "提早結束：2026-12-23 起釋出" });
   });
 
-  it("改派其中幾天時寫明是哪幾天、原本和新的廠區與車號", () => {
+  it("改派其中幾天時寫明是哪幾天、原本和新的廠區與出廠序號", () => {
     const moved = describe1({
       action: "reservation.reassigned",
       target: { type: "reservation", id: 20 },
@@ -252,7 +270,14 @@ describe("一段日期的預約紀錄", () => {
         splitReservationId: 32,
       },
     });
-    expect(moved.detail).toBe("改派 2026-12-22 – 2026-12-23：北廠 A-01 → 南區廠 5；拆出預約 #31、#32");
+    expect(moved.detail).toBe("改派 2026-12-22 – 2026-12-23：北廠 19827 → 南區廠 20311；拆出預約 #31、#32");
+  });
+});
+
+describe("匯出操作紀錄的紀錄", () => {
+  it("篩選的自走車以現在的廠區＋出廠序號稱呼", () => {
+    const view = describe1({ action: "audit_log.exported", target: { type: "audit_log", id: 0 }, summary: { filter: { liftId: 7 }, count: 12 } });
+    expect(view.detail).toBe("篩選：自走車 南區廠 19827；共 12 筆");
   });
 });
 

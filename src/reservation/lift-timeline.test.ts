@@ -3,7 +3,6 @@ import { createMemoryStore } from "./memory-store";
 import { createReservationRules, type ReservationRules } from "./rules";
 import type { Store } from "./store";
 import type { CommandContext, Lift, Site, User } from "./types";
-import { testSerialNumber } from "@/reservation/test-serial";
 
 // 台灣時間 2026-12-15（二）下午 2 點
 const now = new Date("2026-12-15T14:00:00+08:00");
@@ -29,7 +28,7 @@ async function site(name: string, when?: Date): Promise<Site> {
 }
 
 async function lift(s: Site, code: string, when?: Date): Promise<Lift> {
-  return ok(await rules.commands.createLift(admin(when), { siteId: s.id, serialNumber: testSerialNumber(), code, name: `${code} 號車`, note: "" }));
+  return ok(await rules.commands.createLift(admin(when), { siteId: s.id, serialNumber: `SN-${code}`, code, name: `${code} 號車`, note: "" }));
 }
 
 async function user(name: string, when: Date = now): Promise<User> {
@@ -68,20 +67,20 @@ describe("自走車詳細頁的時間軸", () => {
     const timeline = await rules.queries.liftTimeline(a01.id, { now });
 
     expect(labels(timeline.rows)).toEqual([
-      // 自走車的紀錄顯示當時的廠區和車號：換廠區以前是北廠 A-01，之後是南廠 S-01
-      "除役｜自走車 南廠 S-01",
-      "換廠區｜自走車 南廠 S-01",
-      "解除維修中｜自走車 北廠 A-01",
-      "設定維修中｜自走車 北廠 A-01",
-      "取消預約｜預約 2026-12-11 北廠 A-01（李小華）",
-      "處理報修｜報修 北廠 A-01",
-      "報修｜報修 北廠 A-01",
-      "改派預約｜預約 2026-12-11 北廠 A-01（李小華）",
-      "改派預約｜預約 2026-12-10 北廠 A-02（王小明）",
-      "預約｜預約 2026-12-10 北廠 A-01（王小明）",
-      "取消預約｜預約 2026-12-03 北廠 A-01（王小明）",
-      "預約｜預約 2026-12-03 北廠 A-01（王小明）",
-      "新增自走車｜自走車 北廠 A-01",
+      // 自走車的紀錄以當時的廠區＋車子現在的出廠序號稱呼：換廠區以前是北廠，之後是南廠；出廠序號不因換廠區、換車號改變
+      "除役｜自走車 南廠 SN-A-01",
+      "換廠區｜自走車 南廠 SN-A-01",
+      "解除維修中｜自走車 北廠 SN-A-01",
+      "設定維修中｜自走車 北廠 SN-A-01",
+      "取消預約｜預約 2026-12-11 北廠 SN-A-01（李小華）",
+      "處理報修｜報修 北廠 SN-A-01",
+      "報修｜報修 北廠 SN-A-01",
+      "改派預約｜預約 2026-12-11 北廠 SN-A-01（李小華）",
+      "改派預約｜預約 2026-12-10 北廠 SN-A-02（王小明）",
+      "預約｜預約 2026-12-10 北廠 SN-A-01（王小明）",
+      "取消預約｜預約 2026-12-03 北廠 SN-A-01（王小明）",
+      "預約｜預約 2026-12-03 北廠 SN-A-01（王小明）",
+      "新增自走車｜自走車 北廠 SN-A-01",
     ]);
     expect(timeline.earlier).toBeNull();
   });
@@ -105,14 +104,14 @@ describe("自走車詳細頁的時間軸", () => {
     const into = (await rules.queries.liftTimeline(b05.id, { now })).rows.filter((row) => row.entry.target.type === "reservation");
 
     expect(rows.map((row) => `${row.actionLabel}｜${row.targetLabel}｜${row.detail}`)).toEqual([
-      "取消預約｜預約 2026-12-24 – 2026-12-25 北廠 3（王小明）｜取消 2026-12-25",
-      `改派預約｜預約 2026-12-20 – 2026-12-25 南廠 5（王小明）｜改派 2026-12-22 – 2026-12-23：北廠 3 → 南廠 5；拆出預約 #${moved.reassigned.id}、#${moved.split!.id}`,
-      "預約｜預約 2026-12-20 – 2026-12-25 北廠 3（王小明）｜",
-      "提早結束｜預約 2026-12-13 – 2026-12-17 北廠 3（李小華）｜提早結束：2026-12-16 起釋出",
-      "預約｜預約 2026-12-13 – 2026-12-17 北廠 3（李小華）｜",
+      "取消預約｜預約 2026-12-24 – 2026-12-25 北廠 SN-3（王小明）｜取消 2026-12-25",
+      `改派預約｜預約 2026-12-20 – 2026-12-25 南廠 SN-5（王小明）｜改派 2026-12-22 – 2026-12-23：北廠 SN-3 → 南廠 SN-5；拆出預約 #${moved.reassigned.id}、#${moved.split!.id}`,
+      "預約｜預約 2026-12-20 – 2026-12-25 北廠 SN-3（王小明）｜",
+      "提早結束｜預約 2026-12-13 – 2026-12-17 北廠 SN-3（李小華）｜提早結束：2026-12-16 起釋出",
+      "預約｜預約 2026-12-13 – 2026-12-17 北廠 SN-3（李小華）｜",
     ]);
     expect(into.map((row) => `${row.actionLabel}｜${row.detail}`)).toEqual([
-      `改派預約｜改派 2026-12-22 – 2026-12-23：北廠 3 → 南廠 5；拆出預約 #${moved.reassigned.id}、#${moved.split!.id}`,
+      `改派預約｜改派 2026-12-22 – 2026-12-23：北廠 SN-3 → 南廠 SN-5；拆出預約 #${moved.reassigned.id}、#${moved.split!.id}`,
     ]);
   });
 
@@ -126,12 +125,12 @@ describe("自走車詳細頁的時間軸", () => {
 
     const first = await rules.queries.liftTimeline(a01.id, { now });
     expect(first.since).toBe("2026-09-15");
-    expect(labels(first.rows)).toEqual(["設定維修中｜自走車 北廠 A-01"]);
+    expect(labels(first.rows)).toEqual(["設定維修中｜自走車 北廠 SN-A-01"]);
     // 再往前 3 個月
     expect(first.earlier).toBe("2026-06-15");
 
     const second = await rules.queries.liftTimeline(a01.id, { now, since: first.earlier! });
-    expect(labels(second.rows)).toEqual(["設定維修中｜自走車 北廠 A-01", "解除維修中｜自走車 北廠 A-01"]);
+    expect(labels(second.rows)).toEqual(["設定維修中｜自走車 北廠 SN-A-01", "解除維修中｜自走車 北廠 SN-A-01"]);
     // 往前 3 個月沒有紀錄時，直接往前到下一筆紀錄的那一天，每按一次都看得到更早的紀錄
     expect(second.earlier).toBe("2026-03-10");
 

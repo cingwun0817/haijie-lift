@@ -26,10 +26,11 @@ export type ViolationRow = {
   id: number;
   usageDate: string;
   usageDateLabel: string;
-  /** 回報當時的廠區＋車號 */
+  /** 回報當時的廠區＋車子現在的出廠序號（見 violationLiftLabel） */
   lift: string;
+  /** 灰字的車號：回報當時的 */
+  code: string;
   liftName: string;
-  serialNumber: string;
   userId: number;
   userName: string;
   reporterName: string;
@@ -264,7 +265,7 @@ function CountCard({ row, onMark, onCancelMark }: { row: CountRow; onMark: () =>
   );
 }
 
-/** 手機的違規卡片：第一行自走車和狀態標籤，往下是序號、當事人、使用日、回報人和時間；有效的可以直接按「撤銷」 */
+/** 手機的違規卡片：第一行自走車和狀態標籤，往下是車號和車名、當事人、使用日、回報人和時間；有效的可以直接按「撤銷」 */
 function ViolationCard({ violation, reachedLimit, onRevoke }: { violation: ViolationRow; reachedLimit: boolean; onRevoke: () => void }) {
   return (
     <ListCard
@@ -272,7 +273,7 @@ function ViolationCard({ violation, reachedLimit, onRevoke }: { violation: Viola
       tag={<ViolationStatusTag status={violation.status} />}
     >
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-        {violation.serialNumber}　{violation.liftName}
+        {violation.code}　{violation.liftName}
       </Typography.Text>
       <ViolationUser name={violation.userName} reachedLimit={reachedLimit} />
       <span>{`使用日 ${violation.usageDateLabel}`}</span>
@@ -352,7 +353,7 @@ export function UnchargedTable({
             {r.lift}
           </Typography.Text>
           <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
-            {r.serialNumber}　{r.liftName}
+            {r.code}　{r.liftName}
           </Typography.Text>
         </Flex>
       ),

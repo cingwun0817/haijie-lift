@@ -1,6 +1,7 @@
 // 操作紀錄的顯示：把一筆紀錄轉成「誰、以什麼角色、透過哪個管道、對什麼、做了什麼」的文字。純函式，不讀資料庫。
 // 使用者、自走車、廠區一律顯示目前的名字（改名之後，舊紀錄顯示新名字）；找不到時才用紀錄當時的摘要。
-// 車號和出廠序號用紀錄當時的（之後換廠區、換車號都不影響過去的紀錄）；舊紀錄沒有記下時才用這台車現在的。
+// 自走車以「廠區＋出廠序號」稱呼：廠區和車號用紀錄當時的（之後換廠區、換車號都不影響過去的紀錄；舊紀錄沒有記下車號時才用這台車現在的），
+// 出廠序號一律用這台車現在的（修正過序號的車，舊紀錄也顯示新的序號）；找不到這台車時才用紀錄當時記下的。
 
 import {
   ACTOR_ROLE_LABEL,
@@ -11,7 +12,7 @@ import {
   isChannel,
   isTrade,
   liftCodeLabel,
-  liftLabel,
+  liftSerialLabel,
   ROLES,
   TRADE_LABEL,
   type AuditEntry,
@@ -40,13 +41,13 @@ export type AuditEntryView = {
   channelLabel: string;
   /** 動作，例如「設定維修中」 */
   actionLabel: string;
-  /** 操作對象，例如「自走車 北廠 A-01」 */
+  /** 操作對象，例如「自走車 北部廠區 19827」 */
   targetLabel: string;
   /** 補充說明，例如「名稱：舊 → 新」；沒有時是空字串 */
   detail: string;
   /**
    * 下載 CSV 的分欄，沒有時是空字串：
-   * 廠區（當時的廠區，顯示目前的名字）、車號（當時的；進場檢查中時空著）、出廠序號（當時的）、自走車名稱（目前的）、
+   * 廠區（當時的廠區，顯示目前的名字）、出廠序號（車子現在的）、車號（當時的；進場檢查中時空著）、自走車名稱（目前的）、
    * 預約日期範圍（跟預約有關的紀錄才有，例如 2026-12-20 – 2026-12-25；只有一天時只寫那一天）、對象使用者（被預約、被改派、被停用等的人，目前的名字）。
    */
   siteName: string;
@@ -174,14 +175,16 @@ function namesOf(lookups: AuditLookups) {
     if (key in side) return typeof side[key] === "string" ? (side[key] as string) : null;
     return currentLift(liftId)?.code ?? null;
   };
-  return { siteName, currentLift, codeAtTheTime };
+  /** 出廠序號：這台車現在的；找不到這台車時用紀錄當時記下的 */
+  const currentSerial = (liftId: number | null, recorded: unknown): string => currentLift(liftId)?.serialNumber ?? str(recorded);
+  return { siteName, currentLift, codeAtTheTime, currentSerial };
 }
 
-/** 改派紀錄裡原本和新的自走車：當時的廠區＋車號 */
+/** 改派紀錄裡原本和新的自走車：當時的廠區＋車子現在的出廠序號 */
 function reassignedLifts(summary: Record<string, unknown>, lookups: AuditLookups): { fromLabel: string; toLabel: string } {
-  const { siteName, codeAtTheTime } = namesOf(lookups);
+  const { siteName, currentSerial } = namesOf(lookups);
   const label = (side: Record<string, unknown>) =>
-    liftLabel(siteName(num(side.siteId), str(side.siteName)), codeAtTheTime(side, "liftCode", num(side.liftId)));
+    liftSerialLabel(siteName(num(side.siteId), str(side.siteName)), currentSerial(num(side.liftId), side.liftSerialNumber));
   return { fromLabel: label(record(summary.before)), toLabel: label(record(summary.after)) };
 }
 
@@ -203,9 +206,7 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
   const withPhone = options.withPhone ?? true;
   const s = entry.summary;
   const userName = (id: number | null, fallback = "") => userNameOf(lookups, id, fallback);
-  const { siteName, currentLift, codeAtTheTime } = namesOf(lookups);
-  const serialAtTheTime = (value: unknown, liftId: number | null): string =>
-    typeof value === "string" && value ? value : (currentLift(liftId)?.serialNumber ?? "");
+  const { siteName, currentLift, codeAtTheTime, currentSerial } = namesOf(lookups);
 
   const actorName = actorNameOf(entry, lookups);
 
@@ -229,9 +230,9 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
       const recordedSite = num(side.siteId);
       site = recordedSite !== null ? siteName(recordedSite, str(side.siteName)) : lift ? siteName(lift.siteId) : "";
       code = codeAtTheTime(side, "code", id);
-      serial = serialAtTheTime(s.serialNumber, id);
+      serial = currentSerial(id, s.serialNumber);
       liftName = lift?.name ?? str(s.name);
-      targetLabel = `自走車 ${liftLabel(site, code)}`;
+      targetLabel = `自走車 ${liftSerialLabel(site, serial)}`;
       break;
     }
     case "user":
@@ -245,9 +246,9 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
       const liftId = num(s.liftId);
       site = siteName(num(s.siteId), str(s.siteName));
       code = codeAtTheTime(s, "liftCode", liftId);
-      serial = serialAtTheTime(s.liftSerialNumber, liftId);
+      serial = currentSerial(liftId, s.liftSerialNumber);
       liftName = currentLift(liftId)?.name ?? "";
-      const label = liftLabel(site, code);
+      const label = liftSerialLabel(site, serial);
       if (entry.target.type === "reservation") {
         reservationDate = rangeText(s.startDate, s.endDate) || str(s.date);
         subjectName = userName(num(s.userId), str(s.userName));
@@ -359,7 +360,7 @@ export function describeAuditEntry(entry: AuditEntry, lookups: AuditLookups, opt
         user: (userId: number) => userName(userId),
         lift: (liftId: number) => {
           const lift = lookups.lifts.get(liftId);
-          return lift ? liftLabel(siteName(lift.siteId), lift.code) : `#${liftId}`;
+          return lift ? liftSerialLabel(siteName(lift.siteId), lift.serialNumber) : `#${liftId}`;
         },
         site: (siteId: number) => siteName(siteId, `#${siteId}`),
       };
