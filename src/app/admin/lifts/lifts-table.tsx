@@ -38,7 +38,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
-import { LIFT_DISPLAY_STATUS_LABEL, liftLabel, type Lift, type LiftDisplayStatus, type LiftStatus, type Site } from "@/reservation/types";
+import { LIFT_DISPLAY_STATUS_LABEL, liftSerialLabel, type Lift, type LiftDisplayStatus, type LiftStatus, type Site } from "@/reservation/types";
 import { CardList, ListCard, MoreMenu, ResponsiveList } from "../card-list/card-list";
 import cardStyles from "../card-list/card-list.module.css";
 import { LIST_PAGE_SIZE } from "../card-list/paging";
@@ -193,9 +193,9 @@ function StatusConfirm({
 /** 開啟中的對話框：新增、編輯某一台，或幫某一台換廠區 */
 type Editing = { mode: "create"; siteId?: number } | { mode: "edit"; lift: Lift } | { mode: "move"; lift: Lift } | null;
 
-/** 畫面一律以「廠區＋編號」稱呼自走車 */
+/** 畫面一律以「廠區＋出廠序號」稱呼自走車 */
 function labelOf(lift: Lift, sites: Map<number, Site>): string {
-  return liftLabel(sites.get(lift.siteId)?.name ?? "", lift.code);
+  return liftSerialLabel(sites.get(lift.siteId)?.name ?? "", lift.serialNumber);
 }
 
 /** 統計的狀態圓點；「全部」沒有圓點 */
@@ -549,7 +549,7 @@ function actionOfKey(key: string): LiftAction {
 }
 
 /**
- * 手機的自走車卡片：第一行廠區＋車號（進場檢查中用警示色）和狀態標籤，第二行名稱或描述，第三行出廠序號，有備註才顯示（最多兩行）。
+ * 手機的自走車卡片：第一行廠區＋出廠序號和狀態標籤，第二行車號灰字（進場檢查中寫「進場檢查中」、用警示色），第三行名稱或描述，有備註才顯示（最多兩行）。
  * 點卡片進入詳細頁；右上角的「⋯」打開操作選單，不會進入詳細頁。
  */
 function LiftCard({ lift, siteName, onAction }: { lift: Lift; siteName: string; onAction: (action: LiftAction) => void }) {
@@ -559,30 +559,24 @@ function LiftCard({ lift, siteName, onAction }: { lift: Lift; siteName: string; 
       title={
         // 連結用 ::after 撐滿整張卡片，點卡片任何地方都進入詳細頁
         <Link href={`/admin/lifts/${lift.id}`} className={styles.cardLink} title="查看這台車的詳細資料與操作紀錄">
-          {siteName}{" "}
-          <Typography.Text
-            type={pendingCode ? "warning" : undefined}
-            style={{ fontSize: "inherit", fontWeight: "inherit", color: pendingCode ? undefined : "inherit" }}
-          >
-            {liftCodeText(lift)}
-          </Typography.Text>
+          {liftSerialLabel(siteName, lift.serialNumber)}
         </Link>
       }
       tag={<LiftStatusTag lift={lift} />}
       more={
         // 「⋯」疊在連結上面，點它只打開選單
         <MoreMenu
-          name={liftLabel(siteName, lift.code)}
+          name={liftSerialLabel(siteName, lift.serialNumber)}
           items={cardMenuItems(lift)}
           onSelect={(key) => onAction(actionOfKey(key))}
           className={styles.more}
         />
       }
     >
-      <Typography.Text ellipsis>{lift.name}</Typography.Text>
-      <Typography.Text type="secondary" className={styles.serial} ellipsis>
-        {lift.serialNumber}
+      <Typography.Text type={pendingCode ? "warning" : "secondary"} className={styles.code} ellipsis>
+        {liftCodeText(lift)}
       </Typography.Text>
+      <Typography.Text ellipsis>{lift.name}</Typography.Text>
       {lift.note && <div className={cardStyles.note}>{lift.note}</div>}
     </ListCard>
   );
@@ -642,7 +636,7 @@ export function LiftsTable({
 
   const stats = useMemo(() => liftStats(lifts), [lifts]);
 
-  // 進場檢查中的排最前面，其餘依廠區和車號排列；可以篩選廠區、狀態，用廠區、車號、出廠序號、名稱或備註搜尋
+  // 進場檢查中的排最前面，其餘依廠區和出廠序號排列；可以篩選廠區、狀態，用出廠序號、車號、廠區、名稱或備註搜尋
   const visible = useMemo(() => filterLifts(lifts, sites, filter), [lifts, sites, filter]);
 
   const openDialog = (next: NonNullable<Editing>) => {
@@ -681,26 +675,21 @@ export function LiftsTable({
 
   const columns: TableColumnsType<Lift> = [
     {
-      title: "廠區＋車號",
+      title: "自走車",
       key: "label",
       width: LIFT_COLUMN_WIDTH.label,
       ellipsis: true,
       render: (_, lift) => (
-        // 點車號進入這台車的詳細頁（基本資料、狀態和操作紀錄時間軸）
-        <Link href={`/admin/lifts/${lift.id}`} title="查看這台車的詳細資料與操作紀錄">
-          <Typography.Text type="secondary">{sitesById.get(lift.siteId)?.name}</Typography.Text>{" "}
-          <Typography.Text strong type={lift.code === null ? "warning" : undefined} style={lift.code === null ? undefined : { color: "inherit" }}>
-            {liftCodeText(lift)}
-          </Typography.Text>
-        </Link>
+        <>
+          {/* 點「廠區＋出廠序號」進入這台車的詳細頁（基本資料、狀態和操作紀錄時間軸）；車號放旁邊的灰字，進場檢查中用警示色 */}
+          <Link href={`/admin/lifts/${lift.id}`} title="查看這台車的詳細資料與操作紀錄">
+            <Typography.Text strong style={{ color: "inherit" }}>
+              {labelOf(lift, sitesById)}
+            </Typography.Text>
+          </Link>{" "}
+          <Typography.Text type={lift.code === null ? "warning" : "secondary"}>{liftCodeText(lift)}</Typography.Text>
+        </>
       ),
-    },
-    {
-      title: "出廠序號",
-      dataIndex: "serialNumber",
-      width: LIFT_COLUMN_WIDTH.serialNumber,
-      ellipsis: true,
-      render: (serialNumber: string, lift) => <Link href={`/admin/lifts/${lift.id}`}>{serialNumber}</Link>,
     },
     { title: "名稱或描述", dataIndex: "name", width: LIFT_COLUMN_WIDTH.name, ellipsis: true },
     {
@@ -846,7 +835,7 @@ export function LiftsTable({
                 <Input
                   allowClear
                   prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
-                  placeholder="搜尋廠區、車號、出廠序號、名稱或備註"
+                  placeholder="搜尋出廠序號、車號、廠區、名稱或備註"
                   value={filter.keyword}
                   onChange={(e) => changeFilter({ keyword: e.target.value })}
                 />
@@ -880,7 +869,7 @@ export function LiftsTable({
                 <Input
                   allowClear
                   prefix={<SearchOutlined style={{ color: "#94a3b8" }} />}
-                  placeholder="搜尋廠區、車號、出廠序號、名稱或備註"
+                  placeholder="搜尋出廠序號、車號、廠區、名稱或備註"
                   value={filter.keyword}
                   onChange={(e) => changeFilter({ keyword: e.target.value })}
                   style={{ maxWidth: 320 }}

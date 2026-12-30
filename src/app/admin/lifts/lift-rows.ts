@@ -1,10 +1,10 @@
-// 平台上自走車的顯示和搜尋：同時列出車號和出廠序號，任一個都能搜尋；沒有車號的顯示「進場檢查中」。純函式，不讀資料庫。
+// 平台上自走車的顯示和搜尋：以「廠區＋出廠序號」稱呼，車號放灰字（沒有車號的寫「進場檢查中」）；出廠序號、車號都能搜尋。純函式，不讀資料庫。
 
 import {
   LIFT_DISPLAY_STATUS_LABEL,
   compareNatural,
   liftCodeLabel,
-  liftLabel,
+  liftSerialLabel,
   type Lift,
   type LiftDisplayStatus,
   type LiftStatus,
@@ -44,7 +44,7 @@ export function liftStats(lifts: Pick<Lift, "status" | "code">[]): LiftStat[] {
   ];
 }
 
-/** 列表上的車號；進場檢查中（還沒有車號）時是「進場檢查中」 */
+/** 列表上車號的灰字；進場檢查中（還沒有車號）時是「進場檢查中」 */
 export function liftCodeText(lift: Pick<Lift, "code">): string {
   return liftCodeLabel(lift.code);
 }
@@ -56,9 +56,9 @@ export function matchesLiftKeyword(lift: Pick<Lift, "code" | "serialNumber" | "n
   return [siteName, liftCodeText(lift), lift.serialNumber, lift.name, lift.note].some((v) => v.toLowerCase().includes(k));
 }
 
-/** 下拉選單的選項：「廠區 車號（出廠序號）」，選單的搜尋用車號或出廠序號都找得到 */
+/** 下拉選單的選項：「廠區 出廠序號（車號）」，沒有車號時括號裡寫「進場檢查中」；選單的搜尋用出廠序號或車號都找得到 */
 export function liftOptionLabel(lift: Pick<Lift, "code" | "serialNumber">, siteName: string): string {
-  return `${liftLabel(siteName, lift.code)}（${lift.serialNumber}）`;
+  return `${liftSerialLabel(siteName, lift.serialNumber)}（${liftCodeText(lift)}）`;
 }
 
 /** 列表的篩選條件：廠區可以是「全部」；顯示狀態可以選好幾個，沒有選（空陣列）時不列已除役的車，有關鍵字時才一起列出 */
@@ -75,15 +75,9 @@ function isPendingCheck(lift: Pick<Lift, "status" | "code">): boolean {
   return liftDisplayStatus(lift) === "pending_check";
 }
 
-/** 同廠區內車號的順序；沒有車號的（維修中或已除役的車）排最後 */
-function compareLiftCodes(a: string | null, b: string | null): number {
-  if (a === null || b === null) return Number(a === null) - Number(b === null);
-  return compareNatural(a, b);
-}
-
 /**
  * 依廠區、顯示狀態、關鍵字篩出自走車；表格和手機的卡片清單共用。
- * 進場檢查中的車排最前面（不分廠區，越晚新增的越前面），其餘依廠區的順序、同廠區內依車號排
+ * 進場檢查中的車排最前面（不分廠區，越晚新增的越前面），其餘依廠區的順序、同廠區內依出廠序號自然排序，序號相同時依新增順序
  */
 export function filterLifts(lifts: Lift[], sites: Pick<Site, "id" | "name">[], filter: LiftFilter): Lift[] {
   const names = new Map(sites.map((s) => [s.id, s.name]));
@@ -96,7 +90,7 @@ export function filterLifts(lifts: Lift[], sites: Pick<Site, "id" | "name">[], f
       const [aPending, bPending] = [isPendingCheck(a), isPendingCheck(b)];
       if (aPending !== bPending) return aPending ? -1 : 1;
       if (aPending) return b.id - a.id;
-      return (order.get(a.siteId) ?? 0) - (order.get(b.siteId) ?? 0) || compareLiftCodes(a.code, b.code);
+      return (order.get(a.siteId) ?? 0) - (order.get(b.siteId) ?? 0) || compareNatural(a.serialNumber, b.serialNumber) || a.id - b.id;
     });
 }
 
