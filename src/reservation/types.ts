@@ -733,7 +733,7 @@ export type AuditFilter = {
  * - reservation.reassigned：管理者在平台上把他的預約（整段或其中幾天）改派到另一台自走車，可以是別的廠區；
  *   range 是被改派的日子，from 是原本的車（原廠區），to 是新的車（新廠區）。
  * record 是送出後要替哪幾筆預約留下發送紀錄（見 NotificationRecordTarget）；沒有 record 的通知不留紀錄。
- * 推播以「廠區＋出廠序號」稱呼自走車（liftSerialLabel），不附車名；出廠序號一律是車子現在的（不用預約或違規記下的）。
+ * 推播以「廠區＋出廠序號」稱呼自走車（liftSerialLabel），稱呼不附車名（只有改派的「新的車」寫 name）；出廠序號一律是車子現在的（不用預約或違規記下的）。
  */
 export type NotifiedLift = Pick<Lift, "id" | "serialNumber" | "name"> & { siteName: string };
 

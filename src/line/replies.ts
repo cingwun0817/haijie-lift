@@ -531,20 +531,22 @@ export const replies = {
     );
   },
   /** 推播：管理者取消了他的預約（整段或其中幾天）；range 是被取消的日子 */
-  cancelledByManager: (range: DateRange, lift: NotifiedLift): FlexMessage =>
-    flex(
-      `管理者已取消你 ${formatPeriodLabel(range)}的預約（${liftSerialLabel(lift.siteName, lift.serialNumber)}）`,
+  cancelledByManager: (range: DateRange, lift: NotifiedLift): FlexMessage => {
+    const label = liftSerialLabel(lift.siteName, lift.serialNumber);
+    return flex(
+      `管理者已取消你 ${formatPeriodLabel(range)}的預約（${label}）`,
       card({
         title: "預約已被管理者取消",
         color: COLOR.danger,
         body: [
           field("取消的日子", formatPeriodLabel(range)),
-          field("自走車", liftSerialLabel(lift.siteName, lift.serialNumber)),
+          field("自走車", label),
           { type: "separator", margin: "md" },
           { type: "text", text: "如有疑問請聯絡管理者。", size: "xs", color: COLOR.muted, wrap: true },
         ],
       }),
-    ),
+    );
+  },
   /** 推播：管理者把他的預約（整段或其中幾天）改派到另一台車，可能在別的廠區；寫出「原廠區 原序號 → 新廠區 新序號」，「新的車」寫車名 */
   reassigned: (range: DateRange, from: NotifiedLift, to: NotifiedLift): FlexMessage => {
     const change = `${liftSerialLabel(from.siteName, from.serialNumber)} → ${liftSerialLabel(to.siteName, to.serialNumber)}`;
@@ -759,17 +761,18 @@ export const replies = {
    * 使用日不在 today 的月份時（例如 1/1 回報 12/31 的使用），寫成使用日的月份，例如「12 月第 3 次」
    */
   unchargedRecordedNotice: (usageDate: string, lift: NotifiedLift, monthCount: number, today: string): FlexMessage => {
+    const label = liftSerialLabel(lift.siteName, lift.serialNumber);
     const month = usageDate.slice(0, 7) === today.slice(0, 7) ? "本月" : `${Number(usageDate.slice(5, 7))} 月`;
     const reached = monthCount >= UNCHARGED_MONTHLY_LIMIT ? `${month}已達 ${UNCHARGED_MONTHLY_LIMIT} 次` : null;
     return flex(
-      `${formatMonthDay(usageDate)} 使用的 ${liftSerialLabel(lift.siteName, lift.serialNumber)} 未充電，${month}第 ${monthCount} 次${reached ? `，${reached}` : ""}`,
+      `${formatMonthDay(usageDate)} 使用的 ${label} 未充電，${month}第 ${monthCount} 次${reached ? `，${reached}` : ""}`,
       card({
         title: "未充電違規",
-        subtitle: `${formatMonthDay(usageDate)} 使用的 ${liftSerialLabel(lift.siteName, lift.serialNumber)} 未充電`,
+        subtitle: `${formatMonthDay(usageDate)} 使用的 ${label} 未充電`,
         color: COLOR.danger,
         body: [
           field("使用日", formatDateLabel(usageDate)),
-          field("自走車", liftSerialLabel(lift.siteName, lift.serialNumber)),
+          field("自走車", label),
           field(`${month}次數`, `第 ${monthCount} 次`, COLOR.danger),
           ...(reached ? [{ type: "text", text: reached, size: "sm", weight: "bold", color: COLOR.danger, wrap: true } satisfies FlexComponent] : []),
           { type: "separator", margin: "md" },
@@ -784,16 +787,17 @@ export const replies = {
    * 可以撤銷過去月份的違規，所以次數標上使用日的月份，不寫「本月」
    */
   unchargedRevokedNotice: (usageDate: string, lift: NotifiedLift, reason: string, monthCount: number): FlexMessage => {
+    const label = liftSerialLabel(lift.siteName, lift.serialNumber);
     const month = `${Number(usageDate.slice(5, 7))} 月`;
     return flex(
-      `${formatMonthDay(usageDate)} 使用的 ${liftSerialLabel(lift.siteName, lift.serialNumber)} 未充電違規已撤銷，${month}目前 ${monthCount} 次`,
+      `${formatMonthDay(usageDate)} 使用的 ${label} 未充電違規已撤銷，${month}目前 ${monthCount} 次`,
       card({
         title: "未充電違規已撤銷",
-        subtitle: `${formatMonthDay(usageDate)} 使用的 ${liftSerialLabel(lift.siteName, lift.serialNumber)} 的未充電違規已撤銷`,
+        subtitle: `${formatMonthDay(usageDate)} 使用的 ${label} 的未充電違規已撤銷`,
         color: COLOR.ok,
         body: [
           field("使用日", formatDateLabel(usageDate)),
-          field("自走車", liftSerialLabel(lift.siteName, lift.serialNumber)),
+          field("自走車", label),
           field("撤銷原因", reason),
           field(`${month}次數`, `${monthCount} 次`),
           { type: "separator", margin: "md" },
