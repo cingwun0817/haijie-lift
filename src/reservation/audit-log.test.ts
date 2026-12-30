@@ -3,7 +3,6 @@ import { createMemoryStore } from "./memory-store";
 import { AUDIT_LOG_PAGE_SIZE, createReservationRules, type ReservationRules } from "./rules";
 import type { Store } from "./store";
 import type { CommandContext, Lift, Site, User } from "./types";
-import { testSerialNumber } from "@/reservation/test-serial";
 
 // 台灣時間 2026-12-13（日）早上 9 點
 const now = new Date("2026-12-13T09:00:00+08:00");
@@ -29,7 +28,7 @@ async function site(name: string, at?: Date): Promise<Site> {
 }
 
 async function lift(s: Site, code: string, at?: Date): Promise<Lift> {
-  return ok(await rules.commands.createLift(admin(at), { siteId: s.id, serialNumber: testSerialNumber(), code, name: `${code} 號車`, note: "" }));
+  return ok(await rules.commands.createLift(admin(at), { siteId: s.id, serialNumber: `SN-${code}`, code, name: `${code} 號車`, note: "" }));
 }
 
 async function user(name: string, at: Date = now): Promise<User> {
@@ -53,10 +52,10 @@ describe("操作紀錄頁", () => {
     expect(truncated).toBe(false);
     expect(labels(rows)).toEqual([
       "修改使用者資料｜使用者 王大明",
-      "預約｜預約 2026-12-14 北廠 A-01（王大明）",
+      "預約｜預約 2026-12-14 北廠 SN-A-01（王大明）",
       "啟用使用者｜使用者 王大明",
       "加入｜使用者 王大明",
-      "新增自走車｜自走車 北廠 A-01",
+      "新增自走車｜自走車 北廠 SN-A-01",
       "新增廠區｜廠區 北廠",
     ]);
     const [renamed, reserved] = rows;
@@ -78,7 +77,7 @@ describe("操作紀錄頁", () => {
       actorRoleLabel: "管理者",
       channelLabel: "平台",
       actionLabel: "設定維修中",
-      targetLabel: "自走車 北廠 A-01",
+      targetLabel: "自走車 北廠 SN-A-01",
     });
   });
 
@@ -95,13 +94,13 @@ describe("操作紀錄頁", () => {
       labels((await rules.queries.auditLogPage(query)).rows);
 
     expect(await page({ from: "2026-12-11", to: "2026-12-12" })).toEqual([
-      "新增自走車｜自走車 南廠 B-01",
-      "新增自走車｜自走車 北廠 A-01",
+      "新增自走車｜自走車 南廠 SN-B-01",
+      "新增自走車｜自走車 北廠 SN-A-01",
       "新增廠區｜廠區 南廠",
     ]);
     expect(await page({ from: "2026-12-13" })).toEqual([
-      "報修｜報修 南廠 B-01",
-      "預約｜預約 2026-12-14 北廠 A-01（王小明）",
+      "報修｜報修 南廠 SN-B-01",
+      "預約｜預約 2026-12-14 北廠 SN-A-01（王小明）",
       "啟用使用者｜使用者 王小明",
       "加入｜使用者 王小明",
     ]);
@@ -109,17 +108,17 @@ describe("操作紀錄頁", () => {
     // 格式不對的日期忽略
     expect(await page({ from: "2026-13-01", to: "abc" })).toHaveLength(8);
     expect(await page({ userId: ming.id, channel: "chat" })).toEqual([
-      "報修｜報修 南廠 B-01",
-      "預約｜預約 2026-12-14 北廠 A-01（王小明）",
+      "報修｜報修 南廠 SN-B-01",
+      "預約｜預約 2026-12-14 北廠 SN-A-01（王小明）",
       "加入｜使用者 王小明",
     ]);
     expect(await page({ userId: ming.id, channel: "platform" })).toEqual(["啟用使用者｜使用者 王小明"]);
-    expect(await page({ liftId: a01.id })).toEqual(["預約｜預約 2026-12-14 北廠 A-01（王小明）", "新增自走車｜自走車 北廠 A-01"]);
-    expect(await page({ siteId: south.id })).toEqual(["報修｜報修 南廠 B-01", "新增自走車｜自走車 南廠 B-01", "新增廠區｜廠區 南廠"]);
-    expect(await page({ action: "repair.reported" })).toEqual(["報修｜報修 南廠 B-01"]);
+    expect(await page({ liftId: a01.id })).toEqual(["預約｜預約 2026-12-14 北廠 SN-A-01（王小明）", "新增自走車｜自走車 北廠 SN-A-01"]);
+    expect(await page({ siteId: south.id })).toEqual(["報修｜報修 南廠 SN-B-01", "新增自走車｜自走車 南廠 SN-B-01", "新增廠區｜廠區 南廠"]);
+    expect(await page({ action: "repair.reported" })).toEqual(["報修｜報修 南廠 SN-B-01"]);
     expect(await page({ actorRole: "user" })).toEqual([
-      "報修｜報修 南廠 B-01",
-      "預約｜預約 2026-12-14 北廠 A-01（王小明）",
+      "報修｜報修 南廠 SN-B-01",
+      "預約｜預約 2026-12-14 北廠 SN-A-01（王小明）",
       "加入｜使用者 王小明",
     ]);
     expect(await page({ channel: "platform", from: "2026-12-13" })).toEqual(["啟用使用者｜使用者 王小明"]);
