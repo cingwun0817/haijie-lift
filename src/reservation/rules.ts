@@ -87,12 +87,12 @@ function fail(error: RuleError): { ok: false; error: RuleError } {
   return { ok: false, error };
 }
 
-/** 同一廠區已經有這個車號（包括已除役的車）；holder 是目前用這個車號的車 */
-/** 同一廠區內，未除役的自走車出廠序號不能重複 */
+/** 同一廠區已經有未除役的車用這個出廠序號（已除役的車和別的廠區的車不算） */
 function liftSerialTaken(site: Site, serialNumber: string): RuleError {
   return { code: "lift_serial_taken", message: `${site.name}已經有出廠序號「${serialNumber}」的自走車` };
 }
 
+/** 同一廠區已經有這個車號（包括已除役的車）；holder 是目前用這個車號的車 */
 function liftCodeTaken(site: Site, code: string, holder: Lift | null): RuleError {
   const retired = holder?.status === "retired" ? `（${LIFT_STATUS_LABEL.retired}）` : "";
   return { code: "lift_code_taken", message: `${site.name}已經有車號「${code}」的自走車${retired}` };

@@ -38,14 +38,13 @@ describe("預約規則模組（MariaDB）", () => {
   it("同廠區同時新增、修正、換入同一個出廠序號，只有一筆成功，其他回報出廠序號重複", async () => {
     const south = await rules.commands.createSite(admin, { name: "南廠" });
     if (!south.ok) throw new Error("setup failed");
-    const superManager = admin;
     const correcting = await rules.commands.createLift(admin, { siteId, serialNumber: "TEMP-1", code: "A-09", name: "修正", note: "" });
     const moving = await rules.commands.createLift(admin, { siteId: south.value.id, serialNumber: "SN-9", code: "S-01", name: "換入", note: "" });
     if (!correcting.ok || !moving.ok) throw new Error("setup failed");
 
     const results = await Promise.all([
       ...Array.from({ length: 3 }, (_, i) => rules.commands.createLift(admin, { siteId, serialNumber: "SN-9", code: `A-0${i + 1}`, name: `車 ${i}`, note: "" })),
-      rules.commands.correctLiftSerialNumber(superManager, correcting.value.id, "SN-9"),
+      rules.commands.correctLiftSerialNumber(admin, correcting.value.id, "SN-9"),
       rules.commands.moveLift(admin, moving.value.id, { siteId }),
     ]);
 
