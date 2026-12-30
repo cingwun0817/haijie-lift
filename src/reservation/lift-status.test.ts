@@ -172,7 +172,7 @@ describe("設成維修中", () => {
 
     expect(await rules.commands.reserve(as(ming, now), { liftId: a01.id, startDate: "2026-12-16", endDate: "2026-12-16" })).toEqual({
       ok: false,
-      error: { code: "lift_unavailable", message: "自走車 北廠 A-01 維修中，不能預約" },
+      error: { code: "lift_unavailable", message: `自走車 北廠 ${a01.serialNumber} 維修中，不能預約` },
     });
     expect((await rules.queries.dayStatus("2026-12-16")).map((d) => [d.lift.code, d.state])).toEqual([["A-01", "maintenance"]]);
     expect(await rules.queries.availableLifts("2026-12-16")).toEqual([]);
@@ -266,7 +266,7 @@ describe("除役", () => {
     for (const status of ["available", "maintenance", "retired"] as const) {
       expect(await rules.commands.setLiftStatus(admin, a01.id, status)).toEqual({
         ok: false,
-        error: { code: "lift_retired", message: "自走車 北廠 A-01 已除役，不能再變更狀態" },
+        error: { code: "lift_retired", message: `自走車 北廠 ${a01.serialNumber} 已除役，不能再變更狀態` },
       });
     }
     expect(await rules.queries.listAuditLog()).toHaveLength(count);
@@ -281,7 +281,7 @@ describe("設定狀態的檢查", () => {
 
     expect(await rules.commands.setLiftStatus(admin, a01.id, "maintenance")).toEqual({
       ok: false,
-      error: { code: "lift_status_unchanged", message: "自走車 北廠 A-01 已經是維修中" },
+      error: { code: "lift_status_unchanged", message: `自走車 北廠 ${a01.serialNumber} 已經是維修中` },
     });
     expect(await rules.queries.listAuditLog()).toHaveLength(count);
   });

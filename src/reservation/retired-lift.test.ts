@@ -56,7 +56,7 @@ describe("已除役的車：換廠區", () => {
     await expectRetired(
       car,
       () => rules.commands.moveLift(admin, car.id, { siteId: south.id, code: "S-01", confirmed }),
-      "自走車 北廠 A-01 已除役，不能換廠區",
+      "自走車 北廠 SN-0001 已除役，不能換廠區",
     );
   });
 
@@ -75,7 +75,7 @@ describe("已除役的車：換廠區", () => {
     await expectRetired(
       retired!,
       () => rules.commands.moveLift(admin, car.id, { siteId: south.id }),
-      "自走車 北廠 A-01 已除役，不能換廠區",
+      "自走車 北廠 SN-0001 已除役，不能換廠區",
     );
   });
 });
@@ -100,10 +100,10 @@ describe("已除役的車：編輯", () => {
   });
 
   it.each([
-    { title: "改名稱", code: "A-01", input: { name: "新名稱", code: "A-01" }, label: "北廠 A-01" },
-    { title: "改車號", code: "A-01", input: { name: "一號車", code: "A-99" }, label: "北廠 A-01" },
-    { title: "清空車號", code: "A-01", input: { name: "一號車", code: "" }, label: "北廠 A-01" },
-    { title: "原本沒有車號，填上車號", code: null, input: { name: "一號車", code: "A-01" }, label: "北廠 進場檢查中" },
+    { title: "改名稱", code: "A-01", input: { name: "新名稱", code: "A-01" }, label: "北廠 SN-0001" },
+    { title: "改車號", code: "A-01", input: { name: "一號車", code: "A-99" }, label: "北廠 SN-0001" },
+    { title: "清空車號", code: "A-01", input: { name: "一號車", code: "" }, label: "北廠 SN-0001" },
+    { title: "原本沒有車號，填上車號", code: null, input: { name: "一號車", code: "A-01" }, label: "北廠 SN-0001" },
   ])("不能改名稱和車號，一起送出的備註也不會存：$title", async ({ code, input, label }) => {
     const car = await lift("retired", code);
 
@@ -134,7 +134,7 @@ describe("已除役的車：修正出廠序號", () => {
     await expectRetired(
       car,
       () => rules.commands.correctLiftSerialNumber(ctx, car.id, "SN-9999"),
-      "自走車 北廠 A-01 已除役，不能修正出廠序號",
+      "自走車 北廠 SN-0001 已除役，不能修正出廠序號",
     );
   });
 });

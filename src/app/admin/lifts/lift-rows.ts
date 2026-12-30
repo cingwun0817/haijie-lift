@@ -2,6 +2,7 @@
 
 import {
   LIFT_DISPLAY_STATUS_LABEL,
+  compareNatural,
   liftCodeLabel,
   liftLabel,
   type Lift,
@@ -74,13 +75,10 @@ function isPendingCheck(lift: Pick<Lift, "status" | "code">): boolean {
   return liftDisplayStatus(lift) === "pending_check";
 }
 
-/** 車號的自然排序：數字部分照數值比（2 在 10 前面，A2 在 A10 前面） */
-const CODE_ORDER = new Intl.Collator("zh-Hant", { numeric: true });
-
 /** 同廠區內車號的順序；沒有車號的（維修中或已除役的車）排最後 */
 function compareLiftCodes(a: string | null, b: string | null): number {
   if (a === null || b === null) return Number(a === null) - Number(b === null);
-  return CODE_ORDER.compare(a, b);
+  return compareNatural(a, b);
 }
 
 /**

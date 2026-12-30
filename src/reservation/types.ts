@@ -104,6 +104,18 @@ export function liftLabel(siteName: string, code: string | null): string {
   return siteName ? `${siteName} ${shown}` : shown;
 }
 
+/** 聊天室、使用者網頁和平台以「廠區＋出廠序號」稱呼一台自走車，例如「北部廠區 19827」；出廠序號用車子現在的。找不到廠區時只寫出廠序號 */
+export function liftSerialLabel(siteName: string, serialNumber: string): string {
+  return siteName ? `${siteName} ${serialNumber}` : serialNumber;
+}
+
+const NATURAL_ORDER = new Intl.Collator("zh-Hant", { numeric: true });
+
+/** 自然排序：數字部分照數值比（2 在 10 前面，A2 在 A10 前面）；出廠序號、車號共用 */
+export function compareNatural(a: string, b: string): number {
+  return NATURAL_ORDER.compare(a, b);
+}
+
 /** 出廠序號、車號的長度上限（以字元計） */
 export const LIFT_NUMBER_MAX_LENGTH = 64;
 

@@ -355,7 +355,7 @@ describe("出廠序號與車號", () => {
 
     expect(await rules.commands.updateLift(admin, created.id, { name: "車", note: "", code: "A-99" })).toEqual({
       ok: false,
-      error: { code: "invalid_input", message: "北廠 A-01 今天起還有預約，不能改車號；等這些預約結束或取消後再改" },
+      error: { code: "invalid_input", message: "北廠 SN-0001 今天起還有預約，不能改車號；等這些預約結束或取消後再改" },
     });
     expect((await rules.queries.findLift(created.id))?.code).toBe("A-01");
     expect(await rules.queries.listAuditLog()).toEqual(before);

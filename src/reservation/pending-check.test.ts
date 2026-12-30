@@ -33,7 +33,7 @@ async function user(name: string): Promise<User> {
 
 const as = (u: User): CommandContext => ({ actor: { type: "user", userId: u.id }, now });
 
-const PENDING_MESSAGE = "自走車 北廠 進場檢查中（出廠序號 SN-9）還沒有車號，進場檢查完才能預約";
+const PENDING_MESSAGE = "自走車 北廠 SN-9 還沒有車號，進場檢查完才能預約";
 
 describe("進場檢查中（還沒有車號）的自走車", () => {
   it("使用者不能預約，聊天室預約前的檢查也擋下", async () => {

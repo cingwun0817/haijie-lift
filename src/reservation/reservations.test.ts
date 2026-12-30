@@ -303,11 +303,12 @@ describe("哪台車能預約", () => {
   });
 
   it.each([
-    ["maintenance", "自走車 北廠 A-01 維修中，不能預約"],
-    ["retired", "自走車 北廠 A-01 已除役，不能預約"],
-  ] as const)("狀態是 %s 的自走車不能預約", async (status, message) => {
+    ["maintenance", "維修中，不能預約"],
+    ["retired", "已除役，不能預約"],
+  ] as const)("狀態是 %s 的自走車不能預約", async (status, reason) => {
     const ming = await user("王小明");
     const a01 = await lift("A-01", "一號車");
+    const message = `自走車 北廠 ${a01.serialNumber} ${reason}`;
     await rules.commands.setLiftStatus(admin, a01.id, status);
 
     expect(await rules.commands.reserve(as(ming), { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-14" })).toEqual({
@@ -328,7 +329,7 @@ describe("一台車一天只屬於一個人", () => {
       ok: false,
       error: {
         code: "lift_taken",
-        message: "自走車 北廠 A-01 在 12/14（一）已被王小明預約，請改選別台或換日期",
+        message: `自走車 北廠 ${a01.serialNumber} 在 12/14（一）已被王小明預約，請改選別台或換日期`,
         blockedDates: ["2026-12-14"],
       },
     });
@@ -376,7 +377,7 @@ describe("一台車一天只屬於一個人", () => {
 
     expect(await rules.commands.reserve(as(ming), { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-14" })).toEqual({
       ok: false,
-      error: { code: "lift_taken", message: "你在 12/14（一）已經預約了自走車 北廠 A-01", blockedDates: ["2026-12-14"] },
+      error: { code: "lift_taken", message: `你在 12/14（一）已經預約了自走車 北廠 ${a01.serialNumber}`, blockedDates: ["2026-12-14"] },
     });
   });
 
@@ -536,7 +537,7 @@ describe("一段日期：整段成立或整段失敗", () => {
       ok: false,
       error: {
         code: "lift_taken",
-        message: "自走車 北廠 A-01 在 12/16（三）–12/17（四）已被李小華預約，請改選別台或換日期",
+        message: `自走車 北廠 ${a01.serialNumber} 在 12/16（三）–12/17（四）已被李小華預約，請改選別台或換日期`,
         blockedDates: ["2026-12-16", "2026-12-17"],
       },
     });
@@ -576,7 +577,7 @@ describe("一段日期：整段成立或整段失敗", () => {
       ok: false,
       error: {
         code: "lift_taken",
-        message: "自走車 北廠 A-01 在 12/14（一）已被李小華預約，請改選別台或換日期；你在 12/16（三）已經預約了自走車 北廠 A-01",
+        message: `自走車 北廠 ${a01.serialNumber} 在 12/14（一）已被李小華預約，請改選別台或換日期；你在 12/16（三）已經預約了自走車 北廠 ${a01.serialNumber}`,
         blockedDates: ["2026-12-14", "2026-12-16"],
       },
     });

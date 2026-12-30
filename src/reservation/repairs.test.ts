@@ -130,7 +130,7 @@ describe("報修", () => {
 
     expect(await rules.commands.reportRepair(chat(ming), { liftId: a01.id, description: "壞了" })).toEqual({
       ok: false,
-      error: { code: "lift_retired", message: "自走車 北廠 A-01 已除役，不能報修" },
+      error: { code: "lift_retired", message: `自走車 北廠 ${a01.serialNumber} 已除役，不能報修` },
     });
     expect(await rules.commands.reportRepair(chat(ming), { liftId: 999, description: "壞了" })).toEqual({
       ok: false,

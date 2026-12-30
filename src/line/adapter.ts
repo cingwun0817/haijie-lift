@@ -15,7 +15,7 @@ import {
   type ReservationRules,
   type UnchargedCandidate,
 } from "@/reservation/rules";
-import { isTrade, liftLabel, TRADE_LABEL, TRADES, type DateRange, type Lift, type LiftDay, type MyReservation, type Notification, type NotificationKind, type NotificationRecordTarget, type Reservation, type RuleError, type RegistrationDraft, type Site, type Trade, type User } from "@/reservation/types";
+import { isTrade, liftSerialLabel, TRADE_LABEL, TRADES, type DateRange, type Lift, type LiftDay, type MyReservation, type Notification, type NotificationKind, type NotificationRecordTarget, type Reservation, type RuleError, type RegistrationDraft, type Site, type Trade, type User } from "@/reservation/types";
 import type { LineClient, LineMessage, PostbackAction } from "./client";
 import type { MessageEvent, PostbackEvent, WebhookBody, WebhookEvent } from "./events";
 import { listLiftLabel } from "./flex";
@@ -109,7 +109,7 @@ function textOf(event: MessageEvent): string | null {
 
 type CancelTarget = { id: number; liftId: number; endDate: string; startDate: string };
 
-/** 「取消」（我的預約）或「取消預約」（收據）按鈕；label 是「廠區＋車號」 */
+/** 「取消」（我的預約）或「取消預約」（收據）按鈕；label 是「廠區＋出廠序號」 */
 export function cancelAction(r: CancelTarget, label: string, buttonLabel = "取消"): PostbackAction {
   return {
     type: "postback",
@@ -120,7 +120,7 @@ export function cancelAction(r: CancelTarget, label: string, buttonLabel = "取�
   };
 }
 
-/** 「結束」（提早結束）按鈕；label 是「廠區＋車號」 */
+/** 「結束」（提早結束）按鈕；label 是「廠區＋出廠序號」 */
 export function endAction(r: CancelTarget, label: string): PostbackAction {
   return {
     type: "postback",
@@ -515,7 +515,7 @@ export function createLineAdapter({
     ]);
     if (days.length === 0) return [replies.noLiftsToReportUnchargedAtSite()];
     return [
-      replies.unchargedPickLift(days, new Set(reported), (day) => unchargedLiftAction(day.lift.id, listLiftLabel(day.site.name, day.lift.code))),
+      replies.unchargedPickLift(days, new Set(reported), (day) => unchargedLiftAction(day.lift.id, listLiftLabel(day.site.name, day.lift.serialNumber))),
     ];
   }
 
@@ -557,7 +557,8 @@ export function createLineAdapter({
     ]);
     return [
       replies.unchargedRecorded({
-        lift: { code: result.value.violation.liftCode, name: lift?.name ?? "" },
+        // 出廠序號用車子現在的
+        lift: { serialNumber: lift?.serialNumber ?? "", name: lift?.name ?? "" },
         site: { name: site?.name ?? "" },
         usageDate: result.value.violation.usageDate,
         user: { name: violator?.name ?? "" },
@@ -580,7 +581,7 @@ export function createLineAdapter({
       rules.queries.openRepairCounts(),
     ]);
     if (days.length === 0) return [replies.noLiftsToRepairAtSite()];
-    return [replies.repairPickLift(days, openRepairs, (day) => repairLiftAction(day.lift.id, listLiftLabel(day.site.name, day.lift.code)))];
+    return [replies.repairPickLift(days, openRepairs, (day) => repairLiftAction(day.lift.id, listLiftLabel(day.site.name, day.lift.serialNumber)))];
   }
 
   /** 選好車：記下這台車，請他輸入故障描述 */
@@ -590,7 +591,7 @@ export function createLineAdapter({
     if (!lift || lift.status === "retired") return [replies.repairLiftGone()];
     const site = await rules.queries.findSite(lift.siteId);
     repairDrafts.set(lineUserId, lift.id, now());
-    return [replies.askRepairDescription(liftLabel(site?.name ?? "", lift.code), REPAIR_CANCEL)];
+    return [replies.askRepairDescription(liftSerialLabel(site?.name ?? "", lift.serialNumber), REPAIR_CANCEL)];
   }
 
   /** 收到故障描述：建立報修並回覆確認；描述不合格時請他重新輸入 */
@@ -702,7 +703,7 @@ export function createLineAdapter({
     }
     return [
       ...(held.length > 0 ? [replies.alreadyReservedReminder(held)] : []),
-      replies.liftCards(range, lifts, (l) => bookAction(l.lift.id, listLiftLabel(l.site.name, l.lift.code), range)),
+      replies.liftCards(range, lifts, (l) => bookAction(l.lift.id, listLiftLabel(l.site.name, l.lift.serialNumber), range)),
     ];
   }
 
@@ -728,7 +729,7 @@ export function createLineAdapter({
   function askNote(lineUserId: string, lift: Lift, site: Site | null, range: DateRange): LineMessage {
     const booking = { liftId: lift.id, startDate: range.from, endDate: range.to };
     noteDrafts.set(lineUserId, booking, now());
-    return replies.askReservationNote(range, liftLabel(site?.name ?? "", lift.code), bookWithoutNoteAction(booking), RESERVE_GIVE_UP);
+    return replies.askReservationNote(range, liftSerialLabel(site?.name ?? "", lift.serialNumber), bookWithoutNoteAction(booking), RESERVE_GIVE_UP);
   }
 
   /**
@@ -794,7 +795,7 @@ export function createLineAdapter({
     const current = await liftAndSite(r);
     if (!current) return [];
     const { lift, site } = current;
-    return [replies.reserved(r, lift, site, MY_RESERVATIONS, bookAnotherAction(r), manageAction(r, liftLabel(site.name, lift.code), "取消預約"))];
+    return [replies.reserved(r, lift, site, MY_RESERVATIONS, bookAnotherAction(r), manageAction(r, liftSerialLabel(site.name, lift.serialNumber), "取消預約"))];
   }
 
   /**
@@ -814,7 +815,7 @@ export function createLineAdapter({
   async function onMyReservations(user: User, params: URLSearchParams): Promise<LineMessage[]> {
     const items = await myItems(user.id);
     if (items.length === 0) return [replies.noReservations()];
-    const manage = (item: MyReservation) => manageAction(item.reservation, liftLabel(item.site.name, item.lift.code));
+    const manage = (item: MyReservation) => manageAction(item.reservation, liftSerialLabel(item.site.name, item.lift.serialNumber));
     if (items.length <= MY_RESERVATIONS_PAGE_SIZE) return replies.myReservations(items, manage);
     const pages = Math.ceil(items.length / MY_RESERVATIONS_PAGE_SIZE);
     const page = Math.min(Math.max(Math.trunc(Number(params.get("page"))) || 1, 1), pages);

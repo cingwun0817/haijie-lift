@@ -27,8 +27,8 @@ import {
   USER_NAME_MAX_LENGTH,
   type Actor,
   compareLiftCode,
-  liftCodeLabel,
-  liftLabel,
+  compareNatural,
+  liftSerialLabel,
   type AuditEntry,
   type AuditFilter,
   type Board,
@@ -179,9 +179,9 @@ function liftNotFound(): RuleError {
   return { code: "lift_not_found", message: "找不到這台自走車" };
 }
 
-/** 「廠區＋編號」；找不到廠區時只顯示編號 */
+/** 「廠區＋出廠序號」；找不到廠區時只顯示出廠序號 */
 function labelOf(lift: Lift, site: Site | null): string {
-  return liftLabel(site?.name ?? "", lift.code);
+  return liftSerialLabel(site?.name ?? "", lift.serialNumber);
 }
 
 /** 已除役的車不能做的事；rule 例如「不能換廠區」 */
@@ -195,7 +195,7 @@ function liftUnavailable(lift: Lift, site: Site | null): RuleError {
 
 /** 進場檢查中（還沒有車號）的車不能被預約，也不能被改派過去 */
 function liftPendingCheck(lift: Lift, site: Site | null): RuleError {
-  return { code: "lift_unavailable", message: `自走車 ${labelOf(lift, site)}（出廠序號 ${lift.serialNumber}）還沒有車號，進場檢查完才能預約` };
+  return { code: "lift_unavailable", message: `自走車 ${labelOf(lift, site)} 還沒有車號，進場檢查完才能預約` };
 }
 
 /** 一筆預約記下的自走車（拆段留在原本的車上時沿用） */
@@ -943,10 +943,10 @@ export function createReservationRules(store: Store) {
         if (before.status === "disabled") return { code: "site_disabled", message: `廠區「${before.name}」已經停用` };
         const remaining = (await tx.lifts.list()).filter((l) => l.siteId === siteId && l.status !== "retired");
         if (remaining.length > 0) {
-          const codes = remaining.map((l) => liftCodeLabel(l.code)).join("、");
+          const serials = remaining.map((l) => l.serialNumber).join("、");
           return {
             code: "site_has_lifts",
-            message: `廠區「${before.name}」還有 ${remaining.length} 台未除役的自走車（${codes}），請先除役或換到別的廠區`,
+            message: `廠區「${before.name}」還有 ${remaining.length} 台未除役的自走車（${serials}），請先除役或換到別的廠區`,
           };
         }
         const after = await tx.sites.update(siteId, { status: "disabled" });
@@ -2549,8 +2549,13 @@ export function createReservationRules(store: Store) {
         const site = sitesById.get(lift.siteId);
         return site ? [{ lift, site }] : [];
       })
-      // list() 已經依編號排序，穩定排序後同一廠區內仍維持編號順序
-      .sort((a, b) => (siteOrder.get(a.site.id) ?? 0) - (siteOrder.get(b.site.id) ?? 0))
+      // 同一廠區內依出廠序號自然排序，序號相同時依新增順序
+      .sort(
+        (a, b) =>
+          (siteOrder.get(a.site.id) ?? 0) - (siteOrder.get(b.site.id) ?? 0) ||
+          compareNatural(a.lift.serialNumber, b.lift.serialNumber) ||
+          a.lift.id - b.lift.id,
+      )
       .map(({ lift, site }) => ({
         lift,
         site,
@@ -2626,7 +2631,7 @@ export function createReservationRules(store: Store) {
   }
 
   const queries = {
-    /** 某一天每台未除役自走車的車況，依廠區名稱、再依編號排序；可以只看某個廠區 */
+    /** 某一天每台未除役自走車的車況，依廠區名稱、再依出廠序號（自然排序）排序；可以只看某個廠區 */
     async dayStatus(date: string, filter: { siteId?: number } = {}): Promise<LiftDay[]> {
       const { rows } = await liftDays(date, date, { siteId: filter.siteId });
       return rows.map((r) => r.days[0]);
@@ -2728,7 +2733,7 @@ export function createReservationRules(store: Store) {
 
     /**
      * 某段日期（含頭尾）整段都可以預約的車，給選車卡片用：排除範圍裡任何一天被預約的車、維修中、已除役和進場檢查中的車；
-     * 有待處理報修的車照樣列出，帶上待處理的件數。依廠區名稱、再依編號排序；可以只看某個廠區。
+     * 有待處理報修的車照樣列出，帶上待處理的件數。依廠區名稱、再依出廠序號（自然排序）排序；可以只看某個廠區。
      * 日期格式不對或結束日早於開始日時是空陣列。
      */
     async availableLiftsForRange(range: DateRange, filter: { siteId?: number } = {}): Promise<RangeAvailableLift[]> {

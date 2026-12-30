@@ -5,6 +5,7 @@ import {
   LIFT_STATUS_LABEL,
   liftCodeLabel,
   liftLabel,
+  liftSerialLabel,
   type DateRange,
   type Lift,
   DAY_CANCEL_REASONS,
@@ -68,7 +69,7 @@ function reservationPeriod(r: Pick<Reservation, "startDate" | "endDate" | "activ
 const UNCHARGED_REPORTED_LABEL = "已回報";
 
 /** 未充電回報確認卡上的內容 */
-type UnchargedCard = { lift: Pick<Lift, "code" | "name">; site: Pick<Site, "name">; usageDate: string; user: Pick<User, "name"> };
+type UnchargedCard = { lift: Pick<Lift, "serialNumber" | "name">; site: Pick<Site, "name">; usageDate: string; user: Pick<User, "name"> };
 
 /** 選擇記給誰的卡片上，使用日已經有人回報、不能選的人的標示 */
 const UNCHARGED_CANDIDATE_REPORTED = "已有人回報";
@@ -153,14 +154,14 @@ function listBubble(heading: FlexComponent[], rows: FlexComponent[]): FlexBubble
   };
 }
 
-/** 我的預約的一張卡片：日期範圍（含天數）、「廠區＋車號」、車名、備註；有按鈕（取消或結束）時放在下面 */
+/** 我的預約的一張卡片：日期範圍（含天數）、「廠區＋出廠序號」、車名、備註；有按鈕（取消或結束）時放在下面 */
 function myReservationCard(item: MyReservation, manage: (item: MyReservation) => PostbackAction | undefined): FlexBubble {
   const { reservation, lift, site } = item;
   const action = manage(item);
   const body: FlexComponent[] = [
     { type: "text", text: reservationPeriod(reservation), weight: "bold", size: "md", color: COLOR.primary, wrap: true },
-    // 廠區是預約當時的廠區
-    { type: "text", text: liftLabel(site.name, lift.code), weight: "bold", size: "xl", color: COLOR.text, wrap: true },
+    // 廠區是預約當時的廠區，出廠序號是車子現在的
+    { type: "text", text: liftSerialLabel(site.name, lift.serialNumber), weight: "bold", size: "xl", color: COLOR.text, wrap: true },
     { type: "text", text: lift.name, size: "sm", color: COLOR.muted, wrap: true },
   ];
   if (reservation.note) {
@@ -209,7 +210,7 @@ const LIFT_CANCEL_REASON: Record<LiftCancelCause, string> = {
 
 type NotifiedLift = Pick<Lift, "code" | "name"> & { siteName: string };
 
-/** 自走車的完整稱呼：「廠區＋車號（名稱）」；聊天室裡不顯示出廠序號 */
+/** 推播裡自走車的完整稱呼：「廠區＋車號（名稱）」；使用者自己操作時看到的訊息改用「廠區＋出廠序號」（liftSerialLabel），推播還沒改 */
 const fullLiftLabel = (siteName: string, code: string | null, name: string) => `${liftLabel(siteName, code)}（${name}）`;
 
 export const replies = {
@@ -272,7 +273,7 @@ export const replies = {
   alreadyReservedReminder: (held: { item: MyReservation; dates: string[] }[]) => {
     const listed = held
       .slice(0, RESERVED_REMINDER_MAX)
-      .map(({ item, dates }) => `${formatDatesLabel(dates)}已經預約了 ${liftLabel(item.site.name, item.lift.code)}`)
+      .map(({ item, dates }) => `${formatDatesLabel(dates)}已經預約了 ${liftSerialLabel(item.site.name, item.lift.serialNumber)}`)
       .join("、");
     const rest = held.length > RESERVED_REMINDER_MAX ? `，等 ${held.length} 筆預約` : "";
     return text(`提醒：你在 ${listed}${rest}。`);
@@ -312,7 +313,7 @@ export const replies = {
     const site = lifts[0]?.site.name ?? "";
     const rows = lifts.map((l) =>
       listRow({
-        title: listLiftLabel(l.site.name, l.lift.code),
+        title: listLiftLabel(l.site.name, l.lift.serialNumber),
         subtitle: truncate(l.lift.name, LIST_TEXT_MAX.name),
         status: l.openRepairs > 0
           ? { label: REPAIR_REPORTED_LABEL, color: COLOR.warn }
@@ -364,11 +365,11 @@ export const replies = {
     const rows = [
       field("日期", period),
       field("廠區", site.name),
-      field("自走車", `${liftCodeLabel(lift.code)}（${lift.name}）`),
+      field("自走車", lift.serialNumber),
     ];
     if (reservation.note) rows.push(field("備註", reservation.note));
     return flex(
-      `預約成功：${period} ${liftLabel(site.name, lift.code)}`,
+      `預約成功：${period} ${liftSerialLabel(site.name, lift.serialNumber)}`,
       card({
         title: "預約成功",
         color: COLOR.ok,
@@ -414,11 +415,11 @@ export const replies = {
     const period = reservationPeriod(reservation);
     const rows = [
       field("日期", period),
-      field("自走車", fullLiftLabel(site.name, lift.code, lift.name)),
+      field("自走車", liftSerialLabel(site.name, lift.serialNumber)),
     ];
     if (reservation.note) rows.push(field("備註", reservation.note));
     return flex(
-      `確定取消 ${period} ${liftLabel(site.name, lift.code)} 的預約？`,
+      `確定取消 ${period} ${liftSerialLabel(site.name, lift.serialNumber)} 的預約？`,
       card({
         title: "確定取消？",
         subtitle: "整段都會取消，這台車會開放給其他人預約",
@@ -435,7 +436,7 @@ export const replies = {
   cancelled: (reservation: Reservation, lift: Lift, site: Site) =>
     text(
       `已取消預約。\n日期：${formatPeriodLabel({ from: reservation.startDate, to: reservation.endDate })}\n` +
-        `自走車：${fullLiftLabel(site.name, lift.code, lift.name)}`,
+        `自走車：${liftSerialLabel(site.name, lift.serialNumber)}`,
     ),
   cancelFailed: (reason: string) => text(`${MANAGE_FAILED.cancel}：${reason}`),
   /** 取消或提早結束失敗：說明原因 */
@@ -446,12 +447,12 @@ export const replies = {
     const { reservation, lift, site } = item;
     const period = reservationPeriod(reservation);
     return flex(
-      `確定今天結束 ${period} ${liftLabel(site.name, lift.code)} 的預約？`,
+      `確定今天結束 ${period} ${liftSerialLabel(site.name, lift.serialNumber)} 的預約？`,
       card({
         title: "確定今天結束？",
         subtitle: `今天 ${formatDateLabel(today)} 照常使用，明天起的日子會開放給其他人預約`,
         color: COLOR.danger,
-        body: [field("日期", period), field("自走車", fullLiftLabel(site.name, lift.code, lift.name))],
+        body: [field("日期", period), field("自走車", liftSerialLabel(site.name, lift.serialNumber))],
         buttons: [
           button(confirm, { style: "primary", color: COLOR.danger, flex: 1 }),
           button(keep, { style: "secondary", flex: 1 }),
@@ -463,14 +464,14 @@ export const replies = {
   /** 提早結束的確認：今天是最後一天，released 是釋出的日子 */
   endedEarly: (today: string, released: DateRange, lift: Lift, site: Site) =>
     text(
-      `已提早結束預約。\n今天 ${formatDateLabel(today)}是最後一天，照常使用 ${fullLiftLabel(site.name, lift.code, lift.name)}。\n` +
+      `已提早結束預約。\n今天 ${formatDateLabel(today)}是最後一天，照常使用 ${liftSerialLabel(site.name, lift.serialNumber)}。\n` +
         `${formatRangeLabel(released)} 已釋出，開放給其他人預約。`,
     ),
 
   /** 舊收據或舊卡片上的按鈕：這筆預約已被管理者改派到別台車，不取消也不結束 */
-  reassignedSince: (op: ManageOp, reservation: Reservation, lift: Pick<Lift, "code"> | null, site: Pick<Site, "name"> | null) =>
+  reassignedSince: (op: ManageOp, reservation: Reservation, lift: Pick<Lift, "serialNumber"> | null, site: Pick<Site, "name"> | null) =>
     text(
-      `${MANAGE_FAILED[op]}：你 ${reservationPeriod(reservation)}的預約已被管理者改派到 ${liftLabel(site?.name ?? "", lift?.code ?? "")}，` +
+      `${MANAGE_FAILED[op]}：你 ${reservationPeriod(reservation)}的預約已被管理者改派到 ${liftSerialLabel(site?.name ?? "", lift?.serialNumber ?? "")}，` +
         "這張卡片上的車已經不是你的預約。請到「我的預約」確認後再操作。",
     ),
   /** 舊按鈕：這筆預約每一天都取消了，說明被誰取消 */
@@ -587,7 +588,7 @@ export const replies = {
       const maintenance = day.lift.status === "maintenance";
       const reported = (openRepairs[day.lift.id] ?? 0) > 0;
       return listRow({
-        title: listLiftLabel(day.site.name, day.lift.code),
+        title: listLiftLabel(day.site.name, day.lift.serialNumber),
         subtitle: truncate(day.lift.name, LIST_TEXT_MAX.name),
         // 維修中又有人報修時併成一行，少一個文字元件
         status: maintenance
@@ -624,7 +625,7 @@ export const replies = {
   /** 報修送出的收據：日期、廠區、自走車、故障描述 */
   repairReported: (date: string, lift: Lift, site: Site, description: string): FlexMessage =>
     flex(
-      `報修已送出：${liftLabel(site.name, lift.code)}`,
+      `報修已送出：${liftSerialLabel(site.name, lift.serialNumber)}`,
       card({
         title: "報修已送出",
         subtitle: "謝謝你，管理者會盡快處理",
@@ -632,7 +633,7 @@ export const replies = {
         body: [
           field("日期", formatDateLabel(date)),
           field("廠區", site.name),
-          field("自走車", `${liftCodeLabel(lift.code)}（${lift.name}）`),
+          field("自走車", lift.serialNumber),
           field("故障描述", description),
         ],
       }),
@@ -662,7 +663,7 @@ export const replies = {
       const maintenance = day.lift.status === "maintenance";
       const done = reported.has(day.lift.id);
       return listRow({
-        title: listLiftLabel(day.site.name, day.lift.code),
+        title: listLiftLabel(day.site.name, day.lift.serialNumber),
         subtitle: truncate(day.lift.name, LIST_TEXT_MAX.name),
         status: maintenance
           ? done
@@ -690,13 +691,13 @@ export const replies = {
   /** 只有一個人可以記時，未充電回報的確認卡：車、使用日、會被記違規的使用者；只能確認或不回報了，不能改日期或使用者 */
   confirmUncharged: (target: UnchargedCard, confirm: PostbackAction, cancel: PostbackAction): FlexMessage =>
     flex(
-      `確認未充電回報：${formatMonthDay(target.usageDate)} 使用的 ${liftLabel(target.site.name, target.lift.code)}（${target.user.name}）`,
+      `確認未充電回報：${formatMonthDay(target.usageDate)} 使用的 ${liftSerialLabel(target.site.name, target.lift.serialNumber)}（${target.user.name}）`,
       card({
         title: "確認未充電回報",
         subtitle: "確認後會記一筆未充電違規給這位使用者",
         color: COLOR.warn,
         body: [
-          field("自走車", fullLiftLabel(target.site.name, target.lift.code, target.lift.name)),
+          field("自走車", liftSerialLabel(target.site.name, target.lift.serialNumber)),
           field("使用日", formatDateLabel(target.usageDate)),
           field("使用者", target.user.name),
           { type: "separator", margin: "md" },
@@ -718,14 +719,14 @@ export const replies = {
   ): FlexMessage => {
     const day = ({ usageDate }: UnchargedCandidate) => (usageDate === today ? `今天 ${formatMonthDay(usageDate)}` : formatMonthDay(usageDate));
     return flex(
-      `未充電回報：${liftLabel(site.name, lift.code)} 要記給誰？${candidates.map((c) => `${c.user.name}（${day(c)}）`).join("、")}`,
+      `未充電回報：${liftSerialLabel(site.name, lift.serialNumber)} 要記給誰？${candidates.map((c) => `${c.user.name}（${day(c)}）`).join("、")}`,
       card({
         title: "未充電回報：要記給誰？",
         subtitle: "按下人名後會直接記一筆未充電違規給這位使用者",
         color: COLOR.warn,
         size: "mega",
         body: [
-          field("自走車", fullLiftLabel(site.name, lift.code, lift.name)),
+          field("自走車", liftSerialLabel(site.name, lift.serialNumber)),
           ...candidates.flatMap((c): FlexComponent[] => [
             { type: "separator", margin: "md" },
             field("使用日", `${formatDateLabel(c.usageDate)}${c.usageDate === today ? "今天" : ""}`),
@@ -752,7 +753,7 @@ export const replies = {
   },
   /** 未充電違規成立後回覆回報的人 */
   unchargedRecorded: (target: UnchargedCard) =>
-    text(`已記錄。\n${formatDateLabel(target.usageDate)}使用的 ${liftLabel(target.site.name, target.lift.code)} 未充電，已記給 ${target.user.name}。`),
+    text(`已記錄。\n${formatDateLabel(target.usageDate)}使用的 ${liftSerialLabel(target.site.name, target.lift.serialNumber)} 未充電，已記給 ${target.user.name}。`),
   /** 不能回報或沒有成立，例如「這台車今天已經有人回報未充電」「已有人回報」「資料已變動，請重新回報」 */
   unchargedFailed: (reason: string) => text(reason),
   unchargedCancelled: () => text("好的，不回報了。"),

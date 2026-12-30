@@ -18,11 +18,12 @@ import { MY_RESERVATIONS_PAGE_SIZE, RESERVED_REMINDER_MAX, replies } from "./rep
 
 const DATE = "2026-12-14";
 const site = (name = "北廠", id = 1): Site => ({ id, name, status: "active" });
-const lift = (id: number, code: string, name = `${id} 號車`, siteId = 1): Lift => ({
+/** 聊天室以「廠區＋出廠序號」稱呼自走車：第二個參數是出廠序號，車號固定是「C-id」，期望的文字看得出用的不是車號 */
+const lift = (id: number, serialNumber: string, name = `${id} 號車`, siteId = 1): Lift => ({
   id,
   siteId,
-  serialNumber: `SN-${id}`,
-  code,
+  serialNumber,
+  code: `C-${id}`,
   name,
   note: "",
   status: "available",
@@ -96,7 +97,7 @@ describe("選車卡片（Flex）", () => {
   it("一張泡泡列出整段都可以預約的車，各附「預約」；可預約綠、已有人報修黃；標題寫出日期範圍和天數", () => {
     const lifts = [avail(lift(1, "A-01")), avail(lift(2, "A-02"), 1)];
 
-    const message = replies.liftCards(RANGE, lifts, (l) => bookAction(l.lift.id, listLiftLabel(l.site.name, l.lift.code), RANGE));
+    const message = replies.liftCards(RANGE, lifts, (l) => bookAction(l.lift.id, listLiftLabel(l.site.name, l.lift.serialNumber), RANGE));
 
     expect(message.contents.type).toBe("bubble");
     const rows = rowsOf(message);
@@ -121,7 +122,7 @@ describe("選車卡片（Flex）", () => {
     (_, ch) => {
       const lifts = worstCaseDays(ch).map((d) => avail(d.lift, 1, d.site));
       const message = replies.liftCards(LONGEST_RANGE, lifts, (l) =>
-        bookAction(l.lift.id, listLiftLabel(l.site.name, l.lift.code), LONGEST_RANGE),
+        bookAction(l.lift.id, listLiftLabel(l.site.name, l.lift.serialNumber), LONGEST_RANGE),
       );
 
       expect(message.contents.type).toBe("bubble");
@@ -132,7 +133,7 @@ describe("選車卡片（Flex）", () => {
     },
   );
 
-  it("前段相同、只有結尾不同的長編號和廠區名，截斷後在卡片和預約按鈕上仍能區分", () => {
+  it("前段相同、只有結尾不同的長出廠序號和廠區名，截斷後在卡片和預約按鈕上仍能區分", () => {
     const longSite = site("第一工區北棟地下二樓停車場", 1);
     const lifts = [
       avail(lift(1, "JLG-1930ES-A-001"), 0, longSite),
@@ -140,7 +141,7 @@ describe("選車卡片（Flex）", () => {
       avail(lift(3, "JLG-1930ES-B-001"), 0, longSite),
     ];
 
-    const message = replies.liftCards(RANGE, lifts, (x) => bookAction(x.lift.id, listLiftLabel(x.site.name, x.lift.code), RANGE));
+    const message = replies.liftCards(RANGE, lifts, (x) => bookAction(x.lift.id, listLiftLabel(x.site.name, x.lift.serialNumber), RANGE));
 
     const titles = rowsOf(message).map((r) => texts(r)[0].text);
     expect(titles).toEqual(["第一工區…二樓停車場 JLG-193…S-A-001", "第一工區…二樓停車場 JLG-193…S-A-002", "第一工區…二樓停車場 JLG-193…S-B-001"]);
@@ -151,14 +152,14 @@ describe("選車卡片（Flex）", () => {
     expect(listLiftLabel("第一工區北棟地下一樓停車場", "A-01")).toBe("第一工區…一樓停車場 A-01");
   });
 
-  it("列表上的「廠區＋編號」和按鈕的 displayText 用截短的稱呼，太長時從中間加「…」；按鈕帶開始日和結束日", () => {
+  it("列表上的「廠區＋出廠序號」和按鈕的 displayText 用截短的稱呼，太長時從中間加「…」；按鈕帶開始日和結束日", () => {
     const [d] = worstCaseDays("北");
 
     const message = replies.liftCards(RANGE, [avail(d.lift, 0, d.site)], (x) =>
-      bookAction(x.lift.id, listLiftLabel(x.site.name, x.lift.code), RANGE),
+      bookAction(x.lift.id, listLiftLabel(x.site.name, x.lift.serialNumber), RANGE),
     );
 
-    // 從中間截斷：廠區 10 字、編號 15 字，保留開頭和結尾
+    // 從中間截斷：廠區 10 字、出廠序號 15 字，保留開頭和結尾
     const short = `${"北".repeat(4)}…${"北".repeat(5)} ${"北".repeat(7)}…${"北".repeat(5)}00`;
     expect(texts(rowsOf(message)[0])[0].text).toBe(short);
     expect(buttons(message.contents)[0].action).toEqual({
@@ -174,13 +175,18 @@ describe("選車卡片（Flex）", () => {
 const WORST_CASE_BUDGET = 27_000;
 
 /**
- * 最壞情況的 30 台車：廠區名 20 字、編號 64 字、名稱 255 字（系統允許的最長值），id 用 6 位數，
+ * 最壞情況的 30 台車：廠區名 20 字、出廠序號和車號各 64 字、名稱 255 字（系統允許的最長值），id 用 6 位數，
  * 全部可預約（每列都有按鈕）。ch 是填滿欄位用的字。
  */
 function worstCaseDays(ch: string): LiftDay[] {
   const longSite = { ...site(ch.repeat(SITE_NAME_MAX_LENGTH)), id: 999_999 };
   return Array.from({ length: 30 }, (_, i) =>
-    day({ ...lift(999_900 + i, `${ch.repeat(62)}${String(i).padStart(2, "0")}`, ch.repeat(255)), siteId: longSite.id }, "available", null, longSite),
+    day(
+      { ...lift(999_900 + i, `${ch.repeat(62)}${String(i).padStart(2, "0")}`, ch.repeat(255)), code: `${ch.repeat(62)}${String(i).padStart(2, "0")}`, siteId: longSite.id },
+      "available",
+      null,
+      longSite,
+    ),
   );
 }
 
@@ -310,7 +316,7 @@ describe("收據（Flex）", () => {
       "廠區",
       "北廠",
       "自走車",
-      "A-01（一號車）",
+      "A-01",
       "備註",
       "早上 7 點到場",
     ]);
@@ -361,16 +367,17 @@ describe("收據（Flex）", () => {
 
     expect(message.altText).toBe("報修已送出：北廠 A-01");
     expect(texts(message.contents).map((t) => t.text)).toEqual(
-      expect.arrayContaining(["報修已送出", "12/13（日）", "北廠", "A-01（一號車）", "故障描述", "煞車沒反應"]),
+      expect.arrayContaining(["報修已送出", "12/13（日）", "北廠", "A-01", "故障描述", "煞車沒反應"]),
     );
   });
 
-  it("沒有車號的車在收據上稱為「進場檢查中」", () => {
-    const pending: Lift = { ...lift(2, "", "新車"), code: null };
+  it("沒有車號的車在收據上也用出廠序號稱呼", () => {
+    const pending: Lift = { ...lift(2, "19827", "新車"), code: null };
     const message = replies.repairReported("2026-12-13", pending, site(), "煞車沒反應");
 
-    expect(message.altText).toBe("報修已送出：北廠 進場檢查中");
-    expect(texts(message.contents).map((t) => t.text)).toContain("進場檢查中（新車）");
+    expect(message.altText).toBe("報修已送出：北廠 19827");
+    expect(texts(message.contents).map((t) => t.text)).toContain("19827");
+    expect(JSON.stringify(message)).not.toContain("進場檢查中");
   });
 });
 
@@ -424,7 +431,7 @@ describe("我的預約（Flex 輪播）與取消確認", () => {
     const message = replies.confirmCancel(item(1), confirm, keep);
 
     expect(message.altText).toBe("確定取消 12/14（一） 北廠 A-01 的預約？");
-    expect(texts(message.contents).map((t) => t.text)).toEqual(expect.arrayContaining(["確定取消？", "北廠 A-01（一號車）"]));
+    expect(texts(message.contents).map((t) => t.text)).toEqual(expect.arrayContaining(["確定取消？", "北廠 A-01"]));
     expect(buttons(message.contents).map((b) => b.action)).toEqual([confirm, keep]);
   });
 });
@@ -534,7 +541,7 @@ describe("報修選車（Flex）", () => {
     const message = replies.repairPickLift(
       days,
       Object.fromEntries(days.map((d) => [d.lift.id, 1])),
-      (d) => repairLiftAction(d.lift.id, listLiftLabel(d.site.name, d.lift.code)),
+      (d) => repairLiftAction(d.lift.id, listLiftLabel(d.site.name, d.lift.serialNumber)),
     );
 
     expect(rowsOf(message)).toHaveLength(30);
@@ -558,7 +565,7 @@ describe("列表列的按鈕版面（手機 LINE 不截斷）", () => {
         replies.repairPickLift(
           [day(longLift(1), "available", null, longSite), day({ ...longLift(2), status: "maintenance" }, "maintenance", null, longSite)],
           { 1: 1, 2: 1 },
-          (d) => repairLiftAction(d.lift.id, listLiftLabel(d.site.name, d.lift.code)),
+          (d) => repairLiftAction(d.lift.id, listLiftLabel(d.site.name, d.lift.serialNumber)),
         ),
     ],
     [
@@ -567,7 +574,7 @@ describe("列表列的按鈕版面（手機 LINE 不截斷）", () => {
         replies.liftCards(
           RANGE,
           [avail(longLift(1), 1, longSite), avail(longLift(2), 0, longSite)],
-          (l) => bookAction(l.lift.id, listLiftLabel(l.site.name, l.lift.code), RANGE),
+          (l) => bookAction(l.lift.id, listLiftLabel(l.site.name, l.lift.serialNumber), RANGE),
         ),
     ],
   ];
