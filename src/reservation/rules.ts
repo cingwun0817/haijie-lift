@@ -2522,7 +2522,7 @@ export function createReservationRules(store: Store) {
 
   /**
    * from 到 to（含）的車況：每台未除役的自走車，每一天的狀態與預約人。
-   * 依廠區名稱、再依編號排序；給了 siteId 時只列出那個廠區的車。includeRetired 只給車況表用：也列出已除役的車（只有當天的預約有意義，狀態不能拿來判斷能不能預約）。sites 是全部廠區（依名稱排序），lookups 是這次查到的全部使用者、自走車和廠區。
+   * 依廠區名稱、同廠區內依出廠序號自然排序（序號相同時依新增順序）；給了 siteId 時只列出那個廠區的車。includeRetired 只給車況表用：也列出已除役的車（只有當天的預約有意義，狀態不能拿來判斷能不能預約）。sites 是全部廠區（依名稱排序），lookups 是這次查到的全部使用者、自走車和廠區。
    */
   async function liftDays(
     from: string,
@@ -2795,8 +2795,13 @@ export function createReservationRules(store: Store) {
       return store.registrationDrafts.findByLineUserId(lineUserId);
     },
 
+    /** 所有自走車（含已除役的），依廠區的順序、同廠區內依出廠序號自然排序，序號相同時依新增順序；平台的下拉選單照這個順序 */
     async listLifts(): Promise<Lift[]> {
-      return store.lifts.list();
+      const [lifts, sites] = await Promise.all([store.lifts.list(), store.sites.list()]);
+      const siteOrder = new Map(sites.map((s, i) => [s.id, i]));
+      return lifts.sort(
+        (a, b) => (siteOrder.get(a.siteId) ?? 0) - (siteOrder.get(b.siteId) ?? 0) || compareNatural(a.serialNumber, b.serialNumber) || a.id - b.id,
+      );
     },
 
     /**

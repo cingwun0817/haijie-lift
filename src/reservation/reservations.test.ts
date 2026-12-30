@@ -420,7 +420,7 @@ describe("車況查詢", () => {
     return { a01, b01, c01, ming, hua };
   }
 
-  it("某一天的車況：列出每台未除役的自走車，依編號排序，已被預約的附上預約人", async () => {
+  it("某一天的車況：列出每台未除役的自走車，依出廠序號排序，已被預約的附上預約人", async () => {
     const { a01, b01, c01, ming } = await setup();
 
     expect(await rules.queries.dayStatus("2026-12-14")).toEqual([

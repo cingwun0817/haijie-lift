@@ -91,12 +91,12 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         expect(await store.lifts.findByCode(north, "nope")).toBeNull();
       });
 
-      it("列表依編號、再依 id 排序", async () => {
+      it("列表依 id 排序，不看車號", async () => {
         const b02 = await store.lifts.insert({ siteId: north, serialNumber: sn(), code: "B-02", name: "b", note: "", status: "available" });
         const southA01 = await store.lifts.insert({ siteId: south, serialNumber: sn(), code: "A-01", name: "a", note: "", status: "available" });
         const a01 = await store.lifts.insert({ siteId: north, serialNumber: sn(), code: "A-01", name: "a", note: "", status: "maintenance" });
 
-        expect((await store.lifts.list()).map((l) => l.id)).toEqual([southA01.id, a01.id, b02.id]);
+        expect((await store.lifts.list()).map((l) => l.id)).toEqual([b02.id, southA01.id, a01.id]);
       });
 
       it("同一廠區內編號重複時丟出唯一性錯誤；不同廠區可以有相同的編號", async () => {
@@ -162,7 +162,7 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         ).rejects.toEqual(new UniqueViolationError("serialNumber"));
         await expect(store.lifts.update(b.id, { serialNumber: "SN-001" })).rejects.toEqual(new UniqueViolationError("serialNumber"));
         await expect(store.lifts.update(c.id, { siteId: north })).rejects.toEqual(new UniqueViolationError("serialNumber"));
-        expect(await store.lifts.list()).toEqual([b, c, a]);
+        expect(await store.lifts.list()).toEqual([a, b, c]);
       });
 
       it("車號重複和出廠序號重複分得出來", async () => {
@@ -187,14 +187,14 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         expect((await store.lifts.listBySerialNumber("SN-001")).map((l) => l.id)).toEqual([old.id, again.id, other.id]);
       });
 
-      it("車號可以空著（進場檢查中）；同一廠區兩台都沒有車號不衝突；列表裡沒有車號的排在最後", async () => {
+      it("車號可以空著（進場檢查中）；同一廠區兩台都沒有車號不衝突", async () => {
         const pending1 = await store.lifts.insert({ siteId: north, serialNumber: "SN-001", code: null, name: "a", note: "", status: "available" });
         const pending2 = await store.lifts.insert({ siteId: north, serialNumber: "SN-002", code: null, name: "b", note: "", status: "available" });
         const coded = await store.lifts.insert({ siteId: north, serialNumber: "SN-003", code: "Z-99", name: "c", note: "", status: "available" });
 
         expect(pending1.code).toBeNull();
         expect(await store.lifts.findById(pending2.id)).toEqual({ ...pending2, code: null });
-        expect((await store.lifts.list()).map((l) => l.id)).toEqual([coded.id, pending1.id, pending2.id]);
+        expect((await store.lifts.list()).map((l) => l.id)).toEqual([pending1.id, pending2.id, coded.id]);
       });
 
       it("換廠區時可以同時清空車號，或改成新的車號；新的車號和新廠區的車重複時丟出唯一性錯誤", async () => {

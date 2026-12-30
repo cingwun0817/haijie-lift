@@ -141,7 +141,7 @@ export interface Store {
     findByCode(siteId: number, code: string): Promise<Lift | null>;
     /** 出廠序號相同的所有自走車（包括已除役的；區分大小寫），依 id 排序 */
     listBySerialNumber(serialNumber: string): Promise<Lift[]>;
-    /** 依車號、再依 id 排序；沒有車號（進場檢查中）的排在最後 */
+    /** 依 id 排序；畫面要的順序（廠區、出廠序號）由規則模組排 */
     list(): Promise<Lift[]>;
   };
 
