@@ -1,7 +1,7 @@
 import { requireManager } from "@/auth/session";
 import { formatDateLabel, formatTaipeiDateTime, isMonthString, taipeiMonth } from "@/lib/taipei-time";
-import { liftLabel } from "@/reservation/types";
 import { app } from "@/server/app";
+import { violationLiftLabel } from "./violation-rows";
 import { UnchargedTable, type CountRow, type ViolationRow } from "./uncharged-table";
 
 export const dynamic = "force-dynamic";
@@ -23,9 +23,8 @@ export default async function UnchargedPage({ searchParams }: { searchParams: Pr
     id: v.id,
     usageDate: v.usageDate,
     usageDateLabel: formatDateLabel(v.usageDate),
-    lift: liftLabel(v.siteName, v.liftCode),
+    ...violationLiftLabel(v),
     liftName: v.liftName,
-    serialNumber: v.serialNumber,
     userId: v.userId,
     userName: v.userName,
     reporterName: v.reporterName,

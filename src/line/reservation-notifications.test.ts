@@ -102,14 +102,15 @@ describe("補登的 LINE 通知（#202）", () => {
     expect(onBoard).toMatchObject({ event: "reserved", result: "sent", occurredAt: deliveredAt });
   });
 
-  it("訊息寫出整段日期（包括過去的日子）、廠區、車號、車名和備註，附和圖文選單相同的「我的預約」按鈕", async () => {
-    await book(admin, await person("王小明"), await lift("A-01"), "2026-12-20", "2026-12-22", "早上 7 點到場");
+  it("訊息寫出整段日期（包括過去的日子）、廠區、出廠序號和備註，不寫車號和車名，附和圖文選單相同的「我的預約」按鈕", async () => {
+    const a01 = await store.lifts.insert({ siteId, serialNumber: "19827", code: "A-01", name: "一號車", note: "", status: "available" });
+    await book(admin, await person("王小明"), a01, "2026-12-20", "2026-12-22", "早上 7 點到場");
 
     const [message] = pushes()[0].messages;
-    expect(message).toMatchObject({ type: "flex", altText: "管理者已幫你預約 12/20（日）–12/22（二），共 3 天：北廠 A-01" });
+    expect(message).toMatchObject({ type: "flex", altText: "管理者已幫你預約 12/20（日）–12/22（二），共 3 天：北廠 19827" });
     const json = JSON.stringify(message);
-    for (const text of ["預約成功", "管理者已幫你預約", "A-01（A-01）", "早上 7 點到場", '"data":"action=my-reservations"']) expect(json).toContain(text);
-    expect(json).not.toContain("SN-");
+    for (const text of ["預約成功", "管理者已幫你預約", '"text":"19827"', "早上 7 點到場", '"data":"action=my-reservations"']) expect(json).toContain(text);
+    expect(json).not.toMatch(/A-01|一號車/);
   });
 
   it.each([

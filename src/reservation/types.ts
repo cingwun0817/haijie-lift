@@ -333,7 +333,7 @@ export type ReservationNotification = {
 /** 一則通知要記在哪幾筆預約、是取消、改派還是補登；單純被拆出來、日子和車都沒變的那段不算受影響 */
 export type NotificationRecordTarget = { event: ReservationNotificationEvent; reservationIds: number[] };
 
-/** 一次改派：什麼時候、誰、改派哪幾天、從哪台車到哪台車（改派當時的廠區＋車子現在的出廠序號） */
+/** 一次改派：什麼時候、誰、改派哪幾天、從哪台車到哪台車（改派當時的廠區＋車子現在的出廠序號，稱呼和操作紀錄一致） */
 export type Reassignment = {
   /** 操作紀錄的 id，也是先後順序 */
   id: number;
@@ -582,13 +582,13 @@ export type UnchargedMonthCount = { userId: number; userName: string; count: num
 export type UnchargedMonthReport = { month: string; violations: UnchargedViolationView[]; users: UnchargedMonthCount[] };
 
 /**
- * 某位使用者某月（YYYY-MM，依使用日歸屬）的違規：只有未撤銷的；siteName 是回報當時所在廠區的名字，count 是筆數。
+ * 某位使用者某月（YYYY-MM，依使用日歸屬）的違規：只有未撤銷的；siteName 是回報當時所在廠區的名字，serialNumber 是車子現在的出廠序號，count 是筆數。
  * fineReceived 是那個月有沒有有效的罰款收訖標記
  */
 export type UserUnchargedMonth = {
   month: string;
   count: number;
-  violations: (UnchargedViolation & { siteName: string })[];
+  violations: (UnchargedViolation & { siteName: string; serialNumber: string })[];
   fineReceived: boolean;
 };
 
@@ -724,24 +724,25 @@ export type AuditFilter = {
  * 應推播給某位使用者的通知；真正送出由外層負責。
  * - user.activated：帳號被管理者啟用。
  * - reservation.cancelled_by_lift：預約的自走車被設成維修中、已除役或換廠區，預約因此被取消；
- *   同一位使用者在這台車上被取消的所有日期合成一則（依日期排序）。lift 是取消前的廠區和車號。
+ *   同一位使用者在這台車上被取消的所有日期合成一則（依日期排序）。lift 是取消前的廠區和車子。
  * - reservation.cancelled_by_manager：管理者在平台上取消了他的預約（整段或其中幾天）；range 是被取消的日子。
- * - reservation.reserved_by_manager：管理者在平台上替他補登了一筆預約；range 是整段日期，lift 是這筆預約記下的廠區和車號，
+ * - reservation.reserved_by_manager：管理者在平台上替他補登了一筆預約；range 是整段日期，lift 是這筆預約記下的廠區和車子，
  *   note 是備註（沒有時是空字串）。整段日期都已經過去、或管理者替自己補登時不產生（見 reserveNotificationDecision）。
  * - uncharged.recorded：有人回報他用過的自走車未充電，記了一筆未充電違規；當事人已停用時不產生。
  * - uncharged.revoked：他的一筆未充電違規被管理者撤銷；當事人已停用時不產生。
  * - reservation.reassigned：管理者在平台上把他的預約（整段或其中幾天）改派到另一台自走車，可以是別的廠區；
  *   range 是被改派的日子，from 是原本的車（原廠區），to 是新的車（新廠區）。
  * record 是送出後要替哪幾筆預約留下發送紀錄（見 NotificationRecordTarget）；沒有 record 的通知不留紀錄。
+ * 推播以「廠區＋出廠序號」稱呼自走車（liftSerialLabel），稱呼不附車名（只有改派的「新的車」寫 name）；出廠序號一律是車子現在的（不用預約或違規記下的）。
  */
-export type NotifiedLift = Pick<Lift, "id" | "code" | "name"> & { siteName: string };
+export type NotifiedLift = Pick<Lift, "id" | "serialNumber" | "name"> & { siteName: string };
 
 /** 自走車連帶取消預約的原因：設成維修中、除役、換廠區 */
 export type LiftCancelCause = "maintenance" | "retired" | "moved";
 
 export type Notification =
   | { userId: number; kind: "user.activated" }
-  /** 未充電違規成立：usageDate 那天使用的 lift（回報當時的廠區和車號）未充電，monthCount 是使用日所在月份的違規次數（含這筆） */
+  /** 未充電違規成立：usageDate 那天使用的 lift（回報當時的廠區）未充電，monthCount 是使用日所在月份的違規次數（含這筆） */
   | { userId: number; kind: "uncharged.recorded"; usageDate: string; lift: NotifiedLift; monthCount: number }
   /** 未充電違規被撤銷：usageDate、lift 同 uncharged.recorded，reason 是撤銷的原因，monthCount 是撤銷後使用日所在月份（不一定是本月）的違規次數 */
   | { userId: number; kind: "uncharged.revoked"; usageDate: string; lift: NotifiedLift; reason: string; monthCount: number }
@@ -751,7 +752,7 @@ export type Notification =
   | {
       userId: number;
       kind: "reservation.cancelled_by_lift";
-      /** siteName 是取消前車子所在的廠區，訊息裡以「廠區＋車號」稱呼 */
+      /** siteName 是取消前車子所在的廠區，訊息裡以「廠區＋出廠序號」稱呼 */
       lift: NotifiedLift;
       cause: LiftCancelCause;
       dates: string[];

@@ -186,7 +186,7 @@ describe("換廠區：今天起還有預約", () => {
         {
           userId: ming.id,
           kind: "reservation.cancelled_by_lift",
-          lift: { id: a01.id, code: "A-01", name: "車", siteName: "北廠" },
+          lift: { id: a01.id, serialNumber: a01.serialNumber, name: "車", siteName: "北廠" },
           cause: "moved",
           dates: ["2026-12-13", "2026-12-14"],
           record: { event: "cancelled", reservationIds: [ongoing.id] },
@@ -194,7 +194,7 @@ describe("換廠區：今天起還有預約", () => {
         {
           userId: hua.id,
           kind: "reservation.cancelled_by_lift",
-          lift: { id: a01.id, code: "A-01", name: "車", siteName: "北廠" },
+          lift: { id: a01.id, serialNumber: a01.serialNumber, name: "車", siteName: "北廠" },
           cause: "moved",
           dates: ["2026-12-20", "2026-12-21", "2026-12-22"],
           record: { event: "cancelled", reservationIds: [upcoming.id] },
@@ -242,7 +242,7 @@ describe("換廠區：今天起還有預約", () => {
     });
   });
 
-  it("換廠區後，過去的預約和操作紀錄仍然顯示當時的廠區和車號，另外附上出廠序號", async () => {
+  it("換廠區後，過去的預約和操作紀錄仍然顯示當時的廠區和車號；操作紀錄的對象以當時的廠區＋出廠序號稱呼", async () => {
     const a01 = await lift(north, "SN-1", "A-01");
     const ming = await user("王小明");
     const past = await reserve(ming, a01, "2026-12-01", "2026-12-02");
@@ -255,6 +255,6 @@ describe("換廠區：今天起還有預約", () => {
     ]);
     const created = (await rules.queries.auditLogPage({ action: "reservation.created" })).rows[0];
     expect(created).toMatchObject({ siteName: "北廠", liftCode: "A-01", liftSerialNumber: "SN-1" });
-    expect(created.targetLabel).toBe("預約 2026-12-01 – 2026-12-02 北廠 A-01（王小明）");
+    expect(created.targetLabel).toBe("預約 2026-12-01 – 2026-12-02 北廠 SN-1（王小明）");
   });
 });

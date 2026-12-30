@@ -163,7 +163,7 @@ describe("車況表過去的日子", () => {
 });
 
 describe("取消過去預約的 LINE 通知", () => {
-  it("車子之後換了廠區和車號時，通知寫預約當時的廠區和車號", async () => {
+  it("車子之後換了廠區和車號時，通知寫預約當時的廠區和車子現在的出廠序號", async () => {
     const a01 = await lift("SN-1", "A-01");
     const first = await reserve(a01, "2026-12-11");
     const second = await reserve(a01, "2026-12-12");
@@ -174,9 +174,9 @@ describe("取消過去預約的 LINE 通知", () => {
     };
 
     ok(await rules.commands.moveLift(admin, a01.id, { siteId: south.id }));
-    expect(await notified(first.id)).toEqual([expect.objectContaining({ siteName: "北廠", code: "A-01" })]);
+    expect(await notified(first.id)).toEqual([expect.objectContaining({ siteName: "北廠", serialNumber: "SN-1" })]);
     ok(await rules.commands.updateLift(admin, a01.id, { name: "車", note: "", code: "S-01" }));
-    expect(await notified(second.id)).toEqual([expect.objectContaining({ siteName: "北廠", code: "A-01" })]);
+    expect(await notified(second.id)).toEqual([expect.objectContaining({ siteName: "北廠", serialNumber: "SN-1" })]);
   });
 });
 

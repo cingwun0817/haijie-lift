@@ -1007,7 +1007,7 @@ describe("預約規則模組（MariaDB）", () => {
       expect(exported.value).toHaveLength(AUDIT_LOG_PAGE_SIZE + 2);
       const csv = auditLogCsv(exported.value);
       expect(csv.startsWith("\uFEFF紀錄編號,時間,")).toBe(true);
-      expect(csv.split("\r\n")[1]).toMatch(/^\d+,2026-12-02 08:08:21,系統管理員,系統管理員,平台,解除維修中,北廠,A-01,[^,]+,A-01 號車,,,$/);
+      expect(csv.split("\r\n")[1]).toMatch(/^\d+,2026-12-02 08:08:21,系統管理員,系統管理員,平台,解除維修中,北廠,[^,]+,A-01,A-01 號車,,,$/);
 
       const [entry] = await rules.queries.listAuditLog({ action: "audit_log.exported" });
       expect(entry).toMatchObject({
@@ -1018,7 +1018,7 @@ describe("預約規則模組（MariaDB）", () => {
         summary: { filter: { from: "2026-12-02", liftId: a01, siteId }, count: AUDIT_LOG_PAGE_SIZE + 2 },
       });
       expect((await rules.queries.auditLogPage({ action: "audit_log.exported", actorRole: "system_admin", channel: "platform" })).rows).toEqual([
-        expect.objectContaining({ actionLabel: "匯出操作紀錄", detail: `篩選：日期 2026-12-02～、自走車 北廠 A-01、廠區 北廠；共 ${AUDIT_LOG_PAGE_SIZE + 2} 筆` }),
+        expect.objectContaining({ actionLabel: "匯出操作紀錄", detail: expect.stringMatching(new RegExp(`^篩選：日期 2026-12-02～、自走車 北廠 TEST-SN-\\d+、廠區 北廠；共 ${AUDIT_LOG_PAGE_SIZE + 2} 筆$`)) }),
       ]);
       expect(await rules.queries.listAuditLog({ action: "audit_log.exported", liftId: a01 })).toEqual([]);
       expect(await rules.queries.listAuditLog({ action: "audit_log.exported", siteId })).toEqual([]);

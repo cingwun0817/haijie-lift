@@ -1,43 +1,73 @@
 import { describe, expect, it } from "vitest";
+import type { LiftStatus } from "./types";
 import { findLiftByLabel, formatReservationText, readReservationText } from "./reservation-text";
 
-const lift = (id: number, siteName: string, code: string | null) => ({ id, siteName, code });
+/** 比對用的車：serialNumber 是出廠序號；code 是車號，null 是進場檢查中 */
+const lift = (id: number, siteName: string, serialNumber: string, code: string | null = "1", status: LiftStatus = "available") => ({
+  id,
+  siteName,
+  serialNumber,
+  code,
+  status,
+});
 const day = { from: "2026-12-22", to: "2026-12-22" };
 const threeDays = { from: "2026-12-22", to: "2026-12-24" };
 
 describe("產生預約文字", () => {
-  it("一段日期寫開始日和結束日，只有一天時只寫一個日期", () => {
-    expect(formatReservationText({ siteName: "北部廠區", code: "A-02" }, threeDays)).toBe("預約自走車 北部廠區 A-02 2026/12/22–2026/12/24");
-    expect(formatReservationText({ siteName: "北部廠區", code: "A-02" }, day)).toBe("預約自走車 北部廠區 A-02 2026/12/22");
+  it("用「廠區＋出廠序號」稱呼車子；一段日期寫開始日和結束日，只有一天時只寫一個日期", () => {
+    expect(formatReservationText({ siteName: "北部廠區", serialNumber: "19827" }, threeDays)).toBe("預約自走車 北部廠區 19827 2026/12/22–2026/12/24");
+    expect(formatReservationText({ siteName: "北部廠區", serialNumber: "19827" }, day)).toBe("預約自走車 北部廠區 19827 2026/12/22");
   });
 });
 
 describe("解析預約文字", () => {
-  it("產生的文字解析回同一台車和同一段日期，廠區名稱或車號含有空白、日期時也一樣", () => {
+  it("產生的文字解析回同一台車和同一段日期，廠區名稱或出廠序號含有空白、日期時也一樣", () => {
     const lifts = [
-      lift(1, "北部廠區", "A-02"),
-      lift(2, "北部 廠區", "A-02"),
+      lift(1, "北部廠區", "19827"),
+      lift(2, "北部 廠區", "19827"),
       lift(3, "北部廠區", "A 02"),
       lift(4, "北部廠區", "A  02"),
       lift(5, "北部廠區", "A"),
       lift(6, "2026 新廠", "2026/12/01"),
-      lift(7, "北部廠區", null),
     ];
-    for (const l of lifts.filter((x) => x.code !== null)) {
+    for (const l of lifts) {
       for (const range of [day, threeDays]) {
-        const read = readReservationText(formatReservationText({ siteName: l.siteName, code: l.code! }, range));
+        const read = readReservationText(formatReservationText(l, range));
         expect(read).toEqual({ endsWithDate: true, label: expect.any(String), range });
         expect(findLiftByLabel(lifts, (read as { label: string }).label)?.id).toBe(l.id);
       }
     }
   });
 
-  it("對不到車，或「廠區＋車號」對到不只一台時，找不到車", () => {
+  it("對不到車，或「廠區＋出廠序號」對到不只一台時，找不到車", () => {
     const lifts = [lift(1, "北部 A", "02"), lift(2, "北部", "A 02")];
 
     expect(findLiftByLabel(lifts, "北部 A 02")).toBeNull();
     expect(findLiftByLabel(lifts, "北部 A 03")).toBeNull();
-    expect(findLiftByLabel([lift(1, "北部", null)], "北部 進場檢查中")).toBeNull();
+  });
+
+  it("同廠區有一台已除役、一台未除役的同序號車時，對到未除役那台；只有已除役的車時找不到車", () => {
+    const retired = lift(1, "北部廠區", "19827", "3", "retired");
+    const active = lift(2, "北部廠區", "19827", "5");
+
+    expect(findLiftByLabel([retired, active], "北部廠區 19827")?.id).toBe(2);
+    expect(findLiftByLabel([active, retired], "北部廠區 19827")?.id).toBe(2);
+    expect(findLiftByLabel([retired], "北部廠區 19827")).toBeNull();
+  });
+
+  it("維修中的車照樣對得到，能不能預約交給規則模組", () => {
+    expect(findLiftByLabel([lift(1, "北部廠區", "19827", "3", "maintenance")], "北部廠區 19827")?.id).toBe(1);
+  });
+
+  it("對到進場檢查中（沒有車號）的車時找不到車", () => {
+    expect(findLiftByLabel([lift(1, "北部廠區", "19827", null)], "北部廠區 19827")).toBeNull();
+    expect(findLiftByLabel([lift(1, "北部廠區", "19827", null)], "北部廠區 進場檢查中")).toBeNull();
+  });
+
+  it("帶車號的舊預約文字（沒有車的出廠序號是那個車號）找不到車", () => {
+    const lifts = [lift(1, "北部廠區", "19827", "3")];
+
+    expect(findLiftByLabel(lifts, "北部廠區 3")).toBeNull();
   });
 
   it("手動改過的文字：頭尾空白、月日不補零、日期之間用別的連接號或空白，都看得懂", () => {

@@ -19,9 +19,8 @@ function must<T>(result: CommandResult<T>): T {
   return result.value;
 }
 
-/** 出廠序號是 serial（改派經過用它稱呼車子），車號故意和出廠序號不同 */
-async function lift(site: Site, serial: string): Promise<Lift> {
-  return must(await rules.commands.createLift(systemAdmin, { siteId: site.id, serialNumber: serial, code: `${serial}-9`, name: serial, note: "" }));
+async function lift(site: Site, code: string): Promise<Lift> {
+  return must(await rules.commands.createLift(systemAdmin, { siteId: site.id, serialNumber: `SN-${code}`, code, name: code, note: "" }));
 }
 
 async function person(name: string): Promise<User> {
@@ -88,13 +87,13 @@ describe("整段改派", () => {
   it("改派一次、兩次，以及改派回原本的車，每次都算換車，由新到舊", async () => {
     const r = await reserve();
     await reassign(r.id, b);
-    expect(await brief(r.id)).toEqual({ moved: ["北廠 A → 北廠 B 26-31"], movedOut: [] });
+    expect(await brief(r.id)).toEqual({ moved: ["北廠 SN-A → 北廠 SN-B 26-31"], movedOut: [] });
 
     await reassign(r.id, a);
-    expect(await brief(r.id)).toEqual({ moved: ["北廠 B → 北廠 A 26-31", "北廠 A → 北廠 B 26-31"], movedOut: [] });
+    expect(await brief(r.id)).toEqual({ moved: ["北廠 SN-B → 北廠 SN-A 26-31", "北廠 SN-A → 北廠 SN-B 26-31"], movedOut: [] });
   });
 
-  it("改派前後的車都用「當時的廠區＋車子現在的出廠序號」稱呼，修正過序號的車顯示新的序號（#266）", async () => {
+  it("改派前後的車都用「當時的廠區＋車子現在的出廠序號」稱呼，用指令修正過序號的車顯示新的序號（#266）", async () => {
     const r = await reserve();
     await reassign(r.id, c);
     must(await rules.commands.correctLiftSerialNumber(systemAdmin, a.id, "19827"));
@@ -110,8 +109,8 @@ describe("只改派其中幾天", () => {
     const { reassigned, split } = await reassign(r.id, c, days(26, 27));
 
     expect(split).toBeNull();
-    expect(await brief(reassigned.id)).toEqual({ moved: ["北廠 A → 南廠 C 26-27"], movedOut: [] });
-    expect(await brief(r.id)).toEqual({ moved: [], movedOut: ["北廠 A → 南廠 C 26-27"] });
+    expect(await brief(reassigned.id)).toEqual({ moved: ["北廠 SN-A → 南廠 SN-C 26-27"], movedOut: [] });
+    expect(await brief(r.id)).toEqual({ moved: [], movedOut: ["北廠 SN-A → 南廠 SN-C 26-27"] });
   });
 
   it("改派結尾幾天：新預約是換車，原預約是改派出去", async () => {
@@ -119,16 +118,16 @@ describe("只改派其中幾天", () => {
     const { reassigned, split } = await reassign(r.id, c, days(30, 31));
 
     expect(split).toBeNull();
-    expect(await brief(reassigned.id)).toEqual({ moved: ["北廠 A → 南廠 C 30-31"], movedOut: [] });
-    expect(await brief(r.id)).toEqual({ moved: [], movedOut: ["北廠 A → 南廠 C 30-31"] });
+    expect(await brief(reassigned.id)).toEqual({ moved: ["北廠 SN-A → 南廠 SN-C 30-31"], movedOut: [] });
+    expect(await brief(r.id)).toEqual({ moved: [], movedOut: ["北廠 SN-A → 南廠 SN-C 30-31"] });
   });
 
   it("改派中間幾天：從沒換過車、只是被拆出來的後半段沒有改派經過", async () => {
     const r = await reserve();
     const { reassigned, split } = await reassign(r.id, c, days(28, 29));
 
-    expect(await brief(reassigned.id)).toEqual({ moved: ["北廠 A → 南廠 C 28-29"], movedOut: [] });
-    expect(await brief(r.id)).toEqual({ moved: [], movedOut: ["北廠 A → 南廠 C 28-29"] });
+    expect(await brief(reassigned.id)).toEqual({ moved: ["北廠 SN-A → 南廠 SN-C 28-29"], movedOut: [] });
+    expect(await brief(r.id)).toEqual({ moved: [], movedOut: ["北廠 SN-A → 南廠 SN-C 28-29"] });
     expect(await brief(split!.id)).toEqual(none);
   });
 
@@ -137,9 +136,9 @@ describe("只改派其中幾天", () => {
     await reassign(r.id, b);
     const { reassigned, split } = await reassign(r.id, c, days(28, 29));
 
-    expect(await brief(reassigned.id)).toEqual({ moved: ["北廠 B → 南廠 C 28-29", "北廠 A → 北廠 B 26-31"], movedOut: [] });
-    expect(await brief(r.id)).toEqual({ moved: ["北廠 A → 北廠 B 26-31"], movedOut: ["北廠 B → 南廠 C 28-29"] });
-    expect(await brief(split!.id)).toEqual({ moved: ["北廠 A → 北廠 B 26-31"], movedOut: [] });
+    expect(await brief(reassigned.id)).toEqual({ moved: ["北廠 SN-B → 南廠 SN-C 28-29", "北廠 SN-A → 北廠 SN-B 26-31"], movedOut: [] });
+    expect(await brief(r.id)).toEqual({ moved: ["北廠 SN-A → 北廠 SN-B 26-31"], movedOut: ["北廠 SN-B → 南廠 SN-C 28-29"] });
+    expect(await brief(split!.id)).toEqual({ moved: ["北廠 SN-A → 北廠 SN-B 26-31"], movedOut: [] });
   });
 
   it("改派出去的日子之後再改派或取消，原預約的內容不變", async () => {
@@ -151,7 +150,7 @@ describe("只改派其中幾天", () => {
     expect(await historyOf(r.id)).toEqual(before);
     await cancel(reassigned.id);
     expect(await historyOf(r.id)).toEqual(before);
-    expect((await brief(reassigned.id)).moved).toEqual(["南廠 C → 北廠 B 28-29", "北廠 A → 南廠 C 28-29"]);
+    expect((await brief(reassigned.id)).moved).toEqual(["南廠 SN-C → 北廠 SN-B 28-29", "北廠 SN-A → 南廠 SN-C 28-29"]);
   });
 
   it("同一筆改派出去好幾次時全部列出，由新到舊", async () => {
@@ -159,7 +158,7 @@ describe("只改派其中幾天", () => {
     await reassign(r.id, c, days(31));
     await reassign(r.id, b, days(30));
 
-    expect(await brief(r.id)).toEqual({ moved: [], movedOut: ["北廠 A → 北廠 B 30-30", "北廠 A → 南廠 C 31-31"] });
+    expect(await brief(r.id)).toEqual({ moved: [], movedOut: ["北廠 SN-A → 北廠 SN-B 30-30", "北廠 SN-A → 南廠 SN-C 31-31"] });
   });
 
   it("拆段之後原預約才發生的改派，不會出現在拆出來的預約上", async () => {
@@ -167,8 +166,8 @@ describe("只改派其中幾天", () => {
     const { reassigned, split } = await reassign(r.id, c, days(28, 29));
     await reassign(r.id, b);
 
-    expect((await brief(r.id)).moved).toEqual(["北廠 A → 北廠 B 26-27"]);
-    expect((await brief(reassigned.id)).moved).toEqual(["北廠 A → 南廠 C 28-29"]);
+    expect((await brief(r.id)).moved).toEqual(["北廠 SN-A → 北廠 SN-B 26-27"]);
+    expect((await brief(reassigned.id)).moved).toEqual(["北廠 SN-A → 南廠 SN-C 28-29"]);
     expect(await brief(split!.id)).toEqual(none);
   });
 
@@ -179,7 +178,7 @@ describe("只改派其中幾天", () => {
     await reassign(split!.id, a);
     const { reassigned } = await reassign(split!.id, c, days(31));
 
-    expect((await brief(reassigned.id)).moved).toEqual(["北廠 A → 南廠 C 31-31", "北廠 B → 北廠 A 28-31", "北廠 A → 北廠 B 26-31"]);
+    expect((await brief(reassigned.id)).moved).toEqual(["北廠 SN-A → 南廠 SN-C 31-31", "北廠 SN-B → 北廠 SN-A 28-31", "北廠 SN-A → 北廠 SN-B 26-31"]);
   });
 });
 
@@ -189,7 +188,7 @@ describe("取消", () => {
     await reassign(r.id, b);
     const { split } = await cancel(r.id, days(28, 29));
 
-    expect(await brief(split!.id)).toEqual({ moved: ["北廠 A → 北廠 B 26-31"], movedOut: [] });
+    expect(await brief(split!.id)).toEqual({ moved: ["北廠 SN-A → 北廠 SN-B 26-31"], movedOut: [] });
   });
 
   it("已取消的預約仍有改派經過", async () => {
@@ -197,19 +196,19 @@ describe("取消", () => {
     await reassign(r.id, b);
     await cancel(r.id);
 
-    expect(await brief(r.id)).toEqual({ moved: ["北廠 A → 北廠 B 26-31"], movedOut: [] });
+    expect(await brief(r.id)).toEqual({ moved: ["北廠 SN-A → 北廠 SN-B 26-31"], movedOut: [] });
   });
 });
 
 describe("稱呼和查詢", () => {
-  it("車子之後換廠區、換車號，仍是改派當時的廠區，出廠序號是車子現在的", async () => {
+  it("車子之後換廠區、換車號，仍是改派當時的廠區；出廠序號用車子現在的（修正過序號也一樣）", async () => {
     const r = await reserve();
     await reassign(r.id, b);
     const east = await store.sites.insert({ name: "東廠", status: "active" });
-    await store.lifts.update(a.id, { siteId: east.id, code: "E-9" });
+    await store.lifts.update(a.id, { siteId: east.id, code: "E-9", serialNumber: "19827" });
     await store.lifts.update(b.id, { siteId: east.id, code: "E-8" });
 
-    expect((await brief(r.id)).moved).toEqual(["北廠 A → 北廠 B 26-31"]);
+    expect((await brief(r.id)).moved).toEqual(["北廠 19827 → 北廠 SN-B 26-31"]);
   });
 
   it("帶出時間和改派人：使用者是目前的名字，系統管理員顯示「系統管理員」", async () => {
@@ -233,10 +232,10 @@ describe("稱呼和查詢", () => {
     const query = { liftId: c.id };
 
     expect((await rules.queries.reservationList(query)).rows.map((row) => row.reservation.id)).toEqual([reassigned.id]);
-    expect((await brief(reassigned.id, query)).moved).toEqual(["北廠 B → 南廠 C 28-29", "北廠 A → 北廠 B 26-31"]);
+    expect((await brief(reassigned.id, query)).moved).toEqual(["北廠 SN-B → 南廠 SN-C 28-29", "北廠 SN-A → 北廠 SN-B 26-31"]);
   });
 
-  it("以天為單位的舊紀錄只有 date 時，日期用那一天", async () => {
+  it("以天為單位的舊紀錄只有 date、沒有車號和出廠序號時，日期用那一天，出廠序號用這台車現在的", async () => {
     const r = await reserve(days(26));
     await store.auditLog.append({
       occurredAt: now,
@@ -248,7 +247,7 @@ describe("稱呼和查詢", () => {
       summary: { date: "2026-12-26", before: { liftId: b.id, siteId: north.id }, after: { liftId: a.id, siteId: north.id } },
     });
 
-    expect((await brief(r.id)).moved).toEqual(["北廠 B → 北廠 A 26-26"]);
+    expect((await brief(r.id)).moved).toEqual(["北廠 SN-B → 北廠 SN-A 26-26"]);
   });
 
   it("來源預約和操作紀錄整頁各查一次，不隨筆數增加", async () => {

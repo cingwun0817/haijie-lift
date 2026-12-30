@@ -14,11 +14,12 @@ import { resolveRepairAction } from "./actions";
 /** 列表的一列：只放畫面用得到的欄位，時間已經轉成台灣時間的文字 */
 export type RepairRow = {
   id: number;
-  /** 這台車現在的廠區＋車號（見 repairLiftLabel） */
+  /** 這台車現在的廠區＋出廠序號（見 repairLiftLabel） */
   label: string;
   /** 車子換過廠區時，報修當時的廠區；沒換過時是 null */
   reportedAtSite: string | null;
-  serialNumber: string;
+  /** 灰字的車號：車子現在的，沒有車號時是「進場檢查中」 */
+  code: string;
   liftName: string;
   reporterName: string;
   description: string;
@@ -109,12 +110,12 @@ function Resolution({ repair }: { repair: RepairRow }) {
   );
 }
 
-/** 手機的報修卡片：第一行自走車和狀態標籤，往下是序號、報修人和時間、故障描述；待處理的可以直接按「標記已處理」 */
+/** 手機的報修卡片：第一行自走車和狀態標籤，往下是車號和車名、報修人和時間、故障描述；待處理的可以直接按「標記已處理」 */
 function RepairCard({ repair, onResolve }: { repair: RepairRow; onResolve: () => void }) {
   return (
     <ListCard title={<div className={cardStyles.cardTitle}>{repair.label}</div>} tag={<RepairStatusTag status={repair.status} />}>
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-        {repair.serialNumber}　{repair.liftName}
+        {repair.code}　{repair.liftName}
       </Typography.Text>
       {repair.reportedAtSite && (
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -187,7 +188,7 @@ export function RepairsTable({
             {r.label}
           </Typography.Text>
           <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
-            {r.serialNumber}　{r.liftName}
+            {r.code}　{r.liftName}
           </Typography.Text>
           {r.reportedAtSite && (
             <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
