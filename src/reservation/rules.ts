@@ -82,6 +82,16 @@ import {
   type UserStatus,
 } from "./types";
 
+/**
+ * 自走車在畫面上的順序：依廠區的順序（sites 照 store.sites.list() 的名稱順序）、同廠區內依出廠序號自然排序，序號相同時依新增順序。
+ * 車況、車況表和自走車列表共用；廠區分開傳，因為車況表舊廠區的列用的是那一列的廠區，不是車子現在的廠區
+ */
+function bySiteAndSerial(sites: readonly Pick<Site, "id">[]) {
+  const order = new Map(sites.map((s, i) => [s.id, i]));
+  return (siteA: number, a: Pick<Lift, "id" | "serialNumber">, siteB: number, b: Pick<Lift, "id" | "serialNumber">): number =>
+    (order.get(siteA) ?? 0) - (order.get(siteB) ?? 0) || compareNatural(a.serialNumber, b.serialNumber) || a.id - b.id;
+}
+
 function fail(error: RuleError): { ok: false; error: RuleError } {
   return { ok: false, error };
 }
@@ -2522,7 +2532,7 @@ export function createReservationRules(store: Store) {
 
   /**
    * from 到 to（含）的車況：每台未除役的自走車，每一天的狀態與預約人。
-   * 依廠區名稱、再依編號排序；給了 siteId 時只列出那個廠區的車。includeRetired 只給車況表用：也列出已除役的車（只有當天的預約有意義，狀態不能拿來判斷能不能預約）。sites 是全部廠區（依名稱排序），lookups 是這次查到的全部使用者、自走車和廠區。
+   * 依廠區名稱、同廠區內依出廠序號自然排序（序號相同時依新增順序）；給了 siteId 時只列出那個廠區的車。includeRetired 只給車況表用：也列出已除役的車（只有當天的預約有意義，狀態不能拿來判斷能不能預約）。sites 是全部廠區（依名稱排序），lookups 是這次查到的全部使用者、自走車和廠區。
    */
   async function liftDays(
     from: string,
@@ -2537,7 +2547,7 @@ export function createReservationRules(store: Store) {
       store.users.list(),
     ]);
     const byUserId = new Map(users.map((u) => [u.id, u]));
-    const siteOrder = new Map(sites.map((s, i) => [s.id, i]));
+    const order = bySiteAndSerial(sites);
     const sitesById = new Map(sites.map((s) => [s.id, s]));
     const reservationsById = new Map(reservations.map((r) => [r.id, r]));
     const held = new Map(days.map((d) => [`${d.liftId}:${d.date}`, reservationsById.get(d.reservationId)]));
@@ -2548,13 +2558,7 @@ export function createReservationRules(store: Store) {
         const site = sitesById.get(lift.siteId);
         return site ? [{ lift, site }] : [];
       })
-      // 同一廠區內依出廠序號自然排序，序號相同時依新增順序
-      .sort(
-        (a, b) =>
-          (siteOrder.get(a.site.id) ?? 0) - (siteOrder.get(b.site.id) ?? 0) ||
-          compareNatural(a.lift.serialNumber, b.lift.serialNumber) ||
-          a.lift.id - b.lift.id,
-      )
+      .sort((a, b) => order(a.site.id, a.lift, b.site.id, b.lift))
       .map(({ lift, site }) => ({
         lift,
         site,
@@ -2648,18 +2652,13 @@ export function createReservationRules(store: Store) {
       // 換過廠區的車也要列在舊廠區，所以先查全部的車，排好列之後才依廠區篩選
       const { dates, rows: lifts, sites, lookups } = await liftDays(from, to, { includeRetired: true });
       const pastDays = dates.filter((d) => d < today).length;
-      const siteOrder = new Map(sites.map((s, i) => [s.id, i]));
+      const order = bySiteAndSerial(sites);
       const sitesById = new Map(sites.map((s) => [s.id, s]));
       const rows = lifts
         .flatMap((row) => boardRowsOf(row, pastDays, sitesById))
         .filter((row) => filter.siteId === undefined || row.site.id === filter.siteId)
-        .sort(
-          (a, b) =>
-            // 同廠區依車子現在的出廠序號自然排序；舊廠區和已除役的列也一樣
-            (siteOrder.get(a.site.id) ?? 0) - (siteOrder.get(b.site.id) ?? 0) ||
-            compareNatural(a.lift.serialNumber, b.lift.serialNumber) ||
-            a.lift.id - b.lift.id,
-        );
+        // 舊廠區和已除役的列也依那一列的廠區、車子現在的出廠序號一起排
+        .sort((a, b) => order(a.site.id, a.lift, b.site.id, b.lift));
       const reservations = new Map(rows.flatMap((row) => row.cells.flatMap((d) => (d.reservation ? [[d.reservation.id, d.reservation]] : []))));
       const [notificationById, reassignments] = await Promise.all([
         latestNotifications([...reservations.keys()]),
@@ -2795,8 +2794,11 @@ export function createReservationRules(store: Store) {
       return store.registrationDrafts.findByLineUserId(lineUserId);
     },
 
+    /** 所有自走車（含已除役的），依廠區的順序、同廠區內依出廠序號自然排序，序號相同時依新增順序；平台的下拉選單照這個順序 */
     async listLifts(): Promise<Lift[]> {
-      return store.lifts.list();
+      const [lifts, sites] = await Promise.all([store.lifts.list(), store.sites.list()]);
+      const order = bySiteAndSerial(sites);
+      return lifts.sort((a, b) => order(a.siteId, a, b.siteId, b));
     },
 
     /**

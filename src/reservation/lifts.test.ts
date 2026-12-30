@@ -156,6 +156,22 @@ describe("自走車管理", () => {
   });
 });
 
+describe("自走車列表的順序", () => {
+  it("依廠區的順序、同廠區內依出廠序號自然排序（2 在 10 前面），序號相同時依新增順序；不看車號", async () => {
+    // 「A 廠」依名稱排在「北廠」前面
+    const southId = (await store.sites.insert({ name: "A 廠", status: "active" })).id;
+    const insert = (site: number, serialNumber: string, code: string | null, status: "available" | "retired" = "available") =>
+      store.lifts.insert({ siteId: site, serialNumber, code, name: "", note: "", status });
+    const north10 = await insert(siteId, "10", "A-01");
+    const south1 = await insert(southId, "1", "A-01");
+    const north2 = await insert(siteId, "2", "B-09");
+    const north2Retired = await insert(siteId, "2", "Z-01", "retired");
+    const north9Pending = await insert(siteId, "9", null);
+
+    expect((await rules.queries.listLifts()).map((l) => l.id)).toEqual([south1.id, north2.id, north2Retired.id, north9Pending.id, north10.id]);
+  });
+});
+
 describe("出廠序號與車號", () => {
   /** 平台上某個角色的使用者 */
   async function onPlatform(role: Role): Promise<CommandContext> {

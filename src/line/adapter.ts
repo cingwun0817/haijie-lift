@@ -328,12 +328,12 @@ const UNCHARGED_CANCEL: PostbackAction = {
   displayText: "不回報了",
 };
 
-/** 依廠區分組；保留車況的順序（依廠區名稱、再依編號） */
 /** 報修選車只列有車號的車（進場檢查中的車還沒有車號，聊天室裡沒辦法稱呼） */
 function repairable(days: LiftDay[]): LiftDay[] {
   return days.filter((d) => d.lift.code !== null);
 }
 
+/** 依廠區分組；保留車況的順序（依廠區名稱、同廠區內依出廠序號自然排序） */
 function groupBySite(days: LiftDay[]): { site: Site; days: LiftDay[] }[] {
   const groups = new Map<number, { site: Site; days: LiftDay[] }>();
   for (const day of days) {

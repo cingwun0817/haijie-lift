@@ -1,6 +1,6 @@
 import { UniqueViolationError, type Admin, type Store } from "./store";
 import { datesOf, summarizeReservation, type ReservationHeader } from "./reservation-days";
-import { compareLiftCode, type AuditEntry, type AuditFilter, type Lift, type RegistrationDraft, type RepairReport, type ReservationDay, type ReservationNotification, type Site, type UnchargedFine, type UnchargedViolation, type User } from "./types";
+import { type AuditEntry, type AuditFilter, type Lift, type RegistrationDraft, type RepairReport, type ReservationDay, type ReservationNotification, type Site, type UnchargedFine, type UnchargedViolation, type User } from "./types";
 
 type State = {
   sites: Site[];
@@ -195,7 +195,7 @@ export function createMemoryStore(): Store {
           .sort((a, b) => a.id - b.id);
       },
       async list() {
-        return state.lifts.map((l) => ({ ...l })).sort((a, b) => compareLiftCode(a.code, b.code) || a.id - b.id);
+        return state.lifts.map((l) => ({ ...l })).sort((a, b) => a.id - b.id);
       },
     },
 

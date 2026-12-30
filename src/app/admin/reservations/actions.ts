@@ -109,7 +109,7 @@ export async function reassignReservationAction(reservationId: number, liftId: n
   return { ok: true, notification: notificationOutcome(report.results), segments };
 }
 
-/** 某段日期（任何日期，endDate 沒有給時是一天）整段都可以預約的自走車，依廠區、再依編號排序；給補登和改派的選單用 */
+/** 某段日期（任何日期，endDate 沒有給時是一天）整段都可以預約的自走車，依廠區、同廠區內依出廠序號自然排序；給補登和改派的選單用 */
 export async function availableLiftsAction(date: string, endDate?: string): Promise<AvailableLiftOption[]> {
   await adminContext();
   const from = asString(date);

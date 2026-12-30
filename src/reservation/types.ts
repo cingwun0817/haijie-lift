@@ -92,18 +92,6 @@ export function liftCodeLabel(code: string | null): string {
   return code ?? LIFT_PENDING_CHECK_LABEL;
 }
 
-/** 依車號排序；沒有車號（進場檢查中）的排在最後 */
-export function compareLiftCode(a: string | null, b: string | null): number {
-  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-/** 畫面上一律以「廠區＋車號」稱呼一台自走車，例如「北廠 A-01」；沒有車號時是「北廠 進場檢查中」 */
-export function liftLabel(siteName: string, code: string | null): string {
-  const shown = liftCodeLabel(code);
-  return siteName ? `${siteName} ${shown}` : shown;
-}
-
 /** 聊天室、使用者網頁和平台以「廠區＋出廠序號」稱呼一台自走車，例如「北部廠區 19827」；出廠序號用車子現在的。找不到廠區時只寫出廠序號 */
 export function liftSerialLabel(siteName: string, serialNumber: string): string {
   return siteName ? `${siteName} ${serialNumber}` : serialNumber;
@@ -124,7 +112,7 @@ export type Lift = {
   id: number;
   /** 所屬廠區 */
   siteId: number;
-  /** 出廠序號：寫在車身上的編號，不同的車可能重複，不用來辨認車子；只有最高管理者能修正 */
+  /** 出廠序號：寫在車身上的編號，聊天室和平台以「廠區＋出廠序號」稱呼車子；同一廠區內未除役的車不能重複（別的廠區、已除役的車可以）；只有最高管理者能修正 */
   serialNumber: string;
   /**
    * 車號：廠區進場檢查完給的編號，在同一廠區內唯一，格式不寫死；換廠區時清空。
