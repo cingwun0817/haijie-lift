@@ -186,7 +186,7 @@ describe("換廠區：今天起還有預約", () => {
         {
           userId: ming.id,
           kind: "reservation.cancelled_by_lift",
-          lift: { id: a01.id, code: "A-01", name: "車", siteName: "北廠" },
+          lift: { id: a01.id, serialNumber: a01.serialNumber, name: "車", siteName: "北廠" },
           cause: "moved",
           dates: ["2026-12-13", "2026-12-14"],
           record: { event: "cancelled", reservationIds: [ongoing.id] },
@@ -194,7 +194,7 @@ describe("換廠區：今天起還有預約", () => {
         {
           userId: hua.id,
           kind: "reservation.cancelled_by_lift",
-          lift: { id: a01.id, code: "A-01", name: "車", siteName: "北廠" },
+          lift: { id: a01.id, serialNumber: a01.serialNumber, name: "車", siteName: "北廠" },
           cause: "moved",
           dates: ["2026-12-20", "2026-12-21", "2026-12-22"],
           record: { event: "cancelled", reservationIds: [upcoming.id] },

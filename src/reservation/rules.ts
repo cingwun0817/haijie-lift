@@ -492,7 +492,7 @@ export type LiftMoveOutcome =
  * 自走車被設成維修中、已除役或換廠區時要推播的通知：每位受影響的使用者一則，
  * 列出他在這台車上被取消的所有日期。依每位使用者最早的日期排序。發送紀錄記在他每一筆有日子被取消的預約。
  * 管理者自己也訂了這台車時照樣推播：他未必記得自己有訂。
- * lift、site 是取消前的車和它所在的廠區（換廠區時是原本的廠區和舊車號）。
+ * lift、site 是取消前的車和它所在的廠區（換廠區時是原本的廠區）。
  */
 export function liftStatusNotifications(
   lift: Lift,
@@ -510,16 +510,16 @@ export function liftStatusNotifications(
   return [...byUser].map(([userId, { dates, reservationIds }]) => ({
     userId,
     kind: "reservation.cancelled_by_lift",
-    lift: { id: lift.id, code: lift.code, name: lift.name, siteName: site?.name ?? "" },
+    lift: notifiedLift(lift, site),
     cause,
     dates,
     record: { event: "cancelled", reservationIds: ascendingIds(reservationIds) },
   }));
 }
 
-/** 推播裡稱呼一台自走車：編號、名稱，以及所在的廠區 */
-function notifiedLift(lift: Pick<Lift, "id" | "code" | "name">, site: Site | null): NotifiedLift {
-  return { id: lift.id, code: lift.code, name: lift.name, siteName: site?.name ?? "" };
+/** 推播裡稱呼一台自走車：車子現在的出廠序號、名稱，以及所在的廠區 */
+function notifiedLift(lift: Pick<Lift, "id" | "serialNumber" | "name">, site: Site | null): NotifiedLift {
+  return { id: lift.id, serialNumber: lift.serialNumber, name: lift.name, siteName: site?.name ?? "" };
 }
 
 /** 管理者取消預約時，LINE 通知記在原本的預約 */
@@ -539,7 +539,7 @@ function reassignRecord(original: Pick<Reservation, "id">, reassigned: Pick<Rese
 export function managerCancelNotifications(
   reservation: Pick<Reservation, "id" | "userId">,
   range: DateRange,
-  lift: Pick<Lift, "id" | "code" | "name">,
+  lift: Pick<Lift, "id" | "serialNumber" | "name">,
   site: Site | null,
 ): Notification[] {
   return [{ userId: reservation.userId, kind: "reservation.cancelled_by_manager", range, lift: notifiedLift(lift, site), record: cancelRecord(reservation) }];
@@ -554,8 +554,8 @@ export function reassignNotifications(
   reservation: Pick<Reservation, "id" | "userId">,
   reassigned: Pick<Reservation, "id">,
   range: DateRange,
-  from: { lift: Pick<Lift, "id" | "code" | "name">; site: Site | null },
-  to: { lift: Pick<Lift, "id" | "code" | "name">; site: Site | null },
+  from: { lift: Pick<Lift, "id" | "serialNumber" | "name">; site: Site | null },
+  to: { lift: Pick<Lift, "id" | "serialNumber" | "name">; site: Site | null },
 ): Notification[] {
   return [
     {
@@ -570,24 +570,24 @@ export function reassignNotifications(
 }
 
 /**
- * 管理者補登成功時要推播的通知：推播給預約人，range 是整段日期，廠區和車號用這筆預約記下的（site 是預約記下的廠區）。
+ * 管理者補登成功時要推播的通知：推播給預約人，range 是整段日期，廠區用這筆預約記下的（site 是預約記下的廠區），出廠序號用車子現在的。
  * 整段日期都已經過去、或管理者替自己補登時沒有通知；now 是執行補登的時間。
  */
 function managerReserveNotifications(
   reservation: Reservation,
-  lift: Pick<Lift, "id" | "name">,
+  lift: Pick<Lift, "id" | "serialNumber" | "name">,
   site: Site | null,
   operatorUserId: number | null,
   now: Date,
 ): Notification[] {
-  const { id, userId, startDate, endDate, liftCode, note } = reservation;
+  const { id, userId, startDate, endDate, note } = reservation;
   if (!reserveNotificationDecision({ endDate, userId, operatorUserId, today: taipeiDate(now) }).send) return [];
   return [
     {
       userId,
       kind: "reservation.reserved_by_manager",
       range: { from: startDate, to: endDate },
-      lift: notifiedLift({ id: lift.id, code: liftCode, name: lift.name }, site),
+      lift: notifiedLift(lift, site),
       note,
       record: { event: "reserved", reservationIds: [id] },
     },
@@ -1886,8 +1886,8 @@ export function createReservationRules(store: Store) {
       const outcome = await cancelLocked(ctx, op, user, before, { reason: "manager_cancelled", days });
       if ("code" in outcome) return fail(outcome);
       const { cancelled, lift, site, split } = outcome;
-      // 車之後可能換過廠區或車號：通知寫預約當時的廠區和車號
-      const notifications = lift ? managerCancelNotifications(cancelled, outcome.days, { ...lift, code: cancelled.liftCode }, site) : [];
+      // 車之後可能換過廠區：通知寫預約當時的廠區；出廠序號用車子現在的
+      const notifications = lift ? managerCancelNotifications(cancelled, outcome.days, lift, site) : [];
       return { ok: true, value: { reservation: cancelled, split }, notifications };
     },
 
@@ -2005,8 +2005,8 @@ export function createReservationRules(store: Store) {
               days: range,
               lift: current,
               site,
-              // 推播裡原本的車用預約記下的車號
-              previous: { lift: prevLift && { ...prevLift, code: reservation.liftCode }, site: prevSite },
+              // 推播裡原本的車用車子現在的出廠序號
+              previous: { lift: prevLift, site: prevSite },
             };
           });
         } catch (err) {
@@ -2266,7 +2266,7 @@ export function createReservationRules(store: Store) {
                 userId: target.user.id,
                 kind: "uncharged.recorded",
                 usageDate: violation.usageDate,
-                lift: { id: target.lift.id, code: violation.liftCode, name: target.lift.name, siteName: target.site.name },
+                lift: notifiedLift(target.lift, target.site),
                 monthCount,
               },
             ];
@@ -2334,7 +2334,7 @@ export function createReservationRules(store: Store) {
                 userId: violator.id,
                 kind: "uncharged.revoked",
                 usageDate: violation.usageDate,
-                lift: { id: violation.liftId, code: violation.liftCode, name: lift?.name ?? "", siteName: site?.name ?? "" },
+                lift: { id: violation.liftId, serialNumber: lift?.serialNumber ?? "", name: lift?.name ?? "", siteName: site?.name ?? "" },
                 reason,
                 monthCount,
               },

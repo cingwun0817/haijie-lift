@@ -170,7 +170,7 @@ describe("交易外讀到的預約在交易開始前剛被改派：以改派後�
 
     if (!result.ok) throw new Error(result.error.message);
     expect(result.value.reservation).toMatchObject({ status: "cancelled", liftId: b.value.id });
-    expect(result.notifications).toEqual([expect.objectContaining({ lift: expect.objectContaining({ code: "B-01" }) })]);
+    expect(result.notifications).toEqual([expect.objectContaining({ lift: expect.objectContaining({ id: b.value.id, serialNumber: b.value.serialNumber }) })]);
     const [entry] = await rules.queries.listAuditLog();
     expect(entry).toMatchObject({ action: "reservation.cancelled", summary: expect.objectContaining({ liftId: b.value.id }) });
   });
@@ -258,6 +258,6 @@ describe("交易外讀到的資料在交易開始前剛被別人改掉：以鎖�
 
     if (!result.ok) throw new Error(result.error.message);
     expect(result.value.reassigned).toMatchObject({ liftId: b.value.id, siteId: south.value.id });
-    expect(result.notifications).toEqual([expect.objectContaining({ to: expect.objectContaining({ code: "B-01", siteName: "南廠" }) })]);
+    expect(result.notifications).toEqual([expect.objectContaining({ to: expect.objectContaining({ id: b.value.id, siteName: "南廠" }) })]);
   });
 });
