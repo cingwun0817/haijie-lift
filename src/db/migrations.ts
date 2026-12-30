@@ -415,6 +415,31 @@ export const migrations: { id: string; statements: string[] }[] = [
     // 只拿掉全系統唯一的索引，欄位和資料不變；同一廠區內車號的唯一索引照舊。
     statements: ["ALTER TABLE lifts DROP INDEX IF EXISTS uq_lifts_serial_number"],
   },
+  {
+    id: "0020_lift_serial_number_unique_per_site",
+    // 同一廠區內未除役的自走車出廠序號不能重複（#259、#261，owner 2026-12-30 同意）：跨廠區可以重複，已除役的車不算。
+    // active_flag 對已除役的車是 NULL，不參與唯一性約束（寫法比照 uncharged_violations）。
+    // 加索引前不改任何資料：現有資料已經有同廠區未除役的重複序號時，先用 SIGNAL 寫出是哪個廠區、哪個序號並失敗，
+    // 要先人工處理（#260）。MariaDB 的 DDL 會隱含提交，失敗時 active_flag 欄位可能已經加上，重跑時 IF NOT EXISTS 會略過。
+    statements: [
+      `BEGIN NOT ATOMIC
+        DECLARE duplicated TEXT DEFAULT NULL;
+        SELECT GROUP_CONCAT(CONCAT(s.name, ' ', d.serial_number) ORDER BY s.name, d.serial_number SEPARATOR '、') INTO duplicated
+          FROM (
+            SELECT site_id, serial_number FROM lifts WHERE status <> 'retired'
+            GROUP BY site_id, serial_number HAVING COUNT(*) > 1
+          ) d JOIN sites s ON s.id = d.site_id;
+        IF duplicated IS NOT NULL THEN
+          SET duplicated = LEFT(CONCAT('同一廠區有未除役的自走車出廠序號重複，請先處理：', duplicated), 500);
+          SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = duplicated;
+        END IF;
+      END`,
+      `ALTER TABLE lifts
+        ADD COLUMN IF NOT EXISTS active_flag TINYINT AS (IF(status = 'retired', NULL, 1)) PERSISTENT`,
+      `ALTER TABLE lifts
+        ADD UNIQUE KEY IF NOT EXISTS uq_lifts_site_serial (site_id, serial_number, active_flag)`,
+    ],
+  },
 ];
 
 /**

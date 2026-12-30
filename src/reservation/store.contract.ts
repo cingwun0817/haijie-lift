@@ -142,22 +142,49 @@ export function describeStoreContract(name: string, makeStore: () => Promise<Sto
         expect(await store.lifts.findById(b01.id)).toEqual(b01);
       });
 
-      it("出廠序號可以重複：同序號的車都存得進去，依出廠序號找車時依 id 全部列出，包括已除役的；區分大小寫", async () => {
+      it("出廠序號在別的廠區、或只和已除役的車重複時存得進去；依出廠序號找車時依 id 全部列出，包括已除役的；區分大小寫", async () => {
         const retired = await store.lifts.insert({ siteId: north, serialNumber: "SN-001", code: "B-01", name: "a", note: "", status: "retired" });
         const inUse = await store.lifts.insert({ siteId: north, serialNumber: "SN-001", code: "A-01", name: "b", note: "", status: "available" });
         const elsewhere = await store.lifts.insert({ siteId: south, serialNumber: "SN-001", code: null, name: "c", note: "", status: "available" });
-        await store.lifts.insert({ siteId: north, serialNumber: "SN-002", code: "A-02", name: "d", note: "", status: "available" });
+        const otherCase = await store.lifts.insert({ siteId: north, serialNumber: "sn-001", code: "A-02", name: "d", note: "", status: "available" });
 
         expect(await store.lifts.listBySerialNumber("SN-001")).toEqual([retired, inUse, elsewhere]);
-        expect(await store.lifts.listBySerialNumber("sn-001")).toEqual([]);
+        expect(await store.lifts.listBySerialNumber("sn-001")).toEqual([otherCase]);
       });
 
-      it("可以把出廠序號修改成和別台車相同，別台車不變", async () => {
-        const a = await store.lifts.insert({ siteId: north, serialNumber: "SN-001", code: "A-01", name: "a", note: "", status: "available" });
-        const b = await store.lifts.insert({ siteId: north, serialNumber: "SN-002", code: "A-02", name: "b", note: "", status: "retired" });
+      it("同一廠區兩台未除役的車出廠序號重複時丟出出廠序號的唯一性錯誤（維修中、進場檢查中也算），不做任何修改", async () => {
+        const a = await store.lifts.insert({ siteId: north, serialNumber: "SN-001", code: null, name: "a", note: "", status: "maintenance" });
+        const b = await store.lifts.insert({ siteId: north, serialNumber: "SN-002", code: "A-02", name: "b", note: "", status: "available" });
+        const c = await store.lifts.insert({ siteId: south, serialNumber: "SN-001", code: "S-01", name: "c", note: "", status: "available" });
 
-        expect(await store.lifts.update(a.id, { serialNumber: "SN-002" })).toEqual({ ...a, serialNumber: "SN-002" });
-        expect(await store.lifts.listBySerialNumber("SN-002")).toEqual([{ ...a, serialNumber: "SN-002" }, b]);
+        await expect(
+          store.lifts.insert({ siteId: north, serialNumber: "SN-001", code: "A-03", name: "d", note: "", status: "available" }),
+        ).rejects.toEqual(new UniqueViolationError("serialNumber"));
+        await expect(store.lifts.update(b.id, { serialNumber: "SN-001" })).rejects.toEqual(new UniqueViolationError("serialNumber"));
+        await expect(store.lifts.update(c.id, { siteId: north })).rejects.toEqual(new UniqueViolationError("serialNumber"));
+        expect(await store.lifts.list()).toEqual([b, c, a]);
+      });
+
+      it("車號重複和出廠序號重複分得出來", async () => {
+        await store.lifts.insert({ siteId: north, serialNumber: "SN-001", code: "A-01", name: "a", note: "", status: "available" });
+
+        await expect(
+          store.lifts.insert({ siteId: north, serialNumber: "SN-002", code: "A-01", name: "b", note: "", status: "available" }),
+        ).rejects.toEqual(new UniqueViolationError("code"));
+        await expect(
+          store.lifts.insert({ siteId: north, serialNumber: "SN-001", code: "A-02", name: "b", note: "", status: "available" }),
+        ).rejects.toEqual(new UniqueViolationError("serialNumber"));
+      });
+
+      it("除役後，同一廠區可以再放進同序號的車；可以把出廠序號修改成和已除役的車相同", async () => {
+        const old = await store.lifts.insert({ siteId: north, serialNumber: "SN-001", code: "A-01", name: "a", note: "", status: "available" });
+        await store.lifts.update(old.id, { status: "retired" });
+        const again = await store.lifts.insert({ siteId: north, serialNumber: "SN-001", code: "A-02", name: "b", note: "", status: "available" });
+        const other = await store.lifts.insert({ siteId: north, serialNumber: "SN-002", code: "A-03", name: "c", note: "", status: "available" });
+        await store.lifts.update(again.id, { status: "retired" });
+
+        expect(await store.lifts.update(other.id, { serialNumber: "SN-001" })).toEqual({ ...other, serialNumber: "SN-001" });
+        expect((await store.lifts.listBySerialNumber("SN-001")).map((l) => l.id)).toEqual([old.id, again.id, other.id]);
       });
 
       it("車號可以空著（進場檢查中）；同一廠區兩台都沒有車號不衝突；列表裡沒有車號的排在最後", async () => {
