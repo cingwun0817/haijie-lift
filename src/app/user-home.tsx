@@ -59,7 +59,7 @@ function MyReservations({ view }: { view: UserPlatformView }) {
                 </Typography.Text>
               </Typography.Text>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {liftSerialLabel(r.siteName, r.serialNumber)}（{r.name}）
+                {liftSerialLabel(r.siteName, r.serialNumber)}
               </Typography.Text>
               {r.note && (
                 <Typography.Text style={{ fontSize: 12, overflowWrap: "anywhere" }}>備註：{r.note}</Typography.Text>

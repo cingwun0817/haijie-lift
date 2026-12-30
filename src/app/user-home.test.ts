@@ -32,7 +32,7 @@ const home = (
     site: null,
     lifts: [],
     held: [],
-    mine: [{ id: 1, date, endDate, activeDays: 2, serialNumber: "19827", name: "剪刀式", siteName: "北廠", note: "", cancellable: true, endableEarly: false }],
+    mine: [{ id: 1, date, endDate, activeDays: 2, serialNumber: "19827", siteName: "北廠", note: "", cancellable: true, endableEarly: false }],
     uncharged: {
       month: fines.month,
       count: 0,
@@ -55,8 +55,8 @@ describe("使用者首頁的我的預約", () => {
     expect(home(date, endDate)).toContain(`>${label}<`);
   });
 
-  it("用「廠區＋出廠序號」稱呼車子，附車名", () => {
-    expect(home("2026-12-24", "2026-12-25").replace(/<!-- -->/g, "")).toContain(">北廠 19827（剪刀式）<");
+  it("用「廠區＋出廠序號」稱呼車子，不附車名", () => {
+    expect(home("2026-12-24", "2026-12-25").replace(/<!-- -->/g, "")).toContain(">北廠 19827<");
   });
 });
 

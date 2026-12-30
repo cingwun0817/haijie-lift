@@ -34,7 +34,6 @@ export type UserReservation = {
   activeDays: number;
   /** 車子現在的出廠序號（不用預約記下的） */
   serialNumber: string;
-  name: string;
   /** 預約當時的廠區 */
   siteName: string;
   /** 預約的備註；沒有時是空字串 */
@@ -151,7 +150,6 @@ export async function loadUserPlatform(
       endDate: reservation.activeRange?.to ?? reservation.endDate,
       activeDays: reservation.activeDays,
       serialNumber: lift.serialNumber,
-      name: lift.name,
       siteName: at.name,
       note: reservation.note,
       cancellable,
