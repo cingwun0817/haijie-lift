@@ -724,24 +724,25 @@ export type AuditFilter = {
  * 應推播給某位使用者的通知；真正送出由外層負責。
  * - user.activated：帳號被管理者啟用。
  * - reservation.cancelled_by_lift：預約的自走車被設成維修中、已除役或換廠區，預約因此被取消；
- *   同一位使用者在這台車上被取消的所有日期合成一則（依日期排序）。lift 是取消前的廠區和車號。
+ *   同一位使用者在這台車上被取消的所有日期合成一則（依日期排序）。lift 是取消前的廠區和車子。
  * - reservation.cancelled_by_manager：管理者在平台上取消了他的預約（整段或其中幾天）；range 是被取消的日子。
- * - reservation.reserved_by_manager：管理者在平台上替他補登了一筆預約；range 是整段日期，lift 是這筆預約記下的廠區和車號，
+ * - reservation.reserved_by_manager：管理者在平台上替他補登了一筆預約；range 是整段日期，lift 是這筆預約記下的廠區和車子，
  *   note 是備註（沒有時是空字串）。整段日期都已經過去、或管理者替自己補登時不產生（見 reserveNotificationDecision）。
  * - uncharged.recorded：有人回報他用過的自走車未充電，記了一筆未充電違規；當事人已停用時不產生。
  * - uncharged.revoked：他的一筆未充電違規被管理者撤銷；當事人已停用時不產生。
  * - reservation.reassigned：管理者在平台上把他的預約（整段或其中幾天）改派到另一台自走車，可以是別的廠區；
  *   range 是被改派的日子，from 是原本的車（原廠區），to 是新的車（新廠區）。
  * record 是送出後要替哪幾筆預約留下發送紀錄（見 NotificationRecordTarget）；沒有 record 的通知不留紀錄。
+ * 推播以「廠區＋出廠序號」稱呼自走車（liftSerialLabel），不附車名；出廠序號一律是車子現在的（不用預約或違規記下的）。
  */
-export type NotifiedLift = Pick<Lift, "id" | "code" | "name"> & { siteName: string };
+export type NotifiedLift = Pick<Lift, "id" | "serialNumber" | "name"> & { siteName: string };
 
 /** 自走車連帶取消預約的原因：設成維修中、除役、換廠區 */
 export type LiftCancelCause = "maintenance" | "retired" | "moved";
 
 export type Notification =
   | { userId: number; kind: "user.activated" }
-  /** 未充電違規成立：usageDate 那天使用的 lift（回報當時的廠區和車號）未充電，monthCount 是使用日所在月份的違規次數（含這筆） */
+  /** 未充電違規成立：usageDate 那天使用的 lift（回報當時的廠區）未充電，monthCount 是使用日所在月份的違規次數（含這筆） */
   | { userId: number; kind: "uncharged.recorded"; usageDate: string; lift: NotifiedLift; monthCount: number }
   /** 未充電違規被撤銷：usageDate、lift 同 uncharged.recorded，reason 是撤銷的原因，monthCount 是撤銷後使用日所在月份（不一定是本月）的違規次數 */
   | { userId: number; kind: "uncharged.revoked"; usageDate: string; lift: NotifiedLift; reason: string; monthCount: number }
@@ -751,7 +752,7 @@ export type Notification =
   | {
       userId: number;
       kind: "reservation.cancelled_by_lift";
-      /** siteName 是取消前車子所在的廠區，訊息裡以「廠區＋車號」稱呼 */
+      /** siteName 是取消前車子所在的廠區，訊息裡以「廠區＋出廠序號」稱呼 */
       lift: NotifiedLift;
       cause: LiftCancelCause;
       dates: string[];

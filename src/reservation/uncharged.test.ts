@@ -161,7 +161,7 @@ describe("未充電回報成立", () => {
       ok: true,
       value: { violation, monthCount: 1 },
       notifications: [
-        { userId: ming.id, kind: "uncharged.recorded", usageDate: "2026-12-19", lift: { id: l.id, code: "3", name: "3 號車", siteName: "北廠" }, monthCount: 1 },
+        { userId: ming.id, kind: "uncharged.recorded", usageDate: "2026-12-19", lift: { id: l.id, serialNumber: l.serialNumber, name: "3 號車", siteName: "北廠" }, monthCount: 1 },
       ],
     });
     expect(await store.unchargedViolations.list()).toEqual([violation]);
@@ -1244,7 +1244,7 @@ describe("撤銷未充電違規", () => {
         userId: ming.id,
         kind: "uncharged.revoked",
         usageDate: "2026-12-19",
-        lift: { id: a.id, code: "3", name: "3 號車", siteName: "北廠" },
+        lift: { id: a.id, serialNumber: a.serialNumber, name: "3 號車", siteName: "北廠" },
         reason: "那天有充電",
         monthCount: 1,
       },

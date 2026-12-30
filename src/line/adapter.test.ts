@@ -1973,10 +1973,10 @@ describe("維修中與除役", () => {
     const pushes = client.sent.filter((s) => s.kind === "push");
     expect(pushes).toEqual([{ kind: "push", to: "U1", messages: [expect.objectContaining({ type: "flex" })] }]);
     expect(pushes[0].messages[0]).toEqual(
-      expect.objectContaining({ altText: "你預約的自走車 北廠 A-01 進廠維修，12/14（一）、12/16（三），共 2 天的預約已被取消" }),
+      expect.objectContaining({ altText: "你預約的自走車 北廠 SN-A-01 進廠維修，12/14（一）、12/16（三），共 2 天的預約已被取消" }),
     );
     expect(bubbles(pushes[0].messages)[0].texts).toEqual(
-      expect.arrayContaining(["預約已取消", "自走車進廠維修", "北廠 A-01（一號車）", "12/14（一）、12/16（三），共 2 天"]),
+      expect.arrayContaining(["預約已取消", "自走車進廠維修", "北廠 SN-A-01", "12/14（一）、12/16（三），共 2 天"]),
     );
   });
 
@@ -1991,7 +1991,7 @@ describe("維修中與除役", () => {
 
     const pushes = client.sent.filter((s) => s.kind === "push");
     expect(pushes).toEqual([
-      { kind: "push", to: "U1", messages: [expect.objectContaining({ type: "flex", altText: expect.stringContaining("北廠 A-01 已除役") })] },
+      { kind: "push", to: "U1", messages: [expect.objectContaining({ type: "flex", altText: expect.stringContaining("北廠 SN-A-01 已除役") })] },
     ]);
     expect(bubbles(pushes[0].messages)[0].texts).toEqual(expect.arrayContaining(["自走車已除役", "12/14（一）"]));
   });
@@ -2021,11 +2021,11 @@ describe("撤銷未充電違規的推播", () => {
       {
         kind: "push",
         to: "U2",
-        messages: [expect.objectContaining({ type: "flex", altText: "12/12 使用的 北廠 A-01 未充電違規已撤銷，12 月目前 0 次" })],
+        messages: [expect.objectContaining({ type: "flex", altText: "12/12 使用的 北廠 SN-A-01 未充電違規已撤銷，12 月目前 0 次" })],
       },
     ]);
     expect(bubbles(pushes[0].messages)[0].texts).toEqual(
-      expect.arrayContaining(["未充電違規已撤銷", "使用日", "12/12（六）", "自走車", "北廠 A-01（一號車）", "撤銷原因", "那天有充電", "12 月次數", "0 次"]),
+      expect.arrayContaining(["未充電違規已撤銷", "使用日", "12/12（六）", "自走車", "北廠 SN-A-01", "撤銷原因", "那天有充電", "12 月次數", "0 次"]),
     );
   });
 });
@@ -2047,15 +2047,15 @@ describe("管理者取消與改派的推播", () => {
       {
         kind: "push",
         to: "U1",
-        messages: [expect.objectContaining({ type: "flex", altText: "管理者已取消你 12/14（一）的預約（北廠 A-01）" })],
+        messages: [expect.objectContaining({ type: "flex", altText: "管理者已取消你 12/14（一）的預約（北廠 SN-A-01）" })],
       },
     ]);
     expect(bubbles(pushes[0].messages)[0].texts).toEqual(
-      expect.arrayContaining(["預約已被管理者取消", "12/14（一）", "北廠 A-01（一號車）"]),
+      expect.arrayContaining(["預約已被管理者取消", "12/14（一）", "北廠 SN-A-01"]),
     );
   });
 
-  it("管理者改派預約時，推播給預約的使用者本人，寫出「原車號 → 新車號」", async () => {
+  it("管理者改派預約時，推播給預約的使用者本人，寫出「原廠區 原序號 → 新廠區 新序號」", async () => {
     const a01 = await createLift("A-01", "一號車");
     const b02 = await createLift("B-02", "南廠二號", "南廠");
     const ming = await activeUser("U1", "王小明");
@@ -2071,11 +2071,11 @@ describe("管理者取消與改派的推播", () => {
       {
         kind: "push",
         to: "U1",
-        messages: [expect.objectContaining({ type: "flex", altText: "管理者已改派你 12/14（一）的預約：北廠 A-01 → 南廠 B-02" })],
+        messages: [expect.objectContaining({ type: "flex", altText: "管理者已改派你 12/14（一）的預約：北廠 SN-A-01 → 南廠 SN-B-02" })],
       },
     ]);
     expect(bubbles(pushes[0].messages)[0].texts).toEqual(
-      expect.arrayContaining(["預約已改派", "12/14（一）", "北廠 A-01 → 南廠 B-02", "南廠二號"]),
+      expect.arrayContaining(["預約已改派", "12/14（一）", "北廠 SN-A-01 → 南廠 SN-B-02", "南廠二號"]),
     );
   });
 });
@@ -2103,15 +2103,15 @@ describe("一段日期的推播", () => {
       {
         kind: "push",
         to: "U1",
-        messages: [expect.objectContaining({ type: "flex", altText: "管理者已取消你 12/15（二）–12/16（三），共 2 天的預約（北廠 A-01）" })],
+        messages: [expect.objectContaining({ type: "flex", altText: "管理者已取消你 12/15（二）–12/16（三），共 2 天的預約（北廠 SN-A-01）" })],
       },
     ]);
     expect(bubbles(pushes()[0].messages)[0].texts).toEqual(
-      expect.arrayContaining(["預約已被管理者取消", "取消的日子", "12/15（二）–12/16（三），共 2 天", "北廠 A-01（一號車）"]),
+      expect.arrayContaining(["預約已被管理者取消", "取消的日子", "12/15（二）–12/16（三），共 2 天", "北廠 SN-A-01"]),
     );
   });
 
-  it("管理者跨廠區改派其中幾天時，推播寫出是哪幾天，以及「原廠區 原車號 → 新廠區 新車號」", async () => {
+  it("管理者跨廠區改派其中幾天時，推播寫出是哪幾天，以及「原廠區 原序號 → 新廠區 新序號」", async () => {
     const a03 = await createLift("A-03", "三號車", "北廠");
     const b05 = await createLift("B-05", "五號車", "南廠");
     await activeUser("U1", "王小明");
@@ -2126,12 +2126,12 @@ describe("一段日期的推播", () => {
         kind: "push",
         to: "U1",
         messages: [
-          expect.objectContaining({ type: "flex", altText: "管理者已改派你 12/16（三）–12/18（五），共 3 天的預約：北廠 A-03 → 南廠 B-05" }),
+          expect.objectContaining({ type: "flex", altText: "管理者已改派你 12/16（三）–12/18（五），共 3 天的預約：北廠 SN-A-03 → 南廠 SN-B-05" }),
         ],
       },
     ]);
     expect(bubbles(pushes()[0].messages)[0].texts).toEqual(
-      expect.arrayContaining(["預約已改派", "改派的日子", "12/16（三）–12/18（五），共 3 天", "北廠 A-03 → 南廠 B-05"]),
+      expect.arrayContaining(["預約已改派", "改派的日子", "12/16（三）–12/18（五），共 3 天", "北廠 SN-A-03 → 南廠 SN-B-05"]),
     );
   });
 
@@ -2145,7 +2145,7 @@ describe("一段日期的推播", () => {
     await line.deliverNotifications(result.notifications);
 
     expect(pushes()[0].messages[0]).toEqual(
-      expect.objectContaining({ altText: "你預約的自走車 北廠 A-01 進廠維修，12/13（日）–12/16（三），共 4 天的預約已被取消" }),
+      expect.objectContaining({ altText: "你預約的自走車 北廠 SN-A-01 進廠維修，12/13（日）–12/16（三），共 4 天的預約已被取消" }),
     );
     expect(bubbles(pushes()[0].messages)[0].texts).toEqual(
       expect.arrayContaining(["預約已取消", "取消的日子", "12/13（日）–12/16（三），共 4 天"]),
@@ -2441,7 +2441,7 @@ describe("未充電回報", () => {
     expect(lastReplyText()).toBe("已記錄。\n12/12（六）使用的 北廠 SN-A-01 未充電，已記給 王小明。");
     const pushes = client.sent.filter((s) => s.kind === "push");
     expect(pushes).toEqual([
-      expect.objectContaining({ to: "U2", messages: [expect.objectContaining({ type: "flex", altText: "12/12 使用的 北廠 A-01 未充電，本月第 1 次" })] }),
+      expect.objectContaining({ to: "U2", messages: [expect.objectContaining({ type: "flex", altText: "12/12 使用的 北廠 SN-A-01 未充電，本月第 1 次" })] }),
     ]);
     expect(await store.unchargedViolations.list()).toEqual([expect.objectContaining({ liftId: a01.id, usageDate: "2026-12-12", userId: ming.id })]);
   });
@@ -2567,7 +2567,7 @@ describe("未充電回報", () => {
 
     expect(lastReplyText()).toBe("已記錄。\n12/22（二）使用的 北廠 SN-F20-12346 未充電，已記給 王小明。");
     expect(client.sent.filter((s) => s.kind === "push")).toEqual([
-      expect.objectContaining({ to: "U2", messages: [expect.objectContaining({ altText: "12/22 使用的 北廠 F20-12346 未充電，本月第 1 次" })] }),
+      expect.objectContaining({ to: "U2", messages: [expect.objectContaining({ altText: "12/22 使用的 北廠 SN-F20-12346 未充電，本月第 1 次" })] }),
     ]);
     expect((await store.unchargedViolations.list()).map((v) => [v.usageDate, v.userId, v.revokeReason])).toEqual([
       ["2026-12-22", ming.id, "記錯人"],
@@ -2616,7 +2616,7 @@ describe("未充電回報", () => {
     await send(postback("U1", buttonData(await pickUnchargedLift("U1", "SN-A-01"), "記給 李小華")));
 
     expect(lastReplyText()).toBe("已記錄。\n12/12（六）使用的 北廠 SN-A-01 未充電，已記給 李小華。");
-    expect(pushed()).toEqual([["U4", ["12/12 使用的 北廠 A-01 未充電，本月第 1 次"]]]);
+    expect(pushed()).toEqual([["U4", ["12/12 使用的 北廠 SN-A-01 未充電，本月第 1 次"]]]);
     expect((await store.unchargedViolations.list()).map((v) => [v.usageDate, v.userId])).toEqual([["2026-12-12", hua.id]]);
   });
 
@@ -2626,7 +2626,7 @@ describe("未充電回報", () => {
     await send(postback("U1", buttonData(await pickUnchargedLift("U1", "SN-A-01"), "記給 王小明")));
 
     expect(lastReplyText()).toBe("已記錄。\n12/13（日）使用的 北廠 SN-A-01 未充電，已記給 王小明。");
-    expect(pushed()).toEqual([["U2", ["12/13 使用的 北廠 A-01 未充電，本月第 1 次"]]]);
+    expect(pushed()).toEqual([["U2", ["12/13 使用的 北廠 SN-A-01 未充電，本月第 1 次"]]]);
     expect((await store.unchargedViolations.list()).map((v) => [v.usageDate, v.userId])).toEqual([["2026-12-13", ming.id]]);
   });
 
@@ -2709,7 +2709,7 @@ describe("未充電回報", () => {
 
     await send(postback("U1", buttonData(await pickUnchargedLift("U1", "SN-A-01"), "記給 李小華")));
 
-    expect(pushed()).toEqual([["U4", ["12/31 使用的 北廠 A-01 未充電，12 月第 3 次，12 月已達 3 次"]]]);
+    expect(pushed()).toEqual([["U4", ["12/31 使用的 北廠 SN-A-01 未充電，12 月第 3 次，12 月已達 3 次"]]]);
     const [push] = client.sent.flatMap((s) => (s.kind === "push" ? [s] : []));
     const { texts } = bubbles(push.messages)[0];
     expect(texts).toEqual(expect.arrayContaining(["12 月次數", "第 3 次", "12 月已達 3 次"]));
@@ -2782,16 +2782,16 @@ describe("未充電回報", () => {
 
     const pushes = pushesOf();
     expect(pushes.map((s) => [s.to, s.messages.map((m) => (m.type === "flex" ? m.altText : m.text))])).toEqual([
-      ["U2", ["12/12 使用的 北廠 A-03 未充電，本月第 3 次，本月已達 3 次"]],
+      ["U2", ["12/12 使用的 北廠 SN-A-03 未充電，本月第 3 次，本月已達 3 次"]],
     ]);
     expect(bubbles(pushes[0].messages)[0].texts).toEqual(expect.arrayContaining(["本月次數", "第 3 次", "本月已達 3 次"]));
   });
 });
 
 describe("車號與出廠序號", () => {
-  it("推播仍只顯示車號，不顯示出廠序號", async () => {
-    const a01 = await createLift("A-01", "一號車", "北廠", "SN-HIDDEN-1");
-    const south = await createLift("B-05", "五號車", "南廠", "SN-HIDDEN-2");
+  it("推播以出廠序號稱呼自走車，不顯示車號", async () => {
+    const a01 = await createLift("CODE-1", "一號車", "北廠", "19827");
+    const south = await createLift("CODE-2", "五號車", "南廠", "20311");
     const ming = await activeUser("U1", "王小明");
     const reserved = await rules.commands.reserve({ actor: { type: "user", userId: ming.id }, now }, { liftId: a01.id, startDate: "2026-12-14", endDate: "2026-12-14" });
     if (!reserved.ok) throw new Error("setup failed");
@@ -2806,13 +2806,13 @@ describe("車號與出廠序號", () => {
     const pushes = client.sent.filter((s) => s.kind === "push");
     expect(pushes).toHaveLength(2);
     expect(pushes.map((p) => p.messages[0])).toEqual([
-      expect.objectContaining({ altText: "管理者已改派你 12/14（一）的預約：北廠 A-01 → 南廠 B-05" }),
-      expect.objectContaining({ altText: expect.stringContaining("南廠 B-05") }),
+      expect.objectContaining({ altText: "管理者已改派你 12/14（一）的預約：北廠 19827 → 南廠 20311" }),
+      expect.objectContaining({ altText: expect.stringContaining("南廠 20311") }),
     ]);
-    expect(JSON.stringify(pushes)).not.toContain("SN-HIDDEN");
+    expect(JSON.stringify(pushes)).not.toContain("CODE-");
   });
 
-  it("車換廠區時，推播給受影響的使用者：以原本的廠區和車號稱呼，說明換了廠區、列出被取消的日子", async () => {
+  it("車換廠區時，推播給受影響的使用者：以原本的廠區和出廠序號稱呼，說明換了廠區、列出被取消的日子", async () => {
     const a01 = await createLift("A-01", "一號車");
     const south = await site("南廠");
     const ming = await activeUser("U1", "王小明");
@@ -2824,9 +2824,9 @@ describe("車號與出廠序號", () => {
 
     const [push] = client.sent.filter((s) => s.kind === "push");
     expect(push.messages[0]).toEqual(
-      expect.objectContaining({ altText: "你預約的自走車 北廠 A-01 換到別的廠區，12/14（一）–12/15（二），共 2 天的預約已被取消" }),
+      expect.objectContaining({ altText: "你預約的自走車 北廠 SN-A-01 換到別的廠區，12/14（一）–12/15（二），共 2 天的預約已被取消" }),
     );
-    expect(bubbles(push.messages)[0].texts).toEqual(expect.arrayContaining(["預約已取消", "自走車換到別的廠區", "北廠 A-01（一號車）"]));
+    expect(bubbles(push.messages)[0].texts).toEqual(expect.arrayContaining(["預約已取消", "自走車換到別的廠區", "北廠 SN-A-01"]));
   });
 
   it("選車卡片不列進場檢查中（還沒有車號）的車", async () => {
@@ -3144,5 +3144,145 @@ describe("聊天室以「廠區＋出廠序號」稱呼自走車，不附車名�
     const card = bubbles(lastReply())[0];
     expect(card.texts).toEqual(expect.arrayContaining(["自走車", "北部廠區 19827"]));
     expect(card.texts.join("\n")).not.toContain("三號車");
+  });
+});
+
+describe("推播以「廠區＋出廠序號」稱呼自走車，不附車名（#263）", () => {
+  const NORTH = "北部廠區";
+  const SOUTH = "南部廠區";
+  const lift = (serialNumber: string, code: string | null, name = "三號車", siteName = NORTH) => createLift(code, name, siteName, serialNumber);
+  const pushes = () => client.sent.filter((s) => s.kind === "push");
+  const ctxOf = (userId: number) => ({ actor: { type: "user" as const, userId }, now });
+
+  async function reserveAs(userId: number, liftId: number, startDate: string, endDate = startDate) {
+    const result = await rules.commands.reserve(ctxOf(userId), { liftId, startDate, endDate });
+    if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
+    return result.value;
+  }
+
+  async function deliver<T>(result: { ok: true; value: T; notifications: Parameters<LineAdapter["deliverNotifications"]>[0] } | { ok: false; error: { message: string } }) {
+    if (!result.ok) throw new Error(`setup failed: ${result.error.message}`);
+    await line.deliverNotifications(result.notifications);
+    return pushes();
+  }
+
+  it("管理者補登：通知預覽和「自走車：」欄寫出廠序號（廠區欄保留），不寫車號和車名", async () => {
+    const l = await lift("19827", "3");
+    const ming = await activeUser("U1", "王小明");
+
+    const [push] = await deliver(await rules.commands.adminReserve(admin, { userId: ming.id, liftId: l.id, startDate: "2026-12-14", endDate: "2026-12-14" }));
+
+    expect(push.messages[0]).toEqual(expect.objectContaining({ altText: "管理者已幫你預約 12/14（一）：北部廠區 19827" }));
+    const texts = bubbles(push.messages)[0].texts;
+    expect(texts).toEqual(expect.arrayContaining(["廠區", NORTH, "自走車", "19827"]));
+    expect(texts.join("\n")).not.toMatch(/三號車|（3）/);
+  });
+
+  it("管理者取消：推播寫「北部廠區 19827」，不附車名", async () => {
+    const l = await lift("19827", "3");
+    const ming = await activeUser("U1", "王小明");
+    const r = await reserveAs(ming.id, l.id, "2026-12-14");
+
+    const [push] = await deliver(await rules.commands.adminCancelReservation(admin, r.id));
+
+    expect(push.messages[0]).toEqual(expect.objectContaining({ altText: "管理者已取消你 12/14（一）的預約（北部廠區 19827）" }));
+    const texts = bubbles(push.messages)[0].texts;
+    expect(texts).toEqual(expect.arrayContaining(["自走車", "北部廠區 19827"]));
+    expect(texts.join("\n")).not.toMatch(/三號車|（3）/);
+  });
+
+  it("改派：推播寫「原廠區 原序號 → 新廠區 新序號」，「新的車」仍是車名；跨廠區改派其中幾天也一樣", async () => {
+    const from = await lift("19827", "3");
+    const to = await lift("20311", "5", "南廠五號", SOUTH);
+    const ming = await activeUser("U1", "王小明");
+    const r = await reserveAs(ming.id, from.id, "2026-12-14", "2026-12-16");
+
+    const [push] = await deliver(await rules.commands.reassignReservation(admin, r.id, to.id, { from: "2026-12-15", to: "2026-12-16" }));
+
+    expect(push.messages[0]).toEqual(
+      expect.objectContaining({ altText: "管理者已改派你 12/15（二）–12/16（三），共 2 天的預約：北部廠區 19827 → 南部廠區 20311" }),
+    );
+    const texts = bubbles(push.messages)[0].texts;
+    expect(texts).toEqual(expect.arrayContaining(["改派", "北部廠區 19827 → 南部廠區 20311", "新的車", "南廠五號"]));
+    expect(texts.join("\n")).not.toMatch(/三號車|（3）|（5）/);
+  });
+
+  it("同廠區改派：「北部廠區 19827 → 北部廠區 20311」", async () => {
+    const from = await lift("19827", "3");
+    const to = await lift("20311", "5", "五號車");
+    const ming = await activeUser("U1", "王小明");
+    const r = await reserveAs(ming.id, from.id, "2026-12-14");
+
+    const [push] = await deliver(await rules.commands.reassignReservation(admin, r.id, to.id));
+
+    expect(push.messages[0]).toEqual(expect.objectContaining({ altText: "管理者已改派你 12/14（一）的預約：北部廠區 19827 → 北部廠區 20311" }));
+  });
+
+  it("推播用車子現在的序號：最高管理者修正序號後，修正前建立的預約被改派時，原車顯示新的序號", async () => {
+    const from = await lift("TEMP-1", "3");
+    const to = await lift("20311", "5", "南廠五號", SOUTH);
+    const ming = await activeUser("U1", "王小明");
+    const r = await reserveAs(ming.id, from.id, "2026-12-14");
+    const superManager = await store.users.insert({ lineUserId: "U-super", name: "最高管理者", status: "active", role: "super_manager", note: "", createdAt: now });
+    const corrected = await rules.commands.correctLiftSerialNumber({ actor: { type: "user", userId: superManager.id }, channel: "platform", now }, from.id, "19827");
+    if (!corrected.ok) throw new Error(`setup failed: ${corrected.error.message}`);
+
+    const [push] = await deliver(await rules.commands.reassignReservation(admin, r.id, to.id));
+
+    expect(push.messages[0]).toEqual(expect.objectContaining({ altText: "管理者已改派你 12/14（一）的預約：北部廠區 19827 → 南部廠區 20311" }));
+    expect(JSON.stringify(push)).not.toContain("TEMP-1");
+  });
+
+  it.each([
+    ["維修中", "maintenance", "進廠維修"],
+    ["除役", "retired", "已除役"],
+  ] as const)("車子設成%s連帶取消預約時，推播用出廠序號稱呼那台車，不附車名", async (_, status, reason) => {
+    const l = await lift("19827", "3");
+    const ming = await activeUser("U1", "王小明");
+    await reserveAs(ming.id, l.id, "2026-12-14");
+
+    const [push] = await deliver(await rules.commands.setLiftStatus(admin, l.id, status));
+
+    expect(push.messages[0]).toEqual(expect.objectContaining({ altText: `你預約的自走車 北部廠區 19827 ${reason}，12/14（一）的預約已被取消` }));
+    const texts = bubbles(push.messages)[0].texts;
+    expect(texts).toEqual(expect.arrayContaining(["自走車", "北部廠區 19827"]));
+    expect(texts.join("\n")).not.toMatch(/三號車|（3）/);
+  });
+
+  it("車子換廠區連帶取消預約時，推播用原廠區和出廠序號稱呼那台車", async () => {
+    const l = await lift("19827", "3");
+    const south = await site(SOUTH);
+    const ming = await activeUser("U1", "王小明");
+    await reserveAs(ming.id, l.id, "2026-12-14");
+
+    const [push] = await deliver(await rules.commands.moveLift(admin, l.id, { siteId: south.id, confirmed: true }));
+
+    expect(push.messages[0]).toEqual(expect.objectContaining({ altText: "你預約的自走車 北部廠區 19827 換到別的廠區，12/14（一）的預約已被取消" }));
+    const texts = bubbles(push.messages)[0].texts;
+    expect(texts).toEqual(expect.arrayContaining(["自走車", "北部廠區 19827"]));
+    expect(texts.join("\n")).not.toMatch(/三號車|（3）|南部廠區/);
+  });
+
+  it("未充電違規成立、撤銷的推播都用出廠序號稱呼車子，不附車名", async () => {
+    const l = await lift("19827", "3");
+    const ming = await activeUser("U2", "王小明");
+    const worker = await activeUser("U1", "陳工務");
+    await store.users.update(worker.id, { trade: "public_works" });
+    const reserved = await rules.commands.adminReserve(admin, { userId: ming.id, liftId: l.id, startDate: "2026-12-12", endDate: "2026-12-12" });
+    if (!reserved.ok) throw new Error("setup failed");
+    client.sent.length = 0;
+
+    const reported = await rules.commands.reportUncharged({ actor: { type: "user", userId: worker.id }, channel: "chat", now }, { liftId: l.id, usageDate: "2026-12-12", userId: ming.id });
+    const [recorded] = await deliver(reported);
+    if (!reported.ok) throw new Error("setup failed");
+    const [, revoked] = await deliver(await rules.commands.revokeUncharged(admin, reported.value.violation.id, { reason: "那天有充電" }));
+
+    expect(recorded.messages[0]).toEqual(expect.objectContaining({ altText: "12/12 使用的 北部廠區 19827 未充電，本月第 1 次" }));
+    expect(bubbles(recorded.messages)[0].texts).toEqual(expect.arrayContaining(["12/12 使用的 北部廠區 19827 未充電", "自走車", "北部廠區 19827"]));
+    expect(revoked.messages[0]).toEqual(expect.objectContaining({ altText: "12/12 使用的 北部廠區 19827 未充電違規已撤銷，12 月目前 0 次" }));
+    expect(bubbles(revoked.messages)[0].texts).toEqual(
+      expect.arrayContaining(["12/12 使用的 北部廠區 19827 的未充電違規已撤銷", "自走車", "北部廠區 19827"]),
+    );
+    expect(JSON.stringify([recorded, revoked])).not.toMatch(/三號車|（3）/);
   });
 });

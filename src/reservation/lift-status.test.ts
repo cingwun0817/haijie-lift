@@ -100,7 +100,7 @@ describe("設成維修中", () => {
     const result = await rules.commands.setLiftStatus(admin, a01.id, "maintenance");
     if (!result.ok) throw new Error("failed");
 
-    const liftRef = { id: a01.id, code: "A-01", name: "一號車", siteName: "北廠" };
+    const liftRef = { id: a01.id, serialNumber: a01.serialNumber, name: "一號車", siteName: "北廠" };
     expect(result.notifications).toEqual([
       { userId: ming.id, kind: "reservation.cancelled_by_lift", lift: liftRef, cause: "maintenance", dates: ["2026-12-15", "2026-12-20"], record: { event: "cancelled", reservationIds: [today.id, later.id] } },
       { userId: hua.id, kind: "reservation.cancelled_by_lift", lift: liftRef, cause: "maintenance", dates: ["2026-12-16"], record: { event: "cancelled", reservationIds: [huaDay.id] } },
@@ -338,8 +338,8 @@ describe("推播清單（liftStatusNotifications）", () => {
     ]);
 
     expect(notifications).toEqual([
-      { userId: 2, kind: "reservation.cancelled_by_lift", lift: { id: 7, code: "A-01", name: "一號車", siteName: "北廠" }, cause: "maintenance", dates: ["2026-12-16", "2026-12-20"], record: { event: "cancelled", reservationIds: [10, 12] } },
-      { userId: 1, kind: "reservation.cancelled_by_lift", lift: { id: 7, code: "A-01", name: "一號車", siteName: "北廠" }, cause: "maintenance", dates: ["2026-12-18", "2026-12-19"], record: { event: "cancelled", reservationIds: [11] } },
+      { userId: 2, kind: "reservation.cancelled_by_lift", lift: { id: 7, serialNumber: "SN-7", name: "一號車", siteName: "北廠" }, cause: "maintenance", dates: ["2026-12-16", "2026-12-20"], record: { event: "cancelled", reservationIds: [10, 12] } },
+      { userId: 1, kind: "reservation.cancelled_by_lift", lift: { id: 7, serialNumber: "SN-7", name: "一號車", siteName: "北廠" }, cause: "maintenance", dates: ["2026-12-18", "2026-12-19"], record: { event: "cancelled", reservationIds: [11] } },
     ]);
   });
 
@@ -383,7 +383,7 @@ describe("一段日期的預約遇到維修中、除役", () => {
     );
     expect((await store.reservations.days(ongoing.value.id)).map((d) => d.cancelReason)).toEqual([null, null, reason, reason, reason]);
     expect((await store.reservations.findById(upcoming.value.id))?.status).toBe("cancelled");
-    const liftRef = { id: a01.id, code: "A-01", name: "一號車", siteName: "北廠" };
+    const liftRef = { id: a01.id, serialNumber: a01.serialNumber, name: "一號車", siteName: "北廠" };
     expect(result.notifications).toEqual([
       { userId: ming.id, kind: "reservation.cancelled_by_lift", lift: liftRef, cause: status, dates: ["2026-12-15", "2026-12-16", "2026-12-17"], record: { event: "cancelled", reservationIds: [ongoing.value.id] } },
       { userId: hua.id, kind: "reservation.cancelled_by_lift", lift: liftRef, cause: status, dates: ["2026-12-18", "2026-12-19"], record: { event: "cancelled", reservationIds: [upcoming.value.id] } },
