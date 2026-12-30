@@ -47,6 +47,34 @@ async function reserve(u: User, l: Lift, startDate: string, endDate: string) {
   return result.value;
 }
 
+describe("換廠區：出廠序號", () => {
+  it("新廠區有未除役的同序號車時擋下（先於確認取消預約），車子留在原廠區，預約不受影響，不寫操作紀錄", async () => {
+    const a01 = await lift(north, "SN-1", "A-01");
+    await lift(south, "SN-1", "S-01");
+    const ming = await user("王小明");
+    await reserve(ming, a01, "2026-12-14", "2026-12-15");
+    const [reservations, logged] = [await store.reservations.list(), await rules.queries.listAuditLog()];
+    const taken = { ok: false, error: { code: "lift_serial_taken", message: "南廠已經有出廠序號「SN-1」的自走車" } };
+
+    expect(await rules.commands.moveLift(admin, a01.id, { siteId: south.id, code: "S-02" })).toEqual(taken);
+    expect(await rules.commands.moveLift(admin, a01.id, { siteId: south.id, code: "S-02", confirmed: true })).toEqual(taken);
+    expect(await rules.queries.findLift(a01.id)).toEqual(a01);
+    expect(await store.reservations.list()).toEqual(reservations);
+    expect(await rules.queries.listAuditLog()).toEqual(logged);
+  });
+
+  it("新廠區只有已除役的同序號車時可以換過去", async () => {
+    const a01 = await lift(north, "SN-1", "A-01");
+    const old = await lift(south, "SN-1", "S-01");
+    await rules.commands.setLiftStatus(admin, old.id, "retired");
+
+    expect(await rules.commands.moveLift(admin, a01.id, { siteId: south.id })).toMatchObject({
+      ok: true,
+      value: { status: "moved", lift: { siteId: south.id, serialNumber: "SN-1", code: null } },
+    });
+  });
+});
+
 describe("換廠區：車號", () => {
   it("換廠區後舊車號清空（進場檢查中），寫入操作紀錄", async () => {
     const a01 = await lift(north, "SN-1", "A-01");
@@ -211,16 +239,6 @@ describe("換廠區：今天起還有預約", () => {
         days: { from: "2026-12-13", to: "2026-12-14" },
         reason: "lift.moved",
       },
-    });
-  });
-
-  it("換廠區不受出廠序號影響：新廠區已經有同序號的未除役車時照樣換過去", async () => {
-    const moving = await lift(north, "SN-1", "A-01");
-    await store.lifts.insert({ siteId: south.id, serialNumber: "SN-1", code: "S-01", name: "車", note: "", status: "available" });
-
-    expect(await rules.commands.moveLift(admin, moving.id, { siteId: south.id, code: "S-02" })).toMatchObject({
-      ok: true,
-      value: { status: "moved", lift: { id: moving.id, siteId: south.id, serialNumber: "SN-1", code: "S-02" } },
     });
   });
 

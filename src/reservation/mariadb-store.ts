@@ -326,6 +326,20 @@ async function rethrowUnique<T>(field: UniqueField, run: () => Promise<T>): Prom
   }
 }
 
+/**
+ * 自走車表有兩個唯一索引：uq_lifts_site_code（車號）和 uq_lifts_site_serial（同廠區未除役的出廠序號），
+ * 依錯誤訊息裡的索引名稱分辨是哪一個重複
+ */
+async function rethrowLiftUnique<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    if (!isDuplicateEntry(err)) throw err;
+    const message = (err as { sqlMessage?: string; message?: string }).sqlMessage ?? (err as Error).message ?? "";
+    throw new UniqueViolationError(message.includes("uq_lifts_site_serial") ? "serialNumber" : "code");
+  }
+}
+
 /** LiftPatch 的鍵對應的資料表欄位；只有這些欄位能更新 */
 const LIFT_PATCH_COLUMNS: Record<keyof LiftPatch, string> = {
   siteId: "site_id",
@@ -380,7 +394,7 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
 
   const lifts: Store["lifts"] = {
     async insert(input) {
-      const [res] = await rethrowUnique("code", () =>
+      const [res] = await rethrowLiftUnique(() =>
         db.query<ResultSetHeader>("INSERT INTO lifts (site_id, serial_number, code, name, note, status) VALUES (?, ?, ?, ?, ?, ?)", [
           input.siteId,
           input.serialNumber,
@@ -399,7 +413,7 @@ function bind(db: Db, transaction: Store["transaction"], inTransaction: boolean)
       if (entries.length > 0) {
         // 欄位名稱來自 LIFT_PATCH_COLUMNS 的固定對照，不是使用者輸入
         const sets = entries.map(([column]) => `${column} = ?`).join(", ");
-        await rethrowUnique("code", () =>
+        await rethrowLiftUnique(() =>
           db.query(`UPDATE lifts SET ${sets} WHERE id = ?`, [...entries.map(([, v]) => v), id]),
         );
       }

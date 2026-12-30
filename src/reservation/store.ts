@@ -89,7 +89,7 @@ export type Admin = { id: number; username: string; passwordHash: string };
  * 以及有效預約日的「同一台自走車同一天」（liftDate）。同一位使用者同一天可以有多台車的預約（ADR-0003）。
  * 未撤銷的未充電違規的「同一台自走車同一個使用日」（liftUsageDate）。
  */
-export type UniqueField = "siteName" | "code" | "lineUserId" | "username" | "liftDate" | "liftUsageDate" | "userMonth";
+export type UniqueField = "siteName" | "code" | "serialNumber" | "lineUserId" | "username" | "liftDate" | "liftUsageDate" | "userMonth";
 
 /** 違反唯一性約束（例如車號重複）時，儲存實作丟出這個錯誤。 */
 export class UniqueViolationError extends Error {
@@ -126,10 +126,10 @@ export interface Store {
   lifts: {
     /**
      * 同一廠區內車號重複時丟出 UniqueViolationError("code")（沒有車號的車不互相衝突）；
-     * 出廠序號可以重複
+     * 同一廠區內未除役的車出廠序號重複時丟出 UniqueViolationError("serialNumber")（別的廠區、已除役的車不算）
      */
     insert(lift: NewLift): Promise<Lift>;
-    /** 找不到時回傳 null；車號重複時同 insert */
+    /** 找不到時回傳 null；車號、出廠序號重複時同 insert（換廠區、改序號都會檢查） */
     update(id: number, patch: LiftPatch): Promise<Lift | null>;
     findById(id: number): Promise<Lift | null>;
     /**

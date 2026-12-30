@@ -590,9 +590,9 @@ describe("migration 0019_lift_serial_number_repeatable", () => {
     const [dataBefore, indexesBefore, columnBefore] = [await rows(), await liftIndexes(), await serialNumberColumn()];
     expect(indexesBefore).toContain("uq_lifts_serial_number");
 
-    await migrate(db.pool);
+    // 只套用 0019（後面的 migration 會再加欄位和索引），重跑一次
     const added = migrations.find((m) => m.id === "0019_lift_serial_number_repeatable")!;
-    for (const sql of added.statements) await db.pool.query(sql);
+    for (let i = 0; i < 2; i++) for (const sql of added.statements) await db.pool.query(sql);
 
     expect(await liftIndexes()).toEqual(indexesBefore.filter((name) => name !== "uq_lifts_serial_number"));
     expect(await serialNumberColumn()).toEqual(columnBefore);
@@ -610,5 +610,84 @@ describe("migration 0019_lift_serial_number_repeatable", () => {
     await expect(
       store.lifts.insert({ siteId: 1, serialNumber: "SN-3", code: "A-02", name: "重複", note: "", status: "available" }),
     ).rejects.toMatchObject({ field: "code" });
+  });
+});
+
+describe("migration 0020_lift_serial_number_unique_per_site", () => {
+  beforeEach(async () => {
+    await migrateUntil("0019_lift_serial_number_repeatable");
+    await db.pool.query(`INSERT INTO sites (id, name) VALUES (1, '北廠'), (2, '南廠')`);
+  });
+
+  afterAll(async () => {
+    await migrate(db.pool);
+    await db.reset();
+  });
+
+  /** 自走車的整列內容（不含新加的 active_flag） */
+  async function liftRows() {
+    const [rows] = await db.pool.query<RowDataPacket[]>("SELECT id, site_id, serial_number, code, name, note, status FROM lifts ORDER BY id");
+    return rows;
+  }
+
+  async function siteSerialIndex() {
+    const [found] = await db.pool.query<RowDataPacket[]>(
+      `SELECT column_name AS col, non_unique AS nonUnique FROM information_schema.statistics
+       WHERE table_schema = DATABASE() AND table_name = 'lifts' AND index_name = 'uq_lifts_site_serial' ORDER BY seq_in_index`,
+    );
+    return found.map((r) => [r.col, Number(r.nonUnique)]);
+  }
+
+  it("跨廠區、已除役的同序號不衝突：加上 active_flag 和唯一索引，資料不變；重跑也不出錯", async () => {
+    await db.pool.query(
+      `INSERT INTO lifts (id, site_id, serial_number, code, name, note, status) VALUES
+       (1, 1, 'SN-1', 'A-01', '一號車', '', 'available'), (2, 1, 'SN-1', 'A-02', '舊車', '', 'retired'),
+       (3, 2, 'SN-1', 'S-01', '南廠車', '', 'maintenance'), (4, 1, 'SN-2', NULL, '新車', '', 'available')`,
+    );
+    const before = await liftRows();
+
+    await migrate(db.pool);
+    const added = migrations.find((m) => m.id === "0020_lift_serial_number_unique_per_site")!;
+    for (const sql of added.statements) await db.pool.query(sql);
+
+    expect(await liftRows()).toEqual(before);
+    expect(await siteSerialIndex()).toEqual([["site_id", 0], ["serial_number", 0], ["active_flag", 0]]);
+    const [flags] = await db.pool.query<RowDataPacket[]>("SELECT id, active_flag AS flag FROM lifts ORDER BY id");
+    expect(flags.map((r) => [r.id, r.flag])).toEqual([[1, 1], [2, null], [3, 1], [4, 1]]);
+  });
+
+  it("現有資料同廠區有未除役的重複序號時失敗，寫出廠區和序號，不改資料、不加索引", async () => {
+    await db.pool.query(
+      `INSERT INTO lifts (id, site_id, serial_number, code, name, note, status) VALUES
+       (1, 1, 'SN-1', 'A-01', 'a', '', 'available'), (2, 1, 'SN-1', NULL, 'b', '', 'maintenance'),
+       (3, 2, 'SN-7', 'S-01', 'c', '', 'available'), (4, 2, 'SN-7', 'S-02', 'd', '', 'available'),
+       (5, 2, 'SN-8', 'S-03', 'e', '', 'available'), (6, 2, 'SN-8', 'S-04', 'f', '', 'retired')`,
+    );
+    const before = await liftRows();
+
+    await expect(migrate(db.pool)).rejects.toMatchObject({
+      sqlMessage: "同一廠區有未除役的自走車出廠序號重複，請先處理：北廠 SN-1、南廠 SN-7",
+    });
+    expect(await liftRows()).toEqual(before);
+    expect(await siteSerialIndex()).toEqual([]);
+    const [applied] = await db.pool.query<RowDataPacket[]>("SELECT id FROM schema_migrations WHERE id = '0020_lift_serial_number_unique_per_site'");
+    expect(applied).toEqual([]);
+  });
+
+  it("升級後同廠區未除役的重複序號被擋下，分得出車號重複和出廠序號重複；除役後可以再放進同序號的車", async () => {
+    await migrate(db.pool);
+    const store = createMariaDbStore(db.pool);
+    const first = await store.lifts.insert({ siteId: 1, serialNumber: "SN-1", code: "A-01", name: "a", note: "", status: "available" });
+
+    await expect(
+      store.lifts.insert({ siteId: 1, serialNumber: "SN-1", code: "A-02", name: "b", note: "", status: "available" }),
+    ).rejects.toMatchObject({ field: "serialNumber" });
+    await expect(
+      store.lifts.insert({ siteId: 1, serialNumber: "SN-2", code: "A-01", name: "b", note: "", status: "available" }),
+    ).rejects.toMatchObject({ field: "code" });
+    await store.lifts.update(first.id, { status: "retired" });
+    await expect(
+      store.lifts.insert({ siteId: 1, serialNumber: "SN-1", code: "A-02", name: "b", note: "", status: "available" }),
+    ).resolves.toMatchObject({ serialNumber: "SN-1" });
   });
 });
