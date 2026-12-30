@@ -2910,21 +2910,27 @@ export function createReservationRules(store: Store) {
     },
 
     /**
-     * 某位使用者某月（YYYY-MM）的未充電違規：只有本人的、未撤銷的，依使用日排序；count 是筆數；fineReceived 是那個月有沒有有效的罰款收訖標記。
+     * 某位使用者某月（YYYY-MM）的未充電違規：只有本人的、未撤銷的，依使用日排序；每一筆帶出車子現在的出廠序號；count 是筆數；fineReceived 是那個月有沒有有效的罰款收訖標記。
      * 違規算在使用日所在的月份。月份格式不對時丟出錯誤
      */
     async userUnchargedMonth(userId: number, month: string): Promise<UserUnchargedMonth> {
       if (!isMonthString(month)) throw new Error(`月份格式不對：${month}`);
-      const [violations, sites, fines] = await Promise.all([
+      const [violations, sites, lifts, fines] = await Promise.all([
         store.unchargedViolations.list({ ...monthRangeOf(`${month}-01`), userId, revoked: false }),
         store.sites.list(),
+        store.lifts.list(),
         store.unchargedFines.list({ userId, month, cancelled: false }),
       ]);
       const sitesById = new Map(sites.map((s) => [s.id, s]));
+      const liftsById = new Map(lifts.map((l) => [l.id, l]));
       return {
         month,
         count: violations.length,
-        violations: violations.map((v) => ({ ...v, siteName: sitesById.get(v.siteId)?.name ?? "" })),
+        violations: violations.map((v) => ({
+          ...v,
+          siteName: sitesById.get(v.siteId)?.name ?? "",
+          serialNumber: liftsById.get(v.liftId)?.serialNumber ?? "",
+        })),
         fineReceived: fines.length > 0,
       };
     },

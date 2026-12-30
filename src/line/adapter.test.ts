@@ -1152,7 +1152,7 @@ describe("傳送預約文字", () => {
     const u1 = await activeUser("U1", "王小明");
     const audits = (await rules.queries.listAuditLog()).length;
 
-    await send(text("U1", "預約自走車 北部廠區 A-02 2026/12/22–2026/12/24"));
+    await send(text("U1", "預約自走車 北部廠區 SN-A-02 2026/12/22–2026/12/24"));
 
     expect(lastReply()).toHaveLength(1);
     expect(lastReplyText()).toContain("預約 北部廠區 SN-A-02 · 12/22（二）–12/24（四），共 3 天\n要加備註嗎？");
@@ -1172,7 +1172,7 @@ describe("傳送預約文字", () => {
     await createLift("A-02", "二號車", "北部廠區");
     const u1 = await activeUser("U1", "王小明");
 
-    await send(text("U1", "預約自走車 北部廠區 A-02 2026/12/22"));
+    await send(text("U1", "預約自走車 北部廠區 SN-A-02 2026/12/22"));
     expect(await rules.queries.myReservations(u1.id, now)).toEqual([]);
     await send(postback("U1", skipNoteButton().data));
 
@@ -1181,12 +1181,12 @@ describe("傳送預約文字", () => {
     expect(mine.map(({ reservation: r }) => [r.startDate, r.endDate, r.note])).toEqual([["2026-12-22", "2026-12-22", ""]]);
   });
 
-  it("模組產生的文字直接看得懂，廠區名稱和車號含有空白時也一樣", async () => {
+  it("模組產生的文字直接看得懂，廠區名稱和出廠序號含有空白時也一樣", async () => {
     await createLift("A 02", "二號車", "北部 二廠");
     await createLift("02", "三號車", "北部 二廠");
     await activeUser("U1", "王小明");
 
-    await send(text("U1", formatReservationText({ siteName: "北部 二廠", code: "A 02" }, { from: "2026-12-22", to: "2026-12-24" })));
+    await send(text("U1", formatReservationText({ siteName: "北部 二廠", serialNumber: "SN-A 02" }, { from: "2026-12-22", to: "2026-12-24" })));
 
     expect(lastReplyText()).toContain("預約 北部 二廠 SN-A 02 · 12/22（二）–12/24（四），共 3 天");
   });
@@ -1195,9 +1195,9 @@ describe("傳送預約文字", () => {
     await createLift("A-02", "二號車", "北部廠區");
     await createLift("A-03", "三號車", "北部廠區");
     const u1 = await activeUser("U1", "王小明");
-    await send(text("U1", "預約自走車 北部廠區 A-02 2026/12/22"));
+    await send(text("U1", "預約自走車 北部廠區 SN-A-02 2026/12/22"));
 
-    await send(text("U1", "預約自走車 北部廠區 A-03 2026/12/25"));
+    await send(text("U1", "預約自走車 北部廠區 SN-A-03 2026/12/25"));
     await send(text("U1", "下午才用"));
 
     const mine = await rules.queries.myReservations(u1.id, now);
@@ -1210,7 +1210,7 @@ describe("傳送預約文字", () => {
     const u1 = await activeUser("U1", "王小明");
     await rules.commands.reserve({ actor: { type: "user", userId: u1.id }, now }, { liftId: a01.id, startDate: "2026-12-15", endDate: "2026-12-16" });
 
-    await send(text("U1", "預約自走車 北廠 A-02 2026/12/14–2026/12/20"));
+    await send(text("U1", "預約自走車 北廠 SN-A-02 2026/12/14–2026/12/20"));
 
     expect(lastReply()).toHaveLength(2);
     expect(messagesText(lastReply().slice(0, 1))).toBe("提醒：你在 12/15（二）–12/16（三）已經預約了 北廠 SN-A-01。");
@@ -1224,7 +1224,7 @@ describe("傳送預約文字", () => {
     const u1 = await activeUser("U1", "王小明");
     await startRepair("U1", a01.id);
 
-    await send(text("U1", "預約自走車 北廠 A-01 2026/12/14"));
+    await send(text("U1", "預約自走車 北廠 SN-A-01 2026/12/14"));
     expect(lastReplyText()).toContain("要加備註嗎？");
     await send(text("U1", "搬料用"));
 
@@ -1233,11 +1233,11 @@ describe("傳送預約文字", () => {
   });
 
   it.each([
-    ["看不懂車", "預約自走車 北廠 Z-99 2026/12/14"],
-    ["日期不存在", "預約自走車 北廠 A-01 2026/02/30"],
-    ["日期少了年份", "預約自走車 北廠 A-01 2026/12/14–12/16"],
-    ["日期加上星期", "預約自走車 北廠 A-01 2026/12/14（一）"],
-    ["日期已經過去", "預約自走車 北廠 A-01 2026/12/12"],
+    ["看不懂車", "預約自走車 北廠 SN-Z-99 2026/12/14"],
+    ["日期不存在", "預約自走車 北廠 SN-A-01 2026/02/30"],
+    ["日期少了年份", "預約自走車 北廠 SN-A-01 2026/12/14–12/16"],
+    ["日期加上星期", "預約自走車 北廠 SN-A-01 2026/12/14（一）"],
+    ["日期已經過去", "預約自走車 北廠 SN-A-01 2026/12/12"],
   ])("等待故障描述或備註時傳送%s的文字，也放棄做到一半的，不建立報修和前一筆預約", async (_, message) => {
     const a01 = await createLift("A-01", "一號車");
     const u1 = await activeUser("U1", "王小明");
@@ -1279,7 +1279,7 @@ describe("傳送預約文字", () => {
     const hua = await activeUser("U2", "李小華");
     await rules.commands.reserve({ actor: { type: "user", userId: hua.id }, now }, { liftId: a01.id, startDate: "2026-12-15", endDate: "2026-12-15" });
 
-    await send(text("U1", "預約自走車 北廠 A-01 2026/12/14–2026/12/16"));
+    await send(text("U1", "預約自走車 北廠 SN-A-01 2026/12/14–2026/12/16"));
 
     expect(lastReplyText()).toMatch(/^預約失敗：.*12\/15（二）/);
     expect(quickReplies()).toEqual([otherLifts(a01.siteId, "2026-12-14", "2026-12-16"), GIVE_UP]);
@@ -1290,18 +1290,70 @@ describe("傳送預約文字", () => {
     expect(rows(lastReply()).map((r) => r.texts[0])).toEqual(["北廠 SN-A-02"]);
   });
 
-  it.each([
-    ["maintenance", "維修中"],
-    ["retired", "已除役"],
-  ] as const)("車的狀態是 %s 時回覆%s不能預約，附「看其他空車」和「算了」", async (status, label) => {
+  it("車維修中時回覆維修中不能預約，附「看其他空車」和「算了」", async () => {
     const a01 = await createLift("A-01", "一號車");
-    await rules.commands.setLiftStatus(admin, a01.id, status);
+    await rules.commands.setLiftStatus(admin, a01.id, "maintenance");
     await activeUser("U1", "王小明");
 
-    await send(text("U1", "預約自走車 北廠 A-01 2026/12/14"));
+    await send(text("U1", "預約自走車 北廠 SN-A-01 2026/12/14"));
 
-    expect(lastReplyText()).toMatch(new RegExp(`^預約失敗：.*${label}，不能預約`));
+    expect(lastReplyText()).toMatch(/^預約失敗：.*維修中，不能預約/);
     expect(quickReplies()).toEqual([otherLifts(a01.siteId, "2026-12-14", "2026-12-14"), GIVE_UP]);
+  });
+
+  it("產生的預約文字用「廠區＋出廠序號」，傳送後問「要加備註嗎？」並寫出「北部廠區 19827」，預約到同一台車", async () => {
+    const lift = await createLift("3", "三號車", "北部廠區", "19827");
+    const u1 = await activeUser("U1", "王小明");
+    const message = formatReservationText({ siteName: "北部廠區", serialNumber: lift.serialNumber }, { from: "2026-12-22", to: "2026-12-24" });
+
+    expect(message).toBe("預約自走車 北部廠區 19827 2026/12/22–2026/12/24");
+    await send(text("U1", message));
+
+    expect(lastReplyText()).toContain("預約 北部廠區 19827 · 12/22（二）–12/24（四），共 3 天\n要加備註嗎？");
+    await send(postback("U1", skipNoteButton().data));
+    expect((await rules.queries.myReservations(u1.id, now)).map((m) => m.lift.id)).toEqual([lift.id]);
+  });
+
+  it("同廠區有一台已除役、一台未除役的同序號車時，對到未除役那台", async () => {
+    const retired = await createLift("3", "舊車", "北部廠區", "19827");
+    await rules.commands.setLiftStatus(admin, retired.id, "retired");
+    const active = await createLift("5", "新車", "北部廠區", "19827");
+    const u1 = await activeUser("U1", "王小明");
+
+    await send(text("U1", "預約自走車 北部廠區 19827 2026/12/22"));
+    expect(lastReplyText()).toContain("預約 北部廠區 19827 · 12/22（二）\n要加備註嗎？");
+    await send(postback("U1", skipNoteButton().data));
+
+    expect((await rules.queries.myReservations(u1.id, now)).map((m) => m.lift.id)).toEqual([active.id]);
+  });
+
+  it("只對到已除役的車時回覆看不懂", async () => {
+    const a01 = await createLift("A-01", "一號車");
+    await rules.commands.setLiftStatus(admin, a01.id, "retired");
+    await activeUser("U1", "王小明");
+
+    await send(text("U1", "預約自走車 北廠 SN-A-01 2026/12/14"));
+
+    expect(lastReply()).toEqual([{ type: "text", text: NOT_UNDERSTOOD }]);
+  });
+
+  it("對到進場檢查中的車時回覆看不懂", async () => {
+    await createLift(null, "新進的車", "北部廠區", "19827");
+    await activeUser("U1", "王小明");
+
+    await send(text("U1", "預約自走車 北部廠區 19827 2026/12/14"));
+
+    expect(lastReply()).toEqual([{ type: "text", text: NOT_UNDERSTOOD }]);
+  });
+
+  it("帶車號的舊預約文字（沒有車的出廠序號是那個車號）回覆看不懂，不建立預約", async () => {
+    await createLift("3", "三號車", "北部廠區", "19827");
+    const u1 = await activeUser("U1", "王小明");
+
+    await send(text("U1", "預約自走車 北部廠區 3 2026/12/22–2026/12/24"));
+
+    expect(lastReply()).toEqual([{ type: "text", text: NOT_UNDERSTOOD }]);
+    expect(await rules.queries.myReservations(u1.id, now)).toEqual([]);
   });
 
   it.each([
@@ -1313,15 +1365,15 @@ describe("傳送預約文字", () => {
     await createLift("A-01", "一號車");
     await activeUser("U1", "王小明");
 
-    await send(text("U1", `預約自走車 北廠 A-01 ${dates}`));
+    await send(text("U1", `預約自走車 北廠 SN-A-01 ${dates}`));
 
     expect(lastReplyText()).toBe(`預約失敗：${reason}`);
     expect(quickReplies()).toEqual([GIVE_UP]);
   });
 
   it("對不到車、對到不只一台或日期不存在時，回覆看不懂並說明怎麼重來", async () => {
-    await createLift("02", "一號車", "北廠 A");
-    await createLift("A 02", "二號車", "北廠");
+    await createLift("1", "一號車", "北廠 A", "02");
+    await createLift("2", "二號車", "北廠", "A 02");
     await activeUser("U1", "王小明");
 
     for (const rest of ["北廠 Z-99 2026/12/14", "北廠 A 02 2026/12/14", "北廠 A 02 2026/13/01", "2026/12/14"]) {
@@ -1332,7 +1384,7 @@ describe("傳送預約文字", () => {
 
   it("未加入、缺電話或工種、待啟用、已停用的人傳送時，回覆和現在一樣，不進入預約", async () => {
     await createLift("A-01", "一號車");
-    const message = "預約自走車 北廠 A-01 2026/12/14";
+    const message = "預約自走車 北廠 SN-A-01 2026/12/14";
 
     // 還沒加入：和其他文字一樣走加入流程
     await send(text("U1", message));

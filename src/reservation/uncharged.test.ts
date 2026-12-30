@@ -1056,6 +1056,21 @@ describe("某位使用者某月的未充電違規", () => {
     expect(none).toEqual({ month: "2026-12", count: 0, violations: [], fineReceived: false });
   });
 
+  it("每一筆帶出車子現在的出廠序號：最高管理者修正序號後跟著變", async () => {
+    const north = await site("北廠");
+    const a = await lift(north, "3");
+    const ming = await user("王小明");
+    const worker = await user("陳工務", "public_works");
+    await reserve(ming, a, "2026-12-12");
+    await reportFromCard(worker, a);
+    const corrected = await rules.commands.correctLiftSerialNumber(admin, a.id, "19827");
+    if (!corrected.ok) throw new Error(corrected.error.message);
+
+    const mine = await rules.queries.userUnchargedMonth(ming.id, "2026-12");
+
+    expect(mine.violations.map((v) => [v.liftCode, v.serialNumber])).toEqual([["3", "19827"]]);
+  });
+
   it("算在使用日所在的月份：11/30 使用、12/1 回報的只在 11 月", async () => {
     const north = await site("北廠");
     const a = await lift(north, "3");

@@ -5,7 +5,7 @@ import { Button, Card, Empty, Flex, Tag, Typography } from "antd";
 import { useTransition, type ReactNode } from "react";
 import { formatDateLabel, formatMonthLabel, formatShortRangeLabel, formatTaipeiDateTime } from "@/lib/taipei-time";
 import type { UserPlatformView } from "@/platform/user-view";
-import { liftLabel } from "@/reservation/types";
+import { liftSerialLabel } from "@/reservation/types";
 import { AvailableLifts } from "./available-lifts";
 import { BrandMark } from "./brand-mark";
 import { logoutAction } from "./session-actions";
@@ -59,7 +59,7 @@ function MyReservations({ view }: { view: UserPlatformView }) {
                 </Typography.Text>
               </Typography.Text>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {liftLabel(r.siteName, r.code)}（{r.name}）
+                {liftSerialLabel(r.siteName, r.serialNumber)}
               </Typography.Text>
               {r.note && (
                 <Typography.Text style={{ fontSize: 12, overflowWrap: "anywhere" }}>備註：{r.note}</Typography.Text>
@@ -109,7 +109,7 @@ function MyUncharged({ view }: { view: UserPlatformView }) {
             <Row key={v.id} first={i === 0}>
               <Typography.Text strong>使用日 {formatDateLabel(v.usageDate)}</Typography.Text>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {liftLabel(v.siteName, v.liftCode)} · 回報時間 {formatTaipeiDateTime(v.reportedAt)}
+                {liftSerialLabel(v.siteName, v.serialNumber)} · 回報時間 {formatTaipeiDateTime(v.reportedAt)}
               </Typography.Text>
             </Row>
           ))}

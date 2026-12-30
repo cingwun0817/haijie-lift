@@ -31,17 +31,17 @@ describe("從加好友連結取得官方帳號 ID", () => {
 
 describe("開啟聊天室並填好文字的連結", () => {
   it("ID 和文字都做百分比編碼", () => {
-    const text = formatReservationText({ siteName: "北部廠區", code: "A-02" }, { from: "2026-12-22", to: "2026-12-24" });
+    const text = formatReservationText({ siteName: "北部廠區", serialNumber: "19827" }, { from: "2026-12-22", to: "2026-12-24" });
 
     expect(oaMessageUrl("@123abcde", text)).toBe(
       "https://line.me/R/oaMessage/%40123abcde/?" +
-        "%E9%A0%90%E7%B4%84%E8%87%AA%E8%B5%B0%E8%BB%8A%20%E5%8C%97%E9%83%A8%E5%BB%A0%E5%8D%80%20A-02%20" +
+        "%E9%A0%90%E7%B4%84%E8%87%AA%E8%B5%B0%E8%BB%8A%20%E5%8C%97%E9%83%A8%E5%BB%A0%E5%8D%80%2019827%20" +
         "2026%2F12%2F22%E2%80%932026%2F12%2F24",
     );
   });
 
-  it("廠區或車號含有網址的特殊字元時，解碼後還是原本的文字", () => {
-    const text = formatReservationText({ siteName: "A&B 廠 #1?", code: "50%+C" }, { from: "2026-12-22", to: "2026-12-22" });
+  it("廠區或出廠序號含有網址的特殊字元時，解碼後還是原本的文字", () => {
+    const text = formatReservationText({ siteName: "A&B 廠 #1?", serialNumber: "50%+C" }, { from: "2026-12-22", to: "2026-12-22" });
     const query = oaMessageUrl("@123abcde", text).split("/?")[1];
 
     expect(query).not.toMatch(/[&#?+ ]/);
