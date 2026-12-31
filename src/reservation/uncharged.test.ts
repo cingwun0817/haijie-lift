@@ -1291,6 +1291,15 @@ describe("撤銷未充電違規", () => {
     expect((await store.unchargedViolations.findById(violation.id))?.revokeReason).toBe("記錯了");
   });
 
+  it("當月的違規帶出當事人是否已停用，撤銷表單才知道會不會通知他", async () => {
+    const { ming } = await recorded();
+    const disabledFlags = async () => (await rules.queries.unchargedMonth("2026-12")).violations.map((v) => v.userDisabled);
+
+    expect(await disabledFlags()).toEqual([false]);
+    await rules.commands.disableUser(admin, ming.id);
+    expect(await disabledFlags()).toEqual([true]);
+  });
+
   it("寫進操作紀錄：撤銷的人、角色、管道（平台）、時間和原因", async () => {
     const { north, l, ming, violation } = await recorded();
     const boss = await withRole(await user("林總"), "super_manager");

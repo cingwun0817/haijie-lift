@@ -17,6 +17,7 @@ import { describeAuditEntry, describeReassignment, type AuditEntryView, type Aud
 import { datesOf, dayCount } from "./reservation-days";
 import { can, canAssignRole, canManageUser, isRole, type Operator, type Permission } from "./permissions";
 import { reserveNotificationDecision } from "./reserve-notification";
+import { normalizeLiftNumber } from "./lift-number";
 import { normalizePhone, PHONE_FORMAT_MESSAGE } from "./phone";
 import { UniqueViolationError, type NewAuditEntry, type ReservationLift, type Store } from "./store";
 import {
@@ -109,17 +110,17 @@ function liftCodeTaken(site: Site, code: string, holder: Lift | null): RuleError
   return { code: "lift_code_taken", message: `${site.name}已經有車號「${code}」的自走車${retired}` };
 }
 
-/** 出廠序號：去掉頭尾空白後必填，最長 LIFT_NUMBER_MAX_LENGTH 個字 */
+/** 出廠序號：整理（見 normalizeLiftNumber）後必填，最長 LIFT_NUMBER_MAX_LENGTH 個字 */
 function validateSerialNumber(raw: string): { ok: true; serialNumber: string } | { ok: false; error: RuleError } {
-  const serialNumber = raw.trim();
+  const serialNumber = normalizeLiftNumber(raw);
   if (!serialNumber) return fail(invalid("出廠序號不能空白"));
   if ([...serialNumber].length > LIFT_NUMBER_MAX_LENGTH) return fail(invalid(`出廠序號最多 ${LIFT_NUMBER_MAX_LENGTH} 個字`));
   return { ok: true, serialNumber };
 }
 
-/** 車號：去掉頭尾空白；空白表示還沒有車號（進場檢查中），是 null。最長 LIFT_NUMBER_MAX_LENGTH 個字 */
+/** 車號：和出廠序號用同樣的方式整理；空白表示還沒有車號（進場檢查中），是 null。最長 LIFT_NUMBER_MAX_LENGTH 個字 */
 function validateLiftCode(raw: string | undefined): { ok: true; code: string | null } | { ok: false; error: RuleError } {
-  const code = (raw ?? "").trim();
+  const code = normalizeLiftNumber(raw ?? "");
   if ([...code].length > LIFT_NUMBER_MAX_LENGTH) return fail(invalid(`車號最多 ${LIFT_NUMBER_MAX_LENGTH} 個字`));
   return { ok: true, code: code || null };
 }
@@ -1147,7 +1148,8 @@ export function createReservationRules(store: Store) {
           // 鎖住自走車：和換廠區、預約同一台車不會交錯（預約記下的車號一定是改之前或改之後的）
           const before = await tx.lifts.lock(liftId);
           if (!before) return liftNotFound();
-          const nextCode = code ? code.code : before.code;
+          // 送出的車號和存著的一樣就是沒有改：之前存進去、還沒整理過的車號（例如全形的）不會因為改備註而變動
+          const nextCode = code && raw.code !== before.code ? code.code : before.code;
           const site = await tx.sites.findById(before.siteId);
           if (before.status === "retired" && (name !== before.name || nextCode !== before.code)) {
             return liftRetired(before, site, "只能改備註");
@@ -2856,6 +2858,7 @@ export function createReservationRules(store: Store) {
         liftName: liftsById.get(v.liftId)?.name ?? "",
         serialNumber: liftsById.get(v.liftId)?.serialNumber ?? "",
         userName: usersById.get(v.userId)?.name ?? "",
+        userDisabled: usersById.get(v.userId)?.status === "disabled",
         reporterName: usersById.get(v.reporterId)?.name ?? "",
         revokerName: v.revokedBy === null ? null : v.revokedBy.type === "admin" ? ACTOR_ROLE_LABEL.system_admin : (usersById.get(v.revokedBy.userId)?.name ?? ""),
       }));

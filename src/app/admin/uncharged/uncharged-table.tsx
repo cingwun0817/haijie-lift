@@ -20,6 +20,7 @@ import cardStyles from "../card-list/card-list.module.css";
 import { LIST_PAGE_SIZE } from "../card-list/paging";
 import { CountedTextArea } from "../counted-text-area";
 import { cancelFineReceivedAction, markFineReceivedAction, revokeUnchargedAction } from "./actions";
+import { revokeHint, revokeNotice } from "./revoke-text";
 
 /** 列表的一筆違規：只放畫面用得到的欄位，日期和時間已經轉成台灣時間的文字 */
 export type ViolationRow = {
@@ -33,6 +34,7 @@ export type ViolationRow = {
   liftName: string;
   userId: number;
   userName: string;
+  userDisabled: boolean;
   reporterName: string;
   reportedAt: string;
   status: UnchargedViolationStatus;
@@ -66,8 +68,8 @@ function RevokeForm({ violation, onCancel, onSaved }: { violation: ViolationRow;
         else message.error(result.error.message);
         return;
       }
-      if (result.notified) message.success(`已撤銷，已通知 ${violation.userName}`);
-      else message.warning(`已撤銷，但通知 ${violation.userName} 失敗`);
+      const notice = revokeNotice(violation.userName, result.delivery);
+      message[notice.type](notice.text);
       onSaved();
     });
 
@@ -80,7 +82,7 @@ function RevokeForm({ violation, onCancel, onSaved }: { violation: ViolationRow;
         name="reason"
         label="撤銷原因"
         rules={[{ required: true, whitespace: true, message: "請填寫撤銷的原因" }]}
-        extra="撤銷不能復原，會通知當事人"
+        extra={revokeHint(violation.userDisabled)}
       >
         <CountedTextArea rows={3} maxLength={UNCHARGED_REVOKE_REASON_MAX_LENGTH} placeholder="例如 記錯車了" autoFocus />
       </Form.Item>
