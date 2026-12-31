@@ -27,6 +27,7 @@ export default async function UnchargedPage({ searchParams }: { searchParams: Pr
     liftName: v.liftName,
     userId: v.userId,
     userName: v.userName,
+    userDisabled: v.userDisabled,
     reporterName: v.reporterName,
     reportedAt: formatTaipeiDateTime(v.reportedAt),
     status: v.status,
