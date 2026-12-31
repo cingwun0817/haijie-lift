@@ -569,6 +569,103 @@ describe("預約規則模組（MariaDB）", () => {
     );
   });
 
+  describe("改派剛提交時，設成維修中和取消交錯上鎖（關掉死結重試，固定交錯的順序，#285）", () => {
+    /** 可以從外面打開的閘門 */
+    function gate() {
+      let open!: () => void;
+      const opened = new Promise<void>((resolve) => (open = resolve));
+      return { open, opened };
+    }
+    type Hooks = { begin?: () => Promise<void>; userLocked?: () => void; beforeReservationLock?: () => Promise<void>; reservationLocked?: () => Promise<void>; liftLocked?: () => void; beforeUserLock?: () => Promise<void>; beforeDaysLock?: () => Promise<void>; daysLocked?: () => void };
+    /** 在交易的上鎖前後插入閘門的規則模組；不重試死結 */
+    function hooked(h: Hooks): ReservationRules {
+      const store = createMariaDbStore(db.pool, { transactionRetries: 0 });
+      return createReservationRules({
+        ...store,
+        async transaction(fn) {
+          await h.begin?.();
+          return store.transaction((tx) =>
+            fn({
+              ...tx,
+              lifts: { ...tx.lifts, lock: async (id) => { const r = await tx.lifts.lock(id); h.liftLocked?.(); return r; } },
+              users: { ...tx.users, lock: async (id) => { await h.beforeUserLock?.(); const r = await tx.users.lock(id); h.userLocked?.(); return r; } },
+              reservations: {
+                ...tx.reservations,
+                lock: async (id) => { await h.beforeReservationLock?.(); const r = await tx.reservations.lock(id); await h.reservationLocked?.(); return r; },
+                lockActiveDaysForLift: async (id, from) => { await h.beforeDaysLock?.(); const r = await tx.reservations.lockActiveDaysForLift(id, from); h.daysLocked?.(); return r; },
+              },
+            }),
+          );
+        },
+      });
+    }
+    async function setup() {
+      const registered = await rules.commands.registerUser(admin, { lineUserId: "U-ming", name: "王小明", phone: "0912345678", trade: "partition" });
+      if (!registered.ok) throw new Error("setup failed");
+      await rules.commands.activateUser(admin, registered.value.id);
+      const ids: number[] = [];
+      for (const code of ["FROM", "TO"]) {
+        const lift = await rules.commands.createLift(admin, { siteId, serialNumber: testSerialNumber(), code, name: "車", note: "" });
+        if (!lift.ok) throw new Error("setup failed");
+        ids.push(lift.value.id);
+      }
+      const reserved = await rules.commands.adminReserve(admin, { userId: registered.value.id, liftId: ids[0], startDate: "2026-12-20", endDate: "2026-12-20" });
+      if (!reserved.ok) throw new Error("setup failed");
+      return { userId: registered.value.id, from: ids[0], to: ids[1], id: reserved.value.id };
+    }
+
+    it("設成維修中的上鎖計畫在改派之前讀好：不會死結，改派過來的預約被連帶取消", async () => {
+      const { userId, from, to, id } = await setup();
+      const [statusPlanned, cancelPlanned, reassigned, userLocked, daysLocked] = [gate(), gate(), gate(), gate(), gate()];
+      const status = hooked({
+        begin: async () => { statusPlanned.open(); await reassigned.opened; },
+        beforeDaysLock: () => userLocked.opened,
+        daysLocked: daysLocked.open,
+      }).commands.setLiftStatus(admin, to, "maintenance");
+      const cancel = hooked({
+        begin: async () => { cancelPlanned.open(); await reassigned.opened; },
+        userLocked: userLocked.open,
+        beforeReservationLock: () => daysLocked.opened,
+      }).commands.cancelReservation({ actor: { type: "user", userId }, now: admin.now }, id, from);
+      const both = Promise.allSettled([status, cancel]);
+      await Promise.all([statusPlanned.opened, cancelPlanned.opened]);
+      const moved = await rules.commands.reassignReservation(admin, id, to);
+      expect(moved.ok).toBe(true);
+      reassigned.open();
+
+      const [changed, cancelled] = await both;
+
+      expect(changed).toMatchObject({ status: "fulfilled", value: { ok: true, value: { cancelled: [{ reservation: { id } }] } } });
+      expect(cancelled).toMatchObject({ status: "fulfilled", value: { ok: false, error: { code: "reservation_reassigned" } } });
+    });
+
+    it("管理者取消的上鎖計畫在改派之前讀好：不會死結，預約只被取消一次", async () => {
+      const { to, id } = await setup();
+      const [cancelPlanned, reassigned, userLocked, liftLocked] = [gate(), gate(), gate(), gate()];
+      const cancel = hooked({
+        begin: async () => { cancelPlanned.open(); await reassigned.opened; },
+        userLocked: userLocked.open,
+        reservationLocked: () => liftLocked.opened,
+      }).commands.adminCancelReservation(admin, id);
+      const settledCancel = Promise.allSettled([cancel]);
+      await cancelPlanned.opened;
+      const moved = await rules.commands.reassignReservation(admin, id, to);
+      expect(moved.ok).toBe(true);
+      // 設成維修中在改派之後才讀計畫：先鎖車，等取消鎖住使用者之後再鎖使用者
+      const status = hooked({ liftLocked: liftLocked.open, beforeUserLock: () => userLocked.opened }).commands.setLiftStatus(admin, to, "maintenance");
+      const settledStatus = Promise.allSettled([status]);
+      await liftLocked.opened;
+      reassigned.open();
+
+      const [[cancelled], [changed]] = await Promise.all([settledCancel, settledStatus]);
+
+      expect([cancelled.status, changed.status]).toEqual(["fulfilled", "fulfilled"]);
+      expect(changed).toMatchObject({ value: { ok: true } });
+      expect(await rules.queries.listAuditLog({ action: "reservation.cancelled" })).toHaveLength(1);
+      expect(await createMariaDbStore(db.pool).reservations.findById(id)).toMatchObject({ status: "cancelled", liftId: to });
+    });
+  });
+
   it("首次加入依序存名字、電話，選工種後建立使用者並刪除草稿；電話和工種寫入資料庫", async () => {
     const ctx = { now: admin.now };
     await rules.commands.saveRegistrationName(ctx, { lineUserId: "U1", name: "王小明" });
