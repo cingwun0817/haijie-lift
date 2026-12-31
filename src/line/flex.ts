@@ -52,7 +52,7 @@ export const COLOR = {
 };
 
 /**
- * 一張泡泡列出很多台車時（車況卡片、報修選車），每一列顯示的字數上限。
+ * 一張泡泡列出很多台車時（選車卡片、報修選車），每一列顯示的字數上限。
  * 廠區最多 30 台車；這些上限讓最壞情況（全部欄位都是最長值、4 bytes 的字）也在 30 KB 內，見 replies.test.ts。
  */
 export const LIST_TEXT_MAX = { site: 10, serial: 15, name: 20, user: 10 } as const;

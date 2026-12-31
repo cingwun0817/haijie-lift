@@ -63,7 +63,7 @@ export const SITE_STATUS_LABEL: Record<SiteStatus, string> = {
 /** 廠區名稱的長度上限（以字元計） */
 export const SITE_NAME_MAX_LENGTH = 20;
 
-/** 每個廠區未除役的自走車上限：LINE 車況卡片用一張泡泡列出全部的車，超過會超出訊息大小上限 */
+/** 每個廠區未除役的自走車上限：LINE 選車卡片用一張泡泡列出，整個廠區的車都可以預約時，超過會超出訊息大小上限 */
 export const SITE_LIFT_LIMIT = 30;
 
 /** 廠區：自走車所在的工地或廠房。名稱唯一。 */

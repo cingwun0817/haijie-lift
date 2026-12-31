@@ -72,7 +72,7 @@ type UnchargedCard = { lift: Pick<Lift, "serialNumber" | "name">; site: Pick<Sit
 /** 選擇記給誰的卡片上，使用日已經有人回報、不能選的人的標示 */
 const UNCHARGED_CANDIDATE_REPORTED = "已有人回報";
 
-/** 有待處理報修的車，車況卡片上的標示；仍然可以預約 */
+/** 有待處理報修的車，選車卡片上的標示；仍然可以預約 */
 const REPAIR_REPORTED_LABEL = "已有人報修";
 
 const ASK_PHONE = `請回覆你的手機或電話號碼，例如 ${PHONE_EXAMPLE}。`;

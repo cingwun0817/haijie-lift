@@ -557,7 +557,7 @@ function flatten(node: unknown): (FlexText | FlexButton)[] {
   return [n.header, n.body, n.footer, ...(Array.isArray(n.contents) ? n.contents : [n.contents])].flatMap(flatten);
 }
 
-/** 一張泡泡列出很多台車時（車況卡片、報修選車），每台車一列的文字和按鈕 */
+/** 一張泡泡列出很多台車時（選車卡片、報修選車），每台車一列的文字和按鈕 */
 function rows(messages: LineMessage[]) {
   const [message] = messages.filter((m): m is FlexMessage => m.type === "flex");
   if (!message || message.contents.type !== "bubble") throw new Error("不是一張泡泡");
@@ -2366,7 +2366,7 @@ describe("報修", () => {
     expect(await rules.queries.listRepairs()).toEqual([]);
   });
 
-  it("車況卡片上，有待處理報修的車標示「已有人報修」，但仍然有「預約」按鈕", async () => {
+  it("選車卡片上，有待處理報修的車標示「已有人報修」，但仍然有「預約」按鈕", async () => {
     const a01 = await createLift("A-01", "一號車");
     await createLift("B-01", "二號車");
     const ming = await activeUser("U1", "王小明");

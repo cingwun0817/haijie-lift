@@ -47,7 +47,7 @@ export function menuPostbackData(action: MenuAction): string {
   return new URLSearchParams({ action }).toString();
 }
 
-/** 選廠區的按鈕、車況卡片上「預約」按鈕、我的預約卡片上「取消」按鈕、選工種按鈕的 postback data */
+/** 選廠區的按鈕、選車卡片上「預約」按鈕、我的預約卡片上「取消」按鈕、選工種按鈕的 postback data */
 const SITE_ACTION = "site";
 /** 選好開始日後，選結束日的日期選擇器：data 帶開始日（start），選好的結束日在 postback.params.date */
 const RESERVE_END_ACTION = "reserve-end";
@@ -227,7 +227,7 @@ function idParam(params: URLSearchParams, name: string): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
-/** 車況卡片上的「預約」；按鈕文字要在 LIST_BUTTON_LABEL_MAX 字內，label 用列表的短稱呼（listLiftLabel），30 列的 displayText 才不會撐大泡泡 */
+/** 選車卡片上的「預約」；按鈕文字要在 LIST_BUTTON_LABEL_MAX 字內，label 用列表的短稱呼（listLiftLabel），30 列的 displayText 才不會撐大泡泡 */
 export function bookAction(liftId: number, label: string, range: DateRange): PostbackAction {
   return {
     type: "postback",

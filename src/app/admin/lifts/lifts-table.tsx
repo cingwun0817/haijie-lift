@@ -61,6 +61,7 @@ import {
   type LiftStat,
 } from "./lift-rows";
 import styles from "./lifts.module.css";
+import { StatusNote } from "./status-note";
 import { LIFT_COLUMN_WIDTH, LIFT_TABLE_SCROLL_X } from "./table-layout";
 import {
   correctLiftSerialNumberAction,
@@ -150,22 +151,7 @@ function StatusConfirm({
 
   return (
     <Flex vertical gap={16} style={{ marginTop: 16 }}>
-      {to === "maintenance" && (
-        <Typography.Paragraph style={{ margin: 0 }}>
-          維修中的自走車不能被預約，LINE 車況卡片和車況表會標示「維修中」。之後可以再解除維修中，重新開放預約。
-        </Typography.Paragraph>
-      )}
-      {to === "retired" && (
-        <Typography.Paragraph style={{ margin: 0 }}>
-          除役後<Typography.Text strong>不能復原</Typography.Text>
-          。這台車不再出現在 LINE 車況卡片上；車況表只在過去有預約的日子列出，整排只能看。過去的預約和操作紀錄會保留。除役後只能改備註，車號仍然占用；出廠序號不再占用，同廠區可以再用它新增自走車。要改請先改好再除役。
-        </Typography.Paragraph>
-      )}
-      {to === "available" && (
-        <Typography.Paragraph style={{ margin: 0 }}>
-          解除後這台車重新開放預約。維修期間被取消的預約不會恢復。
-        </Typography.Paragraph>
-      )}
+      <StatusNote to={to} />
       {change.cascades &&
         (upcoming > 0 ? (
           <Alert

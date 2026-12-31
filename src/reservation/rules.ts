@@ -2946,7 +2946,7 @@ export function createReservationRules(store: Store) {
       return (await store.repairReports.list({ status: "open" })).length;
     },
 
-    /** 每台有待處理報修的自走車的待處理件數（只列出有報修的車）；車況表和 LINE 車況卡片用來標示 */
+    /** 每台有待處理報修的自走車的待處理件數（只列出有報修的車）；車況表和 LINE 選車卡片用來標示 */
     async openRepairCounts(): Promise<Record<number, number>> {
       const counts: Record<number, number> = {};
       for (const r of await store.repairReports.list({ status: "open" })) counts[r.liftId] = (counts[r.liftId] ?? 0) + 1;
