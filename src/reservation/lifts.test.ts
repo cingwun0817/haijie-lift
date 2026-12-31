@@ -472,6 +472,73 @@ describe("出廠序號與車號", () => {
   });
 });
 
+describe("出廠序號和車號的全形字與連續空白（#280）", () => {
+  const create = (serialNumber: string, code = "") =>
+    rules.commands.createLift(admin, { siteId, serialNumber, code, name: "車", note: "" });
+
+  async function created(serialNumber: string, code = "") {
+    const result = await create(serialNumber, code);
+    if (!result.ok) throw new Error(result.error.message);
+    return result.value;
+  }
+
+  const serialTaken = (serialNumber: string) => ({
+    ok: false,
+    error: { code: "lift_serial_taken", message: `北廠已經有出廠序號「${serialNumber}」的自走車` },
+  });
+
+  it.each([
+    { title: "全形數字", typed: "１９８２７", saved: "19827" },
+    { title: "全形英文字母和符號，大小寫不變", typed: "ＳＮ－ａ１／（２）", saved: "SN-a1/(2)" },
+    { title: "中間的連續空白", typed: "L  26275   X", saved: "L 26275 X" },
+    { title: "全形空白", typed: "　L　　26275　X　", saved: "L 26275 X" },
+  ])("新增時整理出廠序號再儲存：$title", async ({ typed, saved }) => {
+    expect((await created(typed)).serialNumber).toBe(saved);
+  });
+
+  it("同廠區已有「19827」時，新增全形的「１９８２７」被擋下，不新增、不寫操作紀錄", async () => {
+    await created("19827");
+    const [lifts, logged] = [await rules.queries.listLifts(), await rules.queries.listAuditLog()];
+
+    expect(await create("１９８２７")).toEqual(serialTaken("19827"));
+    expect(await rules.queries.listLifts()).toEqual(lifts);
+    expect(await rules.queries.listAuditLog()).toEqual(logged);
+  });
+
+  it("修正出廠序號時也先整理：和同廠區的車重複時擋下，沒有重複時存成整理後的序號", async () => {
+    await created("19827");
+    const other = await created("TEMP-1");
+
+    expect(await rules.commands.correctLiftSerialNumber(admin, other.id, "１９８２７")).toEqual(serialTaken("19827"));
+    expect(await rules.queries.findLift(other.id)).toEqual(other);
+
+    expect(await rules.commands.correctLiftSerialNumber(admin, other.id, "Ｌ  ２６２７５")).toMatchObject({
+      ok: true,
+      value: { serialNumber: "L 26275" },
+    });
+  });
+
+  it("新增和修改車號時用同樣的方式整理，再檢查同廠區重複", async () => {
+    const codeTaken = { ok: false, error: { code: "lift_code_taken", message: "北廠已經有車號「A 01」的自走車" } };
+    expect((await created("SN-1", "Ａ　 ０１")).code).toBe("A 01");
+    expect(await create("SN-2", "Ａ  01")).toEqual(codeTaken);
+
+    const pending = await created("SN-2");
+    const edit = (code: string) => rules.commands.updateLift(admin, pending.id, { name: "車", note: "", code });
+    expect(await edit("A ０１")).toEqual(codeTaken);
+    expect(await edit("１０")).toMatchObject({ ok: true, value: { code: "10" } });
+  });
+
+  it("之前存進去的全形車號沒有改動時，只改備註不會改到車號（已除役的車也能改備註）", async () => {
+    const old = await store.lifts.insert({ siteId, serialNumber: "SN-1", code: "１０", name: "車", note: "", status: "retired" });
+
+    expect(await rules.commands.updateLift(admin, old.id, { name: "車", note: "已歸還", code: "１０" })).toMatchObject({
+      ok: true,
+      value: { code: "１０", note: "已歸還" },
+    });
+  });
+});
+
 describe("編輯自走車時沒有改變的欄位", () => {
   const input = { name: "一號車", note: "停在 B1", code: "A-01" };
 
