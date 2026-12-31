@@ -90,7 +90,7 @@ function buttons(node: unknown): FlexButton[] {
   return [n.header, n.body, n.footer, ...(Array.isArray(n.contents) ? n.contents : [])].flatMap(buttons);
 }
 
-/** 車況卡片、報修選車的每一列 */
+/** 選車卡片、報修選車的每一列 */
 const rowsOf = (message: LineMessage) => (bubbleOf(message).body?.contents ?? []) as FlexBox[];
 
 describe("選車卡片（Flex）", () => {
@@ -551,7 +551,7 @@ describe("報修選車（Flex）", () => {
 });
 
 /**
- * 列表列（車況卡片、報修選車）右邊按鈕的版面。LINE 手機版在按鈕欄太窄時把文字截成「…」（模擬器不會），
+ * 列表列（選車卡片、報修選車）右邊按鈕的版面。LINE 手機版在按鈕欄太窄時把文字截成「…」（模擬器不會），
  * 見 issue #56：mega 泡泡的按鈕欄約 71px，「報修這台」放不下，只顯示「報…」；「預約」兩個字放得下。
  */
 describe("列表列的按鈕版面（手機 LINE 不截斷）", () => {
