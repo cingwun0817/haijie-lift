@@ -2864,6 +2864,7 @@ export function createReservationRules(store: Store) {
         liftName: liftsById.get(v.liftId)?.name ?? "",
         serialNumber: liftsById.get(v.liftId)?.serialNumber ?? "",
         userName: usersById.get(v.userId)?.name ?? "",
+        userDisabled: usersById.get(v.userId)?.status === "disabled",
         reporterName: usersById.get(v.reporterId)?.name ?? "",
         revokerName: v.revokedBy === null ? null : v.revokedBy.type === "admin" ? ACTOR_ROLE_LABEL.system_admin : (usersById.get(v.revokedBy.userId)?.name ?? ""),
       }));

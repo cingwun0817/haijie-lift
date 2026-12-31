@@ -540,6 +540,8 @@ export type UnchargedViolationView = UnchargedViolation & {
   liftName: string;
   serialNumber: string;
   userName: string;
+  /** 當事人現在是不是已停用；已停用的人不會收到撤銷的通知 */
+  userDisabled: boolean;
   reporterName: string;
   /** 撤銷的人的名字；系統管理員顯示「系統管理員」；還沒撤銷時是 null */
   revokerName: string | null;

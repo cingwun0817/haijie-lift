@@ -4,9 +4,10 @@ import { revalidatePath } from "next/cache";
 import type { RuleError } from "@/reservation/types";
 import { app } from "@/server/app";
 import { adminContext, asString } from "../admin-context";
+import { revokeDelivery, type RevokeDelivery } from "./revoke-text";
 
-/** notified：推播給當事人有沒有送出（當事人已停用時不推播，也算 true） */
-export type RevokeUnchargedResult = { ok: true; notified: boolean } | { ok: false; error: RuleError };
+/** delivery：推播給當事人的結果（當事人已停用時不推播，是 skipped） */
+export type RevokeUnchargedResult = { ok: true; delivery: RevokeDelivery } | { ok: false; error: RuleError };
 
 /** 撤銷一筆未充電違規（原因必填），推播給當事人使用日、車、原因和本月目前的次數 */
 export async function revokeUnchargedAction(violationId: number, input: { reason: string }): Promise<RevokeUnchargedResult> {
@@ -18,7 +19,7 @@ export async function revokeUnchargedAction(violationId: number, input: { reason
   const report = await line.deliverNotifications(result.notifications);
   // 導覽列的達 3 次未收訖人數也會變
   revalidatePath("/admin", "layout");
-  return { ok: true, notified: report.failed === 0 };
+  return { ok: true, delivery: revokeDelivery(report) };
 }
 
 /** 標記某人某月（YYYY-MM）的罰款收訖（備註選填），不推播 */
