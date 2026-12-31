@@ -112,6 +112,20 @@ describe("換廠區：車號", () => {
     expect(moved).toMatchObject({ ok: true, value: { status: "moved", lift: { siteId: south.id, code: "S-02" } } });
   });
 
+  it("新車號的全形字轉成半形再檢查重複和儲存（#280）", async () => {
+    const car = await lift(north, "SN-1", "1");
+    await lift(south, "SN-2", "10");
+
+    expect(await rules.commands.moveLift(admin, car.id, { siteId: south.id, code: "１０" })).toEqual({
+      ok: false,
+      error: { code: "lift_code_taken", message: "南廠已經有車號「10」的自走車" },
+    });
+    expect(await rules.commands.moveLift(admin, car.id, { siteId: south.id, code: "１１" })).toMatchObject({
+      ok: true,
+      value: { status: "moved", lift: { siteId: south.id, code: "11" } },
+    });
+  });
+
   it("新廠區已經有同一個舊車號的車也可以換過去（舊車號會清空）", async () => {
     const a01 = await lift(north, "SN-1", "A-01");
     await lift(south, "SN-2", "A-01");
